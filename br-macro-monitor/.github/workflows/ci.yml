@@ -16,10 +16,11 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+          cache-dependency-glob: pyproject.toml
       - run: uv python install 3.13
       - run: uv sync --all-extras
       - run: uv run ruff check src tests

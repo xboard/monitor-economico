@@ -165,7 +165,9 @@ def _estimate_horizon_vol(hist: pd.Series, horizon_du: int, var: str) -> float:
 
 def _build_triggers(var: str, base_val: float, pess_val: float, opt_val: float) -> list[str]:
     dec = TARGET_DECIMALS.get(var, 2)
-    fmt = lambda v: f"{v:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    def fmt(v: float) -> str:
+        return f"{v:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
     if var == "ipca_12m":
         return [
             f"Migração para Pessimista se núcleos/serviços acelerarem e projeção superar {fmt(pess_val)}%.",
