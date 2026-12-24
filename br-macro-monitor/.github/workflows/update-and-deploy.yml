@@ -65,6 +65,22 @@ jobs:
             uv sync --all-extras
           fi
 
+      - name: Restore SQLite from GitHub Release (fallback to repo copy on first migration)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data
+          if gh release download data-latest --pattern "macro_monitor.db" --dir data --clobber 2>/dev/null; then
+            echo "Restored macro_monitor.db from release 'data-latest'."
+          elif [ -f data/macro_monitor.db ]; then
+            echo "Release 'data-latest' not found yet; using existing data/macro_monitor.db from repo for migration."
+          else
+            echo "No existing macro_monitor.db found; starting fresh."
+          fi
+          BEFORE_FP="$(python3 scripts/db_fingerprint.py data/macro_monitor.db)"
+          echo "BEFORE_FP=$BEFORE_FP" >> "$GITHUB_ENV"
+          echo "Data fingerprint before run: $BEFORE_FP"
+
       - name: Run full pipeline
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
@@ -92,36 +108,38 @@ jobs:
         run: |
           python3 -c "import sqlite3; c=sqlite3.connect('data/macro_monitor.db'); r=c.execute('PRAGMA integrity_check;').fetchone()[0]; print('integrity_check:', r); assert r=='ok'"
 
-      - name: Commit & push updated SQLite database
+      - name: Publish SQLite snapshot to GitHub Release (only on real data changes)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           DB_PATH="data/macro_monitor.db"
           if [ ! -f "$DB_PATH" ]; then
             echo "$DB_PATH not found."
             exit 0
           fi
-          TMP_DB="$(mktemp)"
-          cp "$DB_PATH" "$TMP_DB"
-          for attempt in 1 2 3; do
-            git fetch origin main
-            git reset --hard origin/main
-            mkdir -p "$(dirname "$DB_PATH")"
-            cp "$TMP_DB" "$DB_PATH"
-            if git diff --quiet -- "$DB_PATH" && [ -z "$(git status --porcelain "$DB_PATH")" ]; then
-              echo "No changes in $DB_PATH."
-              break
-            fi
-            git add "$DB_PATH"
-            git commit -m "chore(data): update macro_monitor.db [skip ci]"
-            if git push origin HEAD:main; then
-              echo "Pushed $DB_PATH successfully on attempt $attempt."
-              break
-            fi
-            echo "Push attempt $attempt rejected; retrying..."
-            sleep 3
-          done
-          rm -f "$TMP_DB"
+          AFTER_FP="$(python3 scripts/db_fingerprint.py "$DB_PATH")"
+          echo "Data fingerprint before: $BEFORE_FP"
+          echo "Data fingerprint after:  $AFTER_FP"
+          RELEASE_EXISTS=0
+          if gh release view data-latest >/dev/null 2>&1; then
+            RELEASE_EXISTS=1
+          fi
+          if [ "$RELEASE_EXISTS" = "1" ] && [ "$BEFORE_FP" = "$AFTER_FP" ]; then
+            echo "Nenhuma alteração real de dados (ignorando ingested_at/pipeline_runs). Upload ignorado."
+            exit 0
+          fi
+          printf '%s\n' "$AFTER_FP" > data/macro_monitor.fingerprint
+          NOTES="Snapshot SQLite atualizado automaticamente fora do histórico Git. Fingerprint: $AFTER_FP"
+          if [ "$RELEASE_EXISTS" = "0" ]; then
+            gh release create data-latest "$DB_PATH" data/macro_monitor.fingerprint \
+              --title "Macro Monitor SQLite Snapshot" \
+              --notes "$NOTES" \
+              --latest=false
+          else
+            gh release upload data-latest "$DB_PATH" data/macro_monitor.fingerprint --clobber
+            gh release edit data-latest --notes "$NOTES"
+          fi
+          echo "Snapshot publicado na release 'data-latest' sem inflar o histórico .git/."
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
