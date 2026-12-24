@@ -97,10 +97,126 @@
 </section>
 
 <section class="panel prose-panel">
+  <h2>Como são calculados os Cenários Calibrados (252 DU) na Visão Executiva</h2>
+  <p>O bloco <strong>Cenários Calibrados (252 DU)</strong> da <em>Visão Executiva</em> resume o <strong>modelo por Regra</strong> para o horizonte de 12 meses úteis (<code>horizon_du = 252</code>), exibindo os 3 cenários (<em>Pessimista</em>, <em>Base</em> e <em>Otimista</em>) e as projeções de <strong>IPCA 12m</strong>, <strong>Selic Meta</strong>, <strong>Câmbio PTAX</strong> e <strong>Ibovespa</strong>. As demais variáveis (IBC-Br e DBGG/PIB) seguem exatamente a mesma lógica e aparecem na página <em>Cenários</em>.</p>
+
+  <h3>1. Índice de risco composto (<code>risk_index</code>)</h3>
+  <p>As probabilidades partem de cinco sinais causais (sem <em>look-ahead</em>, usando dados até <code>as_of_date</code>) combinados em uma soma ponderada:</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Fator</th>
+          <th>Como é medido</th>
+          <th>Peso</th>
+          <th>Recorte (clip)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Inflação</strong> (<code>inflation_score</code>)</td>
+          <td><code>0,55 × ((IPCA_12m − 3,0) / 1,5) + 0,45 × zscore_36m(Δ3m IPCA)</code></td>
+          <td>+0,35</td>
+          <td>[−2,0; +2,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Crescimento</strong> (<code>growth_score</code>)</td>
+          <td><code>zscore_36m</code> do IBC-Br (QoQ anualizado ou YoY)</td>
+          <td>−0,25</td>
+          <td>[−2,0; +2,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Fiscal</strong> (<code>fiscal_pressure / 3</code>)</td>
+          <td>Variação em 12m da DBGG/PIB (p.p./PIB) dividida por 3</td>
+          <td>+0,20</td>
+          <td>[−1,5; +2,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Condições globais</strong> (<code>global_fci</code>)</td>
+          <td>Média dos z-scores (252 DU) de DGS10, VIX, DTWEXBGS e −T10Y2Y</td>
+          <td>+0,20</td>
+          <td>[−2,0; +2,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Divergência Focus</strong> (<code>focus_div_ipca</code>)</td>
+          <td>Top 5 IPCA (ano corrente) − Mediana Focus IPCA (ano corrente)</td>
+          <td>+0,15</td>
+          <td>[−1,0; +1,0]</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p><code>risk_index = 0,35·inflação − 0,25·crescimento + 0,20·(fiscal / 3) + 0,20·global_fci + 0,15·divergência_Focus</code>. Quanto maior o índice, mais inclinado para o cenário adverso; quanto mais negativo, mais construtivo.</p>
+
+  <h3>2. Probabilidades calibradas (soma exata = 100%)</h3>
+  <p>• <strong>Pessimista:</strong> <code>clip(0,24 + 0,10 × risk_index; 0,12; 0,48)</code> (entre 12% e 48%).</p>
+  <p>• <strong>Otimista:</strong> <code>clip(0,21 − 0,08 × risk_index; 0,10; 0,42)</code> (entre 10% e 42%).</p>
+  <p>• <strong>Base:</strong> <code>1 − P(Pessimista) − P(Otimista)</code> — com todos os sinais neutros (<code>risk_index = 0</code>), o ponto de partida é <strong>24% Pessimista, 55% Base e 21% Otimista</strong>. Os arredondamentos fecham exatamente em 100%.</p>
+
+  <h3>3. Como saem os números de cada cenário</h3>
+  <p>O cenário <strong>Base</strong> usa a projeção de 252 DU descrita na seção anterior (peso de 72% no Focus para IPCA, Selic e PTAX; deriva/tendência limitada para IBC-Br, DBGG/PIB e Ibovespa). A partir dele, aplicam-se deslocamentos proporcionais à volatilidade do horizonte (<code>vol_h</code>, que mistura histórico recente e dispersão do Focus quando disponível):</p>
+  <p>• <strong>Pessimista:</strong> <code>Base + sinal × (0,95 × vol_h)</code></p>
+  <p>• <strong>Otimista:</strong> <code>Base − sinal × (0,85 × vol_h)</code></p>
+  <p>O <code>sinal</code> define a direção adversa de cada indicador: <strong>+1</strong> quando valores maiores são piores (<em>IPCA, Selic, PTAX e DBGG/PIB</em>) e <strong>−1</strong> quando valores menores são piores (<em>IBC-Br e Ibovespa</em>). A assimetria (<code>0,95</code> vs. <code>0,85</code>) reflete caudas adversas ligeiramente mais pesadas em choques macroeconômicos. Ao final, aplicam-se pisos mínimos de sanidade (IPCA ≥ 0,5% no Base/Otimista e ≥ 0,8% no Pessimista; Selic ≥ 2,0%; demais ≥ 0,1).</p>
+  <p><strong>Escopo dos modelos:</strong> apenas o modelo por Regra atribui probabilidades a cenários. As previsões comparativas de <strong>ML (Ridge)</strong> e <strong>BVAR (Minnesota Prior)</strong> ficam lado a lado nas páginas <em>Cenários</em> e <em>Histórico &amp; Previsto×Real</em>.</p>
+</section>
+
+<section class="panel prose-panel">
   <h2>Previsão por Machine Learning (Ridge Regularizado + IC Conformal)</h2>
   <p>Além do modelo determinístico ancorado no Focus, o sistema executa em paralelo uma camada de <strong>Machine Learning supervisionado</strong> (<code>ml_forecast.py</code>) desenhada especificamente para séries macroeconômicas de amostra curta (~100–130 meses). O objetivo é capturar sinais multivariados (núcleos, difusão, juro real ex-ante, repasse cambial, condições globais e hiato fiscal) <strong>sem cair em overfitting nem underfitting</strong>.</p>
   <p>• <strong>Alvo em variação (<code>Δy<sub>t+h</sub> = y<sub>t+h</sub> − y<sub>t</sub></code>):</strong> evita regressão espúria em tendência e reduz viés em séries não estacionárias.</p>
-  <p>• <strong>Features compactas por variável (4 a 6 indicadores):</strong> por exemplo, para <strong>IPCA 12m</strong> (<code>ipca_accel_3m</code>, média dos núcleos, difusão, juro real ex-ante, Focus IPCA t+1 e câmbio 12m) e para <strong>Selic Meta</strong> (distância para o Focus, desvio do IPCA frente à meta, juro real ex-ante, IBC-Br 12m, Focus IPCA t+1 e variação da Selic em 3m). Features com menos de 50% de preenchimento são descartadas automaticamente.</p>
+  <p>• <strong>Features compactas por variável (4 a 6 indicadores):</strong> para evitar sobreajuste em amostras curtas, cada modelo Ridge usa apenas um conjunto enxuto e economicamente motivado (features com menos de 50% de preenchimento na janela são descartadas automaticamente):</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Variável-alvo</th>
+          <th>Qtd.</th>
+          <th>Features usadas (<code>ML_FEATURE_SPECS</code>)</th>
+          <th>Sinal econômico principal</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>IPCA 12m</strong> (<code>ipca_12m</code>)</td>
+          <td class="num">6</td>
+          <td><code>ipca_accel_3m</code>, <code>cores_mean</code>, <code>ipca_difusao</code>, <code>real_rate_ex_ante</code>, <code>focus_ipca_y1</code>, <code>ptax_yoy</code></td>
+          <td>Aceleração trimestral, média dos núcleos, difusão, juro real ex-ante, expectativa t+1 e repasse cambial 12m</td>
+        </tr>
+        <tr>
+          <td><strong>Selic Meta</strong> (<code>selic_meta</code>)</td>
+          <td class="num">6</td>
+          <td><code>selic_focus_gap</code>, <code>ipca_gap</code>, <code>real_rate_ex_ante</code>, <code>ibcbr_yoy</code>, <code>focus_ipca_y1</code>, <code>selic_delta_3m</code></td>
+          <td>Distância para o Focus (ano corrente), desvio do IPCA frente à meta (3,0%), juro real, hiato/atividade, Focus IPCA t+1 e inércia da Selic em 3m</td>
+        </tr>
+        <tr>
+          <td><strong>Câmbio PTAX</strong> (<code>ptax_venda</code>)</td>
+          <td class="num">5</td>
+          <td><code>ptax_delta_3m_pct</code>, <code>real_rate_ex_ante</code>, <code>dtwexbgs_yoy</code>, <code>dgs10</code>, <code>fiscal_pressure</code></td>
+          <td>Momentum cambial 3m, diferencial de juro real, dólar global 12m, Treasury 10a e variação fiscal 12m</td>
+        </tr>
+        <tr>
+          <td><strong>IBC-Br</strong> (<code>ibcbr_sa</code>)</td>
+          <td class="num">5</td>
+          <td><code>ibcbr_yoy</code>, <code>ibcbr_qoq_ann</code>, <code>real_rate_ex_ante</code>, <code>focus_pib_y0</code>, <code>global_fci</code></td>
+          <td>Dinâmica de atividade (YoY e QoQ anualizado), aperto monetário, expectativa Focus de PIB e condições globais</td>
+        </tr>
+        <tr>
+          <td><strong>DBGG / PIB</strong> (<code>dbgg_pib</code>)</td>
+          <td class="num">4</td>
+          <td><code>dbgg_delta_12m</code>, <code>real_rate_ex_post</code>, <code>ibcbr_yoy</code>, <code>selic_meta</code></td>
+          <td>Inércia da dívida em 12m, juro real ex-post, crescimento do IBC-Br e custo nominal da Selic</td>
+        </tr>
+        <tr>
+          <td><strong>Ibovespa</strong> (<code>bvsp</code>)</td>
+          <td class="num">5</td>
+          <td><code>bvsp_yoy</code>, <code>real_rate_ex_ante</code>, <code>global_fci</code>, <code>dgs10</code>, <code>ibcbr_yoy</code></td>
+          <td>Momentum 12m da bolsa, juro real ex-ante, aperto financeiro global, Treasury 10a e atividade doméstica</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Todas as features derivadas são estritamente causais (apenas passado → presente): <code>ipca_gap = IPCA_12m − 3,0</code>; <code>selic_focus_gap = Focus_Selic_y0 − Selic</code>; <code>selic_delta_3m = Δ3m(Selic)</code>; <code>ptax_yoy</code>, <code>dtwexbgs_yoy</code> e <code>bvsp_yoy</code> são variações percentuais em 12 meses; e <code>ptax_delta_3m_pct</code> é a variação percentual em 3 meses.</p>
   <p>• <strong>Validação cruzada expansiva com purga (<em>Purged Walk-Forward CV</em>):</strong> um ponto de treino só entra na validação se seu alvo futuro já tiver ocorrido antes da data validada (<code>t_treino + h ≤ t_val</code>). Imputação por mediana e padronização (<em>z-score</em>) são ajustadas <strong>exclusivamente dentro de cada fold de treino</strong>.</p>
   <p>• <strong>Regularização L2 + <em>Shrinkage</em> adaptativo:</strong> o hiperparâmetro <code>α</code> é escolhido fora da amostra na grade <code>[0,3; 1; 3; 10; 30; 100; 300]</code> (evitando tanto overfitting com <code>α</code> baixo quanto underfitting com <code>α</code> alto). Em seguida, aplica-se um peso de encolhimento (<code>0,00</code> a <code>1,00</code>) em direção ao modelo ingênuo (<code>Δy = 0</code>): se o Ridge não superar o passeio aleatório fora da amostra, seu peso é automaticamente reduzido.</p>
   <p>• <strong>Intervalo de confiança de 80% e 95% (<em>Conformal Prediction</em>):</strong> em vez de assumir erros Gaussianos, os quantis de amostra finita dos resíduos fora da amostra da CV definem as faixas <code>[ŷ − q<sub>80</sub>, ŷ + q<sub>80</sub>]</code> e <code>[ŷ − q<sub>95</sub>, ŷ + q<sub>95</sub>]</code> (<code>conformal_oos</code> quando há ≥ 12 resíduos; fallback Normal caso contrário). A cobertura empírica (<code>cv_cov_80</code>) é publicada ao lado da projeção.</p>
@@ -108,7 +224,50 @@
 
 <section class="panel prose-panel">
   <h2>Modelo BVAR (Bayesian VAR com Minnesota Prior)</h2>
-  <p>O <strong>BVAR</strong> (<code>bvar_forecast.py</code>) modela as 6 séries macroeconômicas em conjunto como um <strong>sistema dinâmico acoplado</strong> (variações mensais <code>Δy</code> para taxas/razões e <code>100·Δlog y</code> para câmbio, IBC-Br e Ibovespa), capturando efeitos cruzados e realimentação entre inflação, juros, atividade, câmbio, fiscal e bolsa.</p>
+  <p>O <strong>BVAR</strong> (<code>bvar_forecast.py</code>) modela as 6 séries macroeconômicas em conjunto como um <strong>sistema dinâmico acoplado</strong>, capturando efeitos cruzados e realimentação entre inflação, juros, atividade, câmbio, fiscal e bolsa. Cada variável usa como <em>features</em> as defasagens de todas as demais séries do sistema (<strong>3 lags</strong> quando há ≥ 66 meses válidos; <strong>2 lags</strong> caso contrário), após <code>ffill</code> causal (sem <code>bfill</code>) e corte de extremos acima de 6 desvios-padrão:</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Variável no sistema</th>
+          <th>Transformação estacionária</th>
+          <th>Piso de sanidade na volta ao nível</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>IPCA 12m</strong> (<code>ipca_12m</code>)</td>
+          <td>Diferença simples (<code>Δy</code>, em p.p.)</td>
+          <td>≥ 0,5%</td>
+        </tr>
+        <tr>
+          <td><strong>Selic Meta</strong> (<code>selic_meta</code>)</td>
+          <td>Diferença simples (<code>Δy</code>, em p.p.)</td>
+          <td>≥ 2,0%</td>
+        </tr>
+        <tr>
+          <td><strong>DBGG / PIB</strong> (<code>dbgg_pib</code>)</td>
+          <td>Diferença simples (<code>Δy</code>, em p.p./PIB)</td>
+          <td>≥ 0,1%</td>
+        </tr>
+        <tr>
+          <td><strong>Câmbio PTAX</strong> (<code>ptax_venda</code>)</td>
+          <td>Log-diferença percentual (<code>100·Δlog y</code>)</td>
+          <td>≥ R$ 0,10</td>
+        </tr>
+        <tr>
+          <td><strong>IBC-Br</strong> (<code>ibcbr_sa</code>)</td>
+          <td>Log-diferença percentual (<code>100·Δlog y</code>)</td>
+          <td>≥ 0,1 pt</td>
+        </tr>
+        <tr>
+          <td><strong>Ibovespa</strong> (<code>bvsp</code>)</td>
+          <td>Log-diferença percentual (<code>100·Δlog y</code>)</td>
+          <td>≥ 0,1 pt</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
   <p>• <strong>Minnesota Prior (Bañbura, Giannone &amp; Reichlin, 2010):</strong> encolhe os coeficientes das defasagens em direção a zero (equivalente a passeio aleatório em nível), penalizando mais fortemente defasagens longas (decaimento <code>1/lag</code>) e variáveis com menor histórico.</p>
   <p>• <strong>Calibração fora da amostra (<code>λ</code>):</strong> o hiperparâmetro de <em>tightness</em> é selecionado na grade <code>[0,05; 0,1; 0,2; 0,5; 1,0]</code> via CV expansiva purgada em horizonte de 3 meses.</p>
   <p>• <strong>Bandas de 80% e 95% via simulação posterior:</strong> 300 sorteios determinísticos da distribuição Normal–Inverse-Wishart propagam tanto a incerteza dos parâmetros quanto a covariância dos choques <code>Σ</code> mês a mês, gerando a mediana, as bandas P10–P90 (80%) / P2,5–P97,5 (95%) e as trajetórias intermediárias (21, 63, 126, 189 e 252 DU) do <em>Fan Chart</em>.</p>

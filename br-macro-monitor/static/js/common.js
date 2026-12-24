@@ -38,13 +38,13 @@ window.BRMM = (function () {
   function modelPalette() {
     const dark = document.documentElement.classList.contains('dark');
     return {
-      realized: dark ? '#34d399' : '#15803d',
-      regra: dark ? '#60a5fa' : '#1d4ed8',
-      regraPess: dark ? '#f87171' : '#dc2626',
-      regraOpt: dark ? '#2dd4bf' : '#0d9488',
-      ml: dark ? '#fbbf24' : '#d97706',
-      bvar: dark ? '#a78bfa' : '#7c3aed',
-      focus: dark ? '#94a3b8' : '#64748b',
+      realized: dark ? '#22c55e' : '#15803d',
+      regra: dark ? '#3b82f6' : '#1d4ed8',
+      regraPess: dark ? '#ef4444' : '#dc2626',
+      regraOpt: dark ? '#22d3ee' : '#0891b2',
+      ml: dark ? '#facc15' : '#d97706',
+      bvar: dark ? '#e879f9' : '#c026d3',
+      focus: dark ? '#a3a3a3' : '#525252',
     };
   }
 

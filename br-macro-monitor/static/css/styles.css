@@ -231,16 +231,16 @@ html, body {
 }
 .swatch-realized { background: #15803d; }
 .swatch-regra { background: #1d4ed8; }
-.swatch-regra-sc { background: #dc2626; }
+.swatch-regra-sc { background: linear-gradient(135deg, #dc2626 50%, #0891b2 50%); }
 .swatch-ml { background: #d97706; }
-.swatch-bvar { background: #7c3aed; }
-.swatch-focus { background: #64748b; }
-html.dark .swatch-realized { background: #34d399; }
-html.dark .swatch-regra { background: #60a5fa; }
-html.dark .swatch-regra-sc { background: #f87171; }
-html.dark .swatch-ml { background: #fbbf24; }
-html.dark .swatch-bvar { background: #a78bfa; }
-html.dark .swatch-focus { background: #94a3b8; }
+.swatch-bvar { background: #c026d3; }
+.swatch-focus { background: #525252; }
+html.dark .swatch-realized { background: #22c55e; }
+html.dark .swatch-regra { background: #3b82f6; }
+html.dark .swatch-regra-sc { background: linear-gradient(135deg, #ef4444 50%, #22d3ee 50%); }
+html.dark .swatch-ml { background: #facc15; }
+html.dark .swatch-bvar { background: #e879f9; }
+html.dark .swatch-focus { background: #a3a3a3; }
 .band-field {
   display: inline-flex;
   align-items: center;
