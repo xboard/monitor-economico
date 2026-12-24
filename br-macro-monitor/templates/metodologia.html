@@ -17,6 +17,85 @@
   <p><strong>Aviso legal:</strong> todo o conteúdo possui caráter estritamente educacional e analítico, não configurando recomendação individualizada de compra ou venda de ativos.</p>
 </section>
 
+<section class="panel prose-panel">
+  <h2>Como funciona o Previsto × Realizado (e a banda de 80%)</h2>
+  <p>Em cada execução (<code>live</code> no dia atual ou <code>backfill_walk_forward</code> no último dia útil de cada mês passado), o motor gera projeções para dois horizontes — <strong>63 DU</strong> (~3 meses) e <strong>252 DU</strong> (~12 meses úteis) — em três cenários (<em>Pessimista</em>, <em>Base</em> e <em>Otimista</em>). O gráfico <strong>Previsto × Realizado ao Longo do Tempo</strong> e a maioria das métricas de erro avaliam o <strong>cenário Base</strong> comparado ao valor efetivamente observado após o vencimento da <code>target_date</code>.</p>
+
+  <h3>1. Como o valor previsto (Cenário Base) é calculado — há diferença entre variáveis?</h3>
+  <p>Sim. As 6 variáveis projetadas se dividem em dois grupos conforme a disponibilidade de referência no Boletim Focus:</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Grupo / Variável</th>
+          <th>Âncora do Modelo</th>
+          <th>Peso do Focus (63 / 252 DU)</th>
+          <th>Observação</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>IPCA 12m</strong> (<code>ipca_12m</code>)</td>
+          <td><code>0,75 × atual + 0,25 × 3,0%</code> (meta CMN)</td>
+          <td>45% / 72%</td>
+          <td>Misto entre inércia, meta e mediana Focus anual (<code>ref_base = 0</code>)</td>
+        </tr>
+        <tr>
+          <td><strong>Selic Meta</strong> (<code>selic_meta</code>)</td>
+          <td><code>atual + 0,30 × (Focus − atual)</code></td>
+          <td>45% / 72%</td>
+          <td>Aproximação gradual em direção ao consenso Focus</td>
+        </tr>
+        <tr>
+          <td><strong>Câmbio PTAX</strong> (<code>ptax_venda</code>)</td>
+          <td>Valor atual (<em>random walk</em>)</td>
+          <td>45% / 72%</td>
+          <td>Sem viés estrutural no termo do modelo</td>
+        </tr>
+        <tr>
+          <td><strong>IBC-Br</strong> (<code>ibcbr_sa</code>)</td>
+          <td>Atual + tendência YoY amortecida (50%)</td>
+          <td>—</td>
+          <td>Variação anual limitada entre −4% e +5%</td>
+        </tr>
+        <tr>
+          <td><strong>DBGG / PIB</strong> (<code>dbgg_pib</code>)</td>
+          <td>Atual + 65% da variação de 12m</td>
+          <td>—</td>
+          <td>Variação anual limitada entre −2,5 e +4,5 p.p./PIB</td>
+        </tr>
+        <tr>
+          <td><strong>Ibovespa</strong> (<code>bvsp</code>)</td>
+          <td>Deriva ajustada por <code>global_fci</code> e crescimento</td>
+          <td>—</td>
+          <td>Variação anual limitada entre −8% e +16%</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Todas as consultas ao Focus e aos painéis respeitam estritamente <code>survey_date &lt;= as_of_date</code> (sem informação do futuro). Ao final, aplicam-se pisos mínimos de sanidade (IPCA ≥ 0,5%, Selic ≥ 2,0%, demais ≥ 0,1).</p>
+
+  <h3>2. Como o valor realizado e as métricas são apurados?</h3>
+  <p>Enquanto a data-alvo não chega, o registro permanece como <code>pendente</code>. Após o vencimento, o reconciliador busca o dado efetivo mais próximo:</p>
+  <p>• <strong>Ibovespa (<code>bvsp</code>):</strong> primeiro pregão do <code>^BVSP</code> entre a data-alvo e +15 dias (ou último pregão até 10 dias antes, se muito recente).</p>
+  <p>• <strong>Demais variáveis (SGS):</strong> observação mais próxima em dias dentro da janela de −5 a +45 dias em torno da data-alvo (para contemplar atrasos naturais de divulgação de séries mensais como IBC-Br e DBGG).</p>
+  <p>As métricas de erro (<code>MAE</code>, <code>RMSE</code>, <code>MAPE</code>, <code>Viés = Prev − Real</code>, <code>Hit Rate</code> direcional, <code>Cobertura 80%/95%</code> e <code>Skill vs Naive</code>) são calculadas sobre o <strong>cenário Base</strong> em três recortes separados: <code>all</code>, <code>live</code> e <code>backfill_walk_forward</code>. Já o <code>Skill vs Focus</code> só se aplica às 3 variáveis com Focus (IPCA, Selic e Câmbio), e o <strong>Brier Score</strong> avalia os <strong>3 cenários em conjunto</strong> (probabilidade atribuída vs. cenário que ficou mais perto do realizado).</p>
+
+  <h3>3. Como é calculada a banda — e por que 80%?</h3>
+  <p>Primeiro estima-se a volatilidade típica da variável no horizonte (<code>vol_h</code>) a partir do desvio-padrão das últimas 60 diferenças históricas no passo do horizonte (63/252 DU para séries diárias; 3/12 meses para séries mensais; com fallback escalado por <code>√(h/252)</code> se o histórico for curto).</p>
+  <p>• <strong>Com Focus</strong> (IPCA, Selic, Câmbio): quando há dispersão entre analistas (<code>Focus_std &gt; 0</code>), combina-se risco histórico e incerteza de mercado: <code>vol_h = 0,55 × vol_hist + 0,45 × (Focus_std × √max(h/252, 0,35))</code>.</p>
+  <p>• <strong>Sem Focus</strong> (IBC-Br, DBGG, Ibovespa): usa-se apenas a volatilidade histórica da série.</p>
+  <p>A largura da faixa aplica o quantil da distribuição Normal: <code>z = 1,2816</code> para <strong>80%</strong> (10% em cada cauda) e <code>z = 1,9600</code> para <strong>95%</strong>. No cenário Base, a semi-amplitude é <code>b80 = 1,2816 × vol_h × 0,85</code> (<code>b95 = 1,9600 × vol_h × 0,85</code>), e nos cenários Pessimista/Otimista o multiplicador é <code>0,72</code>. No <em>fan chart</em> intermediário (21, 63, 126, 189 e 252 DU), a banda cresce com a raiz do tempo: <code>1,2816 × vol_h × √(step/252) × 0,78</code>.</p>
+  <p><strong>Por que 80%?</strong> É o equilíbrio prático entre precisão e realismo: uma banda de 95% costuma ficar larga demais para orientar leitura macro, enquanto 50% gera violações demais. Com 80%, espera-se que cerca de <strong>8 em cada 10</strong> observações fechadas fiquem dentro da faixa — cobertura bem abaixo de 80% indica excesso de confiança do modelo; muito acima indica conservadorismo excessivo. A banda de 95% segue calculada para monitorar eventos extremos.</p>
+
+  <h3>4. Como o previsto é usado no restante do site?</h3>
+  <p>• <strong>Visão Executiva:</strong> exibe as projeções de 252 DU e a probabilidade calibrada do cenário Base no resumo de 30 segundos.</p>
+  <p>• <strong>Cenários:</strong> mostra os 3 cenários (63 e 252 DU), bandas de 80%/95%, <em>fan chart</em>, gatilhos de migração e leitura educacional por regime.</p>
+  <p>• <strong>Comparação entre execuções:</strong> resume automaticamente “o que mudou desde a execução anterior” comparando a projeção Base de 252 DU (IPCA, Selic e PTAX) e sua probabilidade com o run prévio.</p>
+  <p>• <strong>Histórico &amp; Previsto×Real e Relatório Markdown:</strong> alimenta os gráficos de dispersão, <em>drift</em> vs. Focus da época, probabilidades empilhadas, erros (<code>Prev − Real</code>), replay ponto-no-tempo, CSV de auditoria e tabela consolidada no <code>report_latest.md</code>.</p>
+  <p><strong>Importante:</strong> as previsões <strong>não alteram</strong> os painéis históricos, os indicadores realizados nem o cálculo do juro real ex-ante (que usa diretamente o Focus). Elas ficam isoladas em tabelas próprias de cenários e reconciliação para garantir auditoria limpa.</p>
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>Saúde Atual das Séries & Fontes</h2></div>
   <div id="freshness-table" class="table-wrap"></div>
