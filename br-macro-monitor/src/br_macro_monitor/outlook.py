@@ -494,7 +494,7 @@ def backfill_walk_forward_history(
     # Snapshots no último dia útil de cada mês passado (não sobrepõe mês corrente live)
     dates: list[date] = []
     cur_first = date(ref_end.year, ref_end.month, 1)
-    for m in range(1, months + 1):
+    for _m in range(1, months + 1):
         prev_end = cur_first - timedelta(days=1)
         b_end = pd.bdate_range(end=prev_end, periods=1)[0].date()
         dates.append(b_end)

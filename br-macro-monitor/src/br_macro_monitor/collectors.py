@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Any, TypeVar
+from typing import Any
 
 import httpx
 import pandas as pd
@@ -33,7 +33,6 @@ from br_macro_monitor.db import (
 )
 
 logger = logging.getLogger(__name__)
-T = TypeVar("T")
 
 
 @dataclass
@@ -54,7 +53,7 @@ class SourceResult:
         }
 
 
-def _retry_call(
+def _retry_call[T](
     fn: Callable[[], T],
     *,
     retries: int = 3,

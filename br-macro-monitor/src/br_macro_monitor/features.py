@@ -554,9 +554,13 @@ def compute_focus_revisions(conn: sqlite3.Connection, endpoint: str = "Expectati
         if val_now is None:
             continue
 
-        def _val_at_lag(days: int) -> float | None:
-            cutoff = last_dt - pd.Timedelta(days=days)
-            sub = grp[grp["survey_dt"] <= cutoff]
+        def _val_at_lag(
+            days: int,
+            _last_dt: pd.Timestamp = last_dt,
+            _grp: pd.DataFrame = grp,
+        ) -> float | None:
+            cutoff = _last_dt - pd.Timedelta(days=days)
+            sub = _grp[_grp["survey_dt"] <= cutoff]
             if sub.empty or pd.isna(sub.iloc[-1]["median"]):
                 return None
             return float(sub.iloc[-1]["median"])
