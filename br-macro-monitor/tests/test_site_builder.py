@@ -61,6 +61,11 @@ def test_site_builder_generates_all_html_and_json(tmp_path: Path) -> None:
         assert jf.exists()
         json.loads(jf.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
 
+    metodologia = json.loads((settings.site_data_dir / "metodologia.json").read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+    selic_entry = next(item for item in metodologia["series_freshness"] if item["id"].startswith("selic_meta "))
+    assert selic_entry["earliest_date"] == "2025-01-31"
+    assert selic_entry["latest_date"] == "2025-01-31"
+
     assert (settings.site_data_dir / "report_latest.md").exists()
     assert (settings.site_dir / ".nojekyll").exists()
 

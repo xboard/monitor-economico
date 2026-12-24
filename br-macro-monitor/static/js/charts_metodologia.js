@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       { key: 'id', label: 'Código / Endpoint' },
       { key: 'label', label: 'Descrição' },
       { key: 'latest_date', label: 'Data mais recente' },
+      { key: 'earliest_date', label: 'Data mais antiga' },
       { key: 'rows', label: 'Registros', numeric: true, render: (v) => BRMM.fmtNum(v, 0) },
     ],
   });

@@ -330,7 +330,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     series_freshness: list[dict[str, Any]] = []
     for spec in SGS_SERIES:
         row = conn.execute(
-            "SELECT MAX(ref_date), COUNT(*) FROM raw_sgs WHERE series_name = ?",
+            "SELECT MIN(ref_date), MAX(ref_date), COUNT(*) FROM raw_sgs WHERE series_name = ?",
             (spec.name,),
         ).fetchone()
         series_freshness.append(
@@ -338,13 +338,14 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
                 "source": "BCB SGS",
                 "id": f"{spec.name} ({spec.code})",
                 "label": spec.label_pt,
-                "latest_date": row[0] if row else None,
-                "rows": int(row[1]) if row else 0,
+                "earliest_date": row[0] if row else None,
+                "latest_date": row[1] if row else None,
+                "rows": int(row[2]) if row else 0,
             }
         )
     for ep in FOCUS_ENDPOINTS:
         row = conn.execute(
-            "SELECT MAX(survey_date), COUNT(*) FROM raw_focus WHERE endpoint = ?",
+            "SELECT MIN(survey_date), MAX(survey_date), COUNT(*) FROM raw_focus WHERE endpoint = ?",
             (ep.endpoint,),
         ).fetchone()
         series_freshness.append(
@@ -352,13 +353,14 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
                 "source": "BCB Focus",
                 "id": ep.endpoint,
                 "label": ep.description,
-                "latest_date": row[0] if row else None,
-                "rows": int(row[1]) if row else 0,
+                "earliest_date": row[0] if row else None,
+                "latest_date": row[1] if row else None,
+                "rows": int(row[2]) if row else 0,
             }
         )
     for fs in FRED_SERIES:
         row = conn.execute(
-            "SELECT MAX(ref_date), COUNT(*) FROM raw_fred WHERE series_id = ?",
+            "SELECT MIN(ref_date), MAX(ref_date), COUNT(*) FROM raw_fred WHERE series_id = ?",
             (fs.series_id,),
         ).fetchone()
         series_freshness.append(
@@ -366,13 +368,14 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
                 "source": "FRED",
                 "id": fs.series_id,
                 "label": fs.label_pt,
-                "latest_date": row[0] if row else None,
-                "rows": int(row[1]) if row else 0,
+                "earliest_date": row[0] if row else None,
+                "latest_date": row[1] if row else None,
+                "rows": int(row[2]) if row else 0,
             }
         )
     for mk in MARKET_TICKERS:
         row = conn.execute(
-            "SELECT MAX(ref_date), COUNT(*) FROM raw_market WHERE ticker = ?",
+            "SELECT MIN(ref_date), MAX(ref_date), COUNT(*) FROM raw_market WHERE ticker = ?",
             (mk.ticker,),
         ).fetchone()
         series_freshness.append(
@@ -380,8 +383,9 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
                 "source": "yfinance",
                 "id": mk.ticker,
                 "label": mk.label_pt,
-                "latest_date": row[0] if row else None,
-                "rows": int(row[1]) if row else 0,
+                "earliest_date": row[0] if row else None,
+                "latest_date": row[1] if row else None,
+                "rows": int(row[2]) if row else 0,
             }
         )
 
