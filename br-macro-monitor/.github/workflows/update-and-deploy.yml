@@ -65,12 +65,6 @@ jobs:
             uv sync --all-extras
           fi
 
-      - name: Run backfill (optional)
-        if: ${{ inputs.run_backfill == true }}
-        env:
-          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
-        run: uv run macro-monitor backfill-history --months 24
-
       - name: Run full pipeline
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
@@ -80,6 +74,19 @@ jobs:
           if [ "${{ inputs.skip_ingest }}" = "true" ]; then ARGS="$ARGS --skip-ingest"; fi
           if [ "${{ inputs.force_outlook }}" = "true" ]; then ARGS="$ARGS --force-outlook"; fi
           uv run macro-monitor run-all $ARGS
+
+      - name: Run backfill (manual request or first run with empty history)
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: |
+          BT_COUNT=$(python3 -c "import sqlite3,os; p='data/macro_monitor.db'; print(0 if not os.path.exists(p) else sqlite3.connect(p).execute(\"SELECT COUNT(*) FROM forecast_runs WHERE run_type='backfill_walk_forward'\").fetchone()[0])")
+          echo "Existing backfill_walk_forward runs: $BT_COUNT"
+          if [ "${{ inputs.run_backfill }}" = "true" ] || [ "$BT_COUNT" = "0" ]; then
+            uv run macro-monitor backfill-history --months 24
+            uv run macro-monitor run-all --skip-ingest
+          else
+            echo "Backfill já existente; pulando."
+          fi
 
       - name: Check SQLite integrity
         run: |
