@@ -281,7 +281,7 @@ def collect_bcb_focus(
         if isinstance(described, dict):
             missing = validate_focus_endpoint_names(list(described.keys()))
         elif isinstance(described, (list, tuple, set)):
-            missing = validate_focus_endpoint_names(described)
+            missing = validate_focus_endpoint_names([str(item) for item in described])
         else:
             missing = []
         if missing:
@@ -306,7 +306,8 @@ def collect_bcb_focus(
                     else:
                         q = q.filter(ep.Data >= cutoff)
                     q = q.orderby(ep.Data.desc()).limit(10000)
-                    return q.collect()
+                    result_df: pd.DataFrame = q.collect()
+                    return result_df
 
                 df = _retry_call(
                     _fetch,
@@ -377,9 +378,13 @@ def parse_tesouro_csv(content: bytes, *, cutoff_date: date | None = None, ingest
         bond_type = str(rec.get(c_tipo) or "").strip()
         if not bond_type.startswith(allowed_prefixes):
             continue
+        raw_base = rec.get(c_base)
+        raw_venc = rec.get(c_venc)
+        if raw_base is None or raw_venc is None:
+            continue
         try:
-            ref_dt = pd.to_datetime(rec.get(c_base), dayfirst=True).date().isoformat()
-            mat_dt = pd.to_datetime(rec.get(c_venc), dayfirst=True).date().isoformat()
+            ref_dt = pd.to_datetime(raw_base, dayfirst=True).date().isoformat()
+            mat_dt = pd.to_datetime(raw_venc, dayfirst=True).date().isoformat()
         except Exception:  # noqa: BLE001
             continue
         if cutoff_iso and ref_dt < cutoff_iso:
@@ -500,7 +505,8 @@ def collect_yfinance(conn: Any, settings: Settings, start_date: date | None = No
     for spec in MARKET_TICKERS:
         try:
             def _dl(tk: str = spec.ticker) -> pd.DataFrame:
-                return yf.download(tk, start=start_iso, auto_adjust=False, progress=False, threads=False)
+                dl_df: pd.DataFrame = yf.download(tk, start=start_iso, auto_adjust=False, progress=False, threads=False)
+                return dl_df
 
             df = _retry_call(_dl, retries=2, backoff_base=settings.http_backoff_base, label=f"yfinance {spec.ticker}")
             if df is None or df.empty:
@@ -511,7 +517,7 @@ def collect_yfinance(conn: Any, settings: Settings, start_date: date | None = No
                 df.columns = [col[0] for col in df.columns]
             count = 0
             for idx, rec in df.iterrows():
-                ref_dt = pd.Timestamp(idx).date().isoformat()
+                ref_dt = pd.Timestamp(str(idx)).date().isoformat()
                 close = _safe_float(rec.get("Close"))
                 adj_close = _safe_float(rec.get("Adj Close"))
                 vol = _safe_float(rec.get("Volume"))

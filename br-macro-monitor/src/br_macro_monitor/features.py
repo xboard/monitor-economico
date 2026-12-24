@@ -81,10 +81,10 @@ def _extract_focus_12m_daily(conn: sqlite3.Connection, *, as_of_date: str | None
         return pd.Series(dtype=float)
     # Prioriza série suavizada ('S') quando disponível
     df["priority"] = np.where(df["smoothed"] == "S", 1, 0)
-    df = df.sort_values(["survey_date", "priority"]).groupby("survey_date")["median"].last()
-    df.index = pd.to_datetime(df.index)
-    df.name = "focus_ipca_12m"
-    return df
+    s: pd.Series[Any] = df.sort_values(["survey_date", "priority"]).groupby("survey_date")["median"].last()
+    s.index = pd.to_datetime(s.index)
+    s.name = "focus_ipca_12m"
+    return s
 
 
 def _extract_tesouro_curve_daily(conn: sqlite3.Connection, *, as_of_date: str | None = None) -> pd.DataFrame:
@@ -205,7 +205,7 @@ def build_macro_panels(
 
     def _assign_ffill(target_col: str, source: pd.DataFrame, src_col: str, limit: int = 10) -> None:
         if not source.empty and src_col in source.columns:
-            aligned = source[src_col].reindex(bday_idx.union(source.index)).sort_index().ffill(limit=limit)
+            aligned = source[src_col].reindex(bday_idx.union(pd.DatetimeIndex(source.index))).sort_index().ffill(limit=limit)
             daily[target_col] = aligned.reindex(bday_idx)
         else:
             daily[target_col] = np.nan
@@ -249,14 +249,27 @@ def build_macro_panels(
     f_selic_y1 = _extract_focus_annual_daily(conn, "ExpectativasMercadoAnuais", "Selic", 1, as_of_date=as_of_date)
 
     if not f_ipca_12m.empty:
-        daily["focus_ipca_12m"] = f_ipca_12m.reindex(bday_idx.union(f_ipca_12m.index)).sort_index().ffill(limit=25).reindex(bday_idx)
+        daily["focus_ipca_12m"] = (
+            f_ipca_12m.reindex(bday_idx.union(pd.DatetimeIndex(f_ipca_12m.index)))
+            .sort_index()
+            .ffill(limit=25)
+            .reindex(bday_idx)
+        )
     else:
         daily["focus_ipca_12m"] = np.nan
 
     if not f_selic_y0.empty:
-        s0 = f_selic_y0.reindex(bday_idx.union(f_selic_y0.index)).sort_index().ffill(limit=25).reindex(bday_idx)
+        s0 = (
+            f_selic_y0.reindex(bday_idx.union(pd.DatetimeIndex(f_selic_y0.index)))
+            .sort_index()
+            .ffill(limit=25)
+            .reindex(bday_idx)
+        )
         s1 = (
-            f_selic_y1.reindex(bday_idx.union(f_selic_y1.index)).sort_index().ffill(limit=25).reindex(bday_idx)
+            f_selic_y1.reindex(bday_idx.union(pd.DatetimeIndex(f_selic_y1.index)))
+            .sort_index()
+            .ffill(limit=25)
+            .reindex(bday_idx)
             if not f_selic_y1.empty
             else s0
         )
@@ -275,7 +288,12 @@ def build_macro_panels(
     td = _extract_tesouro_curve_daily(conn, as_of_date=as_of_date)
     for col in ("tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long", "curve_slope_pre"):
         if not td.empty and col in td.columns:
-            daily[col] = td[col].reindex(bday_idx.union(td.index)).sort_index().ffill(limit=15).reindex(bday_idx)
+            daily[col] = (
+                td[col].reindex(bday_idx.union(pd.DatetimeIndex(td.index)))
+                .sort_index()
+                .ffill(limit=15)
+                .reindex(bday_idx)
+            )
         else:
             daily[col] = np.nan
 

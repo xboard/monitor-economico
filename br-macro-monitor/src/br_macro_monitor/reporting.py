@@ -29,7 +29,10 @@ def _clean_records(df: pd.DataFrame) -> list[dict[str, Any]]:
     if df.empty:
         return []
     out = df.replace([float("inf"), float("-inf")], None)
-    return out.where(pd.notna(out), None).to_dict(orient="records")
+    return [
+        {str(k): v for k, v in row.items()}
+        for row in out.where(pd.notna(out), None).to_dict(orient="records")
+    ]
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -372,11 +375,13 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         asset_base100["dates"] = tail_d["ref_date"].tolist()
         for c in asset_cols:
             if c in tail_d.columns:
-                s = pd.to_numeric(tail_d[c], errors="coerce")
-                first_valid = s.first_valid_index()
-                if first_valid is not None and float(s.loc[first_valid]) > 0:
-                    norm = (s / float(s.loc[first_valid]) * 100.0).round(2)
-                    asset_base100["series"][c] = [None if pd.isna(v) else float(v) for v in norm.tolist()]
+                col_series = pd.to_numeric(tail_d[c], errors="coerce")
+                first_valid = col_series.first_valid_index()
+                if first_valid is not None:
+                    base_val = float(col_series.loc[first_valid])
+                    if base_val > 0:
+                        norm = (col_series / base_val * 100.0).round(2)
+                        asset_base100["series"][c] = [None if pd.isna(v) else float(v) for v in norm.tolist()]
 
     # Grava arquivos JSON otimizados
     meta = {

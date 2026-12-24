@@ -149,7 +149,7 @@ def _calibrate_probabilities(
 def _estimate_horizon_vol(hist: pd.Series, horizon_du: int, var: str) -> float:
     default_1y = DEFAULT_ANNUAL_VOL.get(var, 1.0)
     if len(hist) < 24:
-        return default_1y * np.sqrt(horizon_du / 252.0)
+        return float(default_1y * np.sqrt(horizon_du / 252.0))
     is_daily = len(hist) > 180 and (hist.index[-1] - hist.index[0]).days / max(len(hist), 1) < 10
     if is_daily:
         step = horizon_du
@@ -540,4 +540,7 @@ def get_scenario_history_series(conn: sqlite3.Connection) -> list[dict[str, Any]
         ORDER BY r.as_of_date ASC, f.target_variable, f.horizon_du
         """,
     )
-    return df.where(pd.notna(df), None).to_dict(orient="records")
+    return [
+        {str(k): v for k, v in row.items()}
+        for row in df.where(pd.notna(df), None).to_dict(orient="records")
+    ]

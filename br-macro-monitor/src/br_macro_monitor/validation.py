@@ -138,6 +138,12 @@ def reconcile_scenarios(conn: sqlite3.Connection, *, today: date | None = None) 
             l95, u95 = float(rec["lower_95"]), float(rec["upper_95"])
             focus_ref = float(rec["focus_median_ref"]) if pd.notna(rec["focus_median_ref"]) else None
 
+            signed_err: float | None
+            abs_err: float | None
+            sq_err: float | None
+            pct_err: float | None
+            in_80: int | None
+            in_95: int | None
             if realized_val is not None:
                 signed_err = fval - realized_val
                 abs_err = abs(signed_err)
@@ -155,7 +161,7 @@ def reconcile_scenarios(conn: sqlite3.Connection, *, today: date | None = None) 
                 (
                     str(run_id),
                     str(target_var),
-                    int(horizon_du),
+                    int(str(horizon_du)),
                     target_dt,
                     sc,
                     fval,
@@ -297,7 +303,7 @@ def compute_validation_metrics(conn: sqlite3.Connection) -> list[dict[str, Any]]
                 "computed_at": now_iso,
                 "run_type": scope,
                 "target_variable": str(target_var),
-                "horizon_du": int(horizon_du),
+                "horizon_du": int(str(horizon_du)),
                 "n_obs": int(len(base_grp)),
                 "mae": round(mae, 4),
                 "rmse": round(rmse, 4),
