@@ -246,7 +246,7 @@ def _prepare_bvar_panel(monthly_df: pd.DataFrame) -> tuple[list[str], np.ndarray
         vals = levels[var].to_numpy(dtype=float)
         if var in LOG_DIFF_VARS:
             safe_vals = np.maximum(vals, 1e-6)
-            diff_cols.append((np.diff(np.log(safe_vals)) * 100.0))
+            diff_cols.append(np.diff(np.log(safe_vals)) * 100.0)
         else:
             diff_cols.append(np.diff(vals))
     y_diff = np.column_stack(diff_cols)

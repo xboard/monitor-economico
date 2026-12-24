@@ -10,6 +10,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from br_macro_monitor.bvar_forecast import backfill_missing_bvar_forecasts
 from br_macro_monitor.collectors import ingest_all
 from br_macro_monitor.config import get_settings
 from br_macro_monitor.db import (
@@ -20,7 +21,6 @@ from br_macro_monitor.db import (
     record_pipeline_run_finish,
     record_pipeline_run_start,
 )
-from br_macro_monitor.bvar_forecast import backfill_missing_bvar_forecasts
 from br_macro_monitor.features import build_all
 from br_macro_monitor.ml_forecast import backfill_missing_ml_forecasts
 from br_macro_monitor.outlook import backfill_walk_forward_history, generate_outlook

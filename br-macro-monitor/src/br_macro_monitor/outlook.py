@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from br_macro_monitor.bvar_forecast import generate_bvar_forecasts
 from br_macro_monitor.config import (
     IPCA_TARGET_CENTER,
     TARGET_DECIMALS,
@@ -18,7 +19,6 @@ from br_macro_monitor.config import (
     RunType,
     Settings,
 )
-from br_macro_monitor.bvar_forecast import generate_bvar_forecasts
 from br_macro_monitor.db import query_df, utc_now_iso
 from br_macro_monitor.features import build_macro_panels, classify_regime
 from br_macro_monitor.ml_forecast import generate_ml_forecasts
