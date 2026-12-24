@@ -1,0 +1,119 @@
+"""Testes offline dos coletores e verificação explícita de ExpectativaMercadoMensais."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from br_macro_monitor.collectors import (
+    collect_bcb_focus,
+    parse_tesouro_csv,
+    validate_focus_endpoint_names,
+)
+from br_macro_monitor.config import FOCUS_ENDPOINTS, Settings
+from br_macro_monitor.db import db_session, init_db
+
+
+def test_focus_mensais_endpoint_is_singular() -> None:
+    names = [ep.endpoint for ep in FOCUS_ENDPOINTS]
+    assert "ExpectativaMercadoMensais" in names
+    assert "ExpectativasMercadoMensais" not in names
+
+
+def test_validate_focus_endpoint_names_detects_missing() -> None:
+    fake_api = {"ExpectativasMercadoAnuais", "ExpectativasMercadoMensais"}
+    missing = validate_focus_endpoint_names(fake_api)
+    assert "ExpectativaMercadoMensais" in missing
+
+
+class _FakeCol:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __eq__(self, other: object) -> tuple[str, str, object]:
+        return (self.name, "eq", other)
+
+    def __ge__(self, other: object) -> tuple[str, str, object]:
+        return (self.name, "ge", other)
+
+    def desc(self) -> str:
+        return f"{self.name} desc"
+
+
+class _FakeQuery:
+    def __init__(self, df: pd.DataFrame) -> None:
+        self._df = df
+
+    def filter(self, *args: Any) -> _FakeQuery:
+        return self
+
+    def orderby(self, *args: Any) -> _FakeQuery:
+        return self
+
+    def limit(self, n: int) -> _FakeQuery:
+        return self
+
+    def collect(self) -> pd.DataFrame:
+        return self._df
+
+
+class _FakeEndpoint:
+    Indicador = _FakeCol("Indicador")
+    Data = _FakeCol("Data")
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def query(self) -> _FakeQuery:
+        if self.name == "ExpectativasMercadoSelic":
+            df = pd.DataFrame(
+                [{"Data": "2025-05-09", "Reuniao": "R4/2025", "Mediana": 14.75, "baseCalculo": 0}]
+            )
+        elif self.name == "ExpectativasMercadoInflacao12Meses":
+            df = pd.DataFrame(
+                [{"Indicador": "IPCA", "Data": "2025-05-09", "Suavizada": "S", "Mediana": 5.10, "baseCalculo": 0}]
+            )
+        else:
+            df = pd.DataFrame(
+                [{"Indicador": "Câmbio", "Data": "2025-05-09", "DataReferencia": "06/2025", "Mediana": 5.75, "baseCalculo": 0}]
+            )
+        return _FakeQuery(df)
+
+
+class _FakeExpectativas:
+    def __init__(self) -> None:
+        self.called: list[str] = []
+
+    def describe(self) -> list[str]:
+        return [ep.endpoint for ep in FOCUS_ENDPOINTS]
+
+    def get_endpoint(self, name: str) -> _FakeEndpoint:
+        self.called.append(name)
+        return _FakeEndpoint(name)
+
+
+def test_collect_bcb_focus_uses_singular_endpoint(tmp_path: Path) -> None:
+    fake = _FakeExpectativas()
+    settings = Settings(db_path=tmp_path / "focus.db")
+    with db_session(settings.db_path) as conn:
+        init_db(conn)
+        res = collect_bcb_focus(conn, settings, expectativas_factory=lambda: fake)
+        assert res.status == "ok"
+        assert res.rows_upserted > 0
+        assert "ExpectativaMercadoMensais" in fake.called
+        assert "ExpectativasMercadoMensais" not in fake.called
+
+
+def test_parse_tesouro_csv_latin1_semicolon() -> None:
+    csv_text = (
+        "Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha\n"
+        "Tesouro Prefixado;01/01/2029;10/05/2025;13,45;13,57;650,12;648,30\n"
+        "Tesouro IPCA+;15/08/2035;10/05/2025;7,15;7,27;2.450,00;2.430,00\n"
+    ).encode("latin-1")
+    rows = parse_tesouro_csv(csv_text, cutoff_date=date(2025, 1, 1), ingested_at="2025-05-10T00:00:00+00:00")
+    assert len(rows) == 2
+    assert rows[0][3] == 13.45
+    assert rows[1][5] == 2450.0

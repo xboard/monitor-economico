@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# SQLite transient files (nunca versionar WAL/SHM soltos)
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal
+
+# Artefatos gerados de publicação (regerados pelo GitHub Actions)
+site/
+
+# Ambiente / segredos
+.env
+.env.local
+
+# Sistema operacional / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

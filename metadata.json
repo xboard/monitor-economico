@@ -1,0 +1,6 @@
+{
+  "name": "br-macro-monitor",
+  "description": "Monitor macroeconômico quantitativo brasileiro em Python 3.13 + uv com SQLite, pipeline BCB/Focus/Tesouro/FRED/yfinance, histórico de cenários, reconciliação Previsto × Real e site estático GitHub Pages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

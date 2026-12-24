@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block page_scripts %}
+<script defer src="static/js/charts_overview.js"></script>
+{% endblock %}
+{% block content %}
+<section class="page-head">
+  <p class="kicker">Boletim Institucional · Visão Executiva</p>
+  <h1 class="page-title">Regime Macroeconômico & Panorama Atual</h1>
+  <p class="page-meta" id="overview-meta">Carregando data da última atualização e estado das fontes…</p>
+</section>
+
+<section class="summary-band" aria-label="Resumo em 30 segundos">
+  <div class="summary-block">
+    <h2>Resumo em 30 segundos</h2>
+    <p id="summary-30s">Aguardando leitura dos dados consolidados.</p>
+  </div>
+  <div class="summary-block">
+    <h2>O que mudou desde a última execução</h2>
+    <p id="changes-prev">—</p>
+  </div>
+</section>
+
+<section class="kpi-grid" id="kpi-grid" aria-label="Indicadores principais"></section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Quadrante de Regime Macro (Crescimento × Inflação)</h2>
+      <span class="panel-sub">Trajetória mensal dos últimos 18 meses</span>
+    </div>
+    <div id="chart-regime" class="chart-box"></div>
+    <details class="how-to-read">
+      <summary>Como ler este gráfico</summary>
+      <p>O eixo horizontal mede o desvio recente do IBC-Br (crescimento) em relação à sua média de 3 anos; o eixo vertical combina desvio do IPCA 12m em relação à meta de 3,0% e sua aceleração trimestral. Os últimos meses ficam destacados em traço contínuo.</p>
+    </details>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Cenários Calibrados (252 DU)</h2>
+      <span class="panel-sub">Síntese de probabilidades</span>
+    </div>
+    <div id="scenarios-cards" class="scenario-stack"></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Tabela Consolidada de Indicadores</h2>
+    <div class="table-controls">
+      <input id="ind-search" class="input" type="search" placeholder="Buscar indicador ou categoria…" />
+      <button id="ind-export" class="btn-secondary" type="button">Exportar CSV</button>
+    </div>
+  </div>
+  <div id="ind-table-wrap" class="table-wrap"></div>
+</section>
+{% endblock %}

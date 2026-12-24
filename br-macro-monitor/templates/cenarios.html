@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block page_scripts %}
+<script defer src="static/js/charts_cenarios.js"></script>
+{% endblock %}
+{% block content %}
+<section class="page-head">
+  <p class="kicker">Projeções Transparentes · 63 DU & 252 DU</p>
+  <h1 class="page-title">Cenários Pessimista, Base e Otimista</h1>
+  <p class="page-meta" id="cenarios-meta">Carregando execução mais recente…</p>
+</section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head"><h2>Distribuição de Probabilidades</h2></div>
+    <div id="chart-prob-donut" class="chart-box chart-sm"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Fan Chart — Trajetória e Bandas 80%</h2>
+      <div class="table-controls">
+        <select id="fan-var-select" class="select"></select>
+      </div>
+    </div>
+    <div id="chart-fan" class="chart-box chart-sm"></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Matriz Comparativa (63 DU e 252 DU)</h2>
+    <button id="cen-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <div id="cen-table-wrap" class="table-wrap"></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Gatilhos Quantitativos de Migração & Leitura Educacional</h2></div>
+  <div id="triggers-list" class="triggers-grid"></div>
+</section>
+{% endblock %}

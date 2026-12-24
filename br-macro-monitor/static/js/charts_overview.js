@@ -1,0 +1,91 @@
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    const data = await BRMM.fetchJson('data/overview.json');
+    const meta = data.meta || {};
+    const lr = meta.latest_run || {};
+
+    document.getElementById('overview-meta').textContent =
+      `Atualizado em ${meta.generated_at || '—'} · Regime: ${lr.regime_label || '—'} · SQLite: ${BRMM.fmtNum(meta.db_size_mb, 2)} MB · Runs históricos: ${meta.total_runs || 0}`;
+    document.getElementById('summary-30s').textContent = meta.summary_30s || '—';
+    document.getElementById('changes-prev').textContent = lr.changes_from_prev || 'Primeira execução registrada.';
+
+    // KPI Cards
+    const primaryIds = ['selic_meta', 'real_rate_ex_ante', 'ipca_12m', 'cores_mean_12m_est', 'ptax_venda', 'ibcbr_sa', 'dbgg_pib', 'bvsp'];
+    const kpis = data.kpis || [];
+    const ordered = primaryIds.map((id) => kpis.find((k) => k.indicator_id === id)).filter(Boolean);
+    const pal = BRMM.themePalette();
+    document.getElementById('kpi-grid').innerHTML = ordered.map((k) => `
+      <div class="kpi-card">
+        <div class="kpi-label">${k.label_pt} · ${k.unit}</div>
+        <div class="kpi-value">${BRMM.fmtNum(k.current_value, k.indicator_id === 'bvsp' ? 0 : 2)}</div>
+        <div class="kpi-delta">Δ1m: ${BRMM.fmtNum(k.delta_1m, 2)} · Δ12m: ${BRMM.fmtNum(k.delta_12m, 2)}</div>
+        ${BRMM.renderSparklineSvg(k.sparkline, pal.primary)}
+      </div>`).join('');
+
+    // Scenario Cards (252 DU)
+    const scs = data.latest_scenarios || [];
+    const scNames = ['pessimista', 'base', 'otimista'];
+    document.getElementById('scenarios-cards').innerHTML = scNames.map((sc) => {
+      const subset = scs.filter((r) => r.scenario === sc);
+      if (!subset.length) return '';
+      const prob = subset[0].probability * 100;
+      const pick = (v) => {
+        const x = subset.find((r) => r.target_variable === v);
+        return x ? BRMM.fmtNum(x.point_forecast, v === 'bvsp' ? 0 : 2) : '—';
+      };
+      return `
+        <div class="scenario-item">
+          <div class="scenario-head"><span>Cenário ${sc.charAt(0).toUpperCase() + sc.slice(1)}</span><span>${BRMM.fmtNum(prob, 0)}%</span></div>
+          <div class="scenario-metrics">IPCA: ${pick('ipca_12m')}% · Selic: ${pick('selic_meta')}% · PTAX: R$ ${pick('ptax_venda')} · Ibov: ${pick('bvsp')}</div>
+        </div>`;
+    }).join('');
+
+    const renderRegimeChart = () => {
+      const p = BRMM.themePalette();
+      const chart = BRMM.createChart('chart-regime');
+      if (!chart) return;
+      const pts = (data.regime_trajectory || []).map((r) => [r.growth_score, r.inflation_score, r.ref_month, r.regime_label]);
+      chart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'item',
+          formatter: (par) => `${par.value[2]}<br/>Regime: ${par.value[3]}<br/>Cresc.: ${BRMM.fmtNum(par.value[0])} · Inflação: ${BRMM.fmtNum(par.value[1])}`,
+        },
+        grid: { left: 48, right: 24, top: 24, bottom: 40 },
+        xAxis: { name: 'Crescimento (z)', nameLocation: 'middle', nameGap: 24, min: -2.5, max: 2.5, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+        yAxis: { name: 'Inflação (score)', min: -2.5, max: 2.5, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+        series: [{
+          type: 'line',
+          data: pts,
+          smooth: true,
+          symbolSize: (v, idx) => (idx.dataIndex === pts.length - 1 ? 14 : 7),
+          lineStyle: { color: p.primary, width: 2 },
+          itemStyle: { color: (par) => (par.dataIndex === pts.length - 1 ? p.err : p.primary) },
+          markLine: { silent: true, lineStyle: { color: p.muted, type: 'dashed' }, data: [{ xAxis: 0 }, { yAxis: 0 }] },
+        }],
+      });
+    };
+    renderRegimeChart();
+    document.addEventListener('brmm:themechange', renderRegimeChart);
+
+    BRMM.createInteractiveTable('ind-table-wrap', {
+      rows: kpis,
+      searchInputId: 'ind-search',
+      exportBtnId: 'ind-export',
+      csvName: 'indicadores_resumo.csv',
+      columns: [
+        { key: 'label_pt', label: 'Indicador' },
+        { key: 'category', label: 'Categoria' },
+        { key: 'current_value', label: 'Atual', numeric: true, render: (v) => BRMM.fmtNum(v) },
+        { key: 'delta_1m', label: 'Δ 1m', numeric: true, render: (v) => BRMM.fmtNum(v) },
+        { key: 'delta_12m', label: 'Δ 12m', numeric: true, render: (v) => BRMM.fmtNum(v) },
+        { key: 'delta_ytd', label: 'YTD', numeric: true, render: (v) => BRMM.fmtNum(v) },
+        { key: 'pct_rank_5y', label: 'Pct. 5a', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+        { key: 'z_score', label: 'Z-score', numeric: true, render: (v) => BRMM.fmtNum(v) },
+        { key: 'signal', label: 'Sinal', render: (v) => `<span class="${v === 'favoravel' ? 'sig-ok' : v === 'alerta' ? 'sig-err' : 'sig-warn'}">${v}</span>` },
+      ],
+    });
+  } catch (err) {
+    document.getElementById('overview-meta').textContent = `Erro ao carregar dados: ${err.message}`;
+  }
+});

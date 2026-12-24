@@ -1,0 +1,585 @@
+"""Camada analítica (build): alinhamento temporal sem look-ahead, métricas derivadas e regime."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from br_macro_monitor.config import IPCA_TARGET_BAND, IPCA_TARGET_CENTER
+from br_macro_monitor.db import query_df, replace_table_from_df
+
+
+def _pivot_series(df: pd.DataFrame, index_col: str, col_col: str, val_col: str) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame()
+    work = df.copy()
+    work[index_col] = pd.to_datetime(work[index_col])
+    piv = work.pivot_table(index=index_col, columns=col_col, values=val_col, aggfunc="last")
+    return piv.sort_index()
+
+
+def _safe_zscore(series: pd.Series, window: int = 60, min_periods: int = 12) -> pd.Series:
+    """Z-score estritamente causal (usa apenas observações passadas e atuais)."""
+    mu = series.rolling(window=window, min_periods=min_periods).mean()
+    sd = series.rolling(window=window, min_periods=min_periods).std()
+    return (series - mu) / sd.replace(0.0, np.nan)
+
+
+def _extract_focus_annual_daily(
+    conn: sqlite3.Connection,
+    endpoint: str,
+    indicator: str,
+    year_offset: int,
+    *,
+    as_of_date: str | None = None,
+) -> pd.Series:
+    """Extrai série diária do Focus para ano corrente + offset sem look-ahead."""
+    sql = """
+        SELECT survey_date, ref_period, median
+        FROM raw_focus
+        WHERE endpoint = ? AND indicator = ? AND ref_base = 0
+    """
+    params: list[Any] = [endpoint, indicator]
+    if as_of_date:
+        sql += " AND survey_date <= ?"
+        params.append(as_of_date)
+    df = query_df(conn, sql, tuple(params))
+    if df.empty:
+        return pd.Series(dtype=float)
+
+    df["survey_dt"] = pd.to_datetime(df["survey_date"])
+    df["target_year"] = pd.to_numeric(df["ref_period"], errors="coerce")
+    df = df.dropna(subset=["target_year"])
+    df["desired_year"] = df["survey_dt"].dt.year + year_offset
+    df = df[df["target_year"] == df["desired_year"]]
+    if df.empty:
+        return pd.Series(dtype=float)
+    s = df.sort_values("survey_dt").groupby("survey_dt")["median"].last()
+    s.name = f"{endpoint}_{indicator}_y{year_offset}"
+    return s
+
+
+def _extract_focus_12m_daily(conn: sqlite3.Connection, *, as_of_date: str | None = None) -> pd.Series:
+    sql = """
+        SELECT survey_date, smoothed, median
+        FROM raw_focus
+        WHERE endpoint = 'ExpectativasMercadoInflacao12Meses'
+          AND indicator = 'IPCA'
+          AND ref_base = 0
+    """
+    params: list[Any] = []
+    if as_of_date:
+        sql += " AND survey_date <= ?"
+        params.append(as_of_date)
+    df = query_df(conn, sql, tuple(params))
+    if df.empty:
+        return pd.Series(dtype=float)
+    # Prioriza série suavizada ('S') quando disponível
+    df["priority"] = np.where(df["smoothed"] == "S", 1, 0)
+    df = df.sort_values(["survey_date", "priority"]).groupby("survey_date")["median"].last()
+    df.index = pd.to_datetime(df.index)
+    df.name = "focus_ipca_12m"
+    return df
+
+
+def _extract_tesouro_curve_daily(conn: sqlite3.Connection, *, as_of_date: str | None = None) -> pd.DataFrame:
+    sql = """
+        SELECT ref_date, bond_type, maturity_date, sell_rate, buy_rate
+        FROM raw_tesouro
+    """
+    params: list[Any] = []
+    if as_of_date:
+        sql += " WHERE ref_date <= ?"
+        params.append(as_of_date)
+    df = query_df(conn, sql, tuple(params))
+    if df.empty:
+        return pd.DataFrame()
+
+    df["ref_dt"] = pd.to_datetime(df["ref_date"])
+    df["mat_dt"] = pd.to_datetime(df["maturity_date"])
+    df["years_to_mat"] = (df["mat_dt"] - df["ref_dt"]).dt.days / 365.25
+    df["rate"] = df["buy_rate"].combine_first(df["sell_rate"])
+    df = df.dropna(subset=["rate"])
+    df = df[df["years_to_mat"] > 0.2]
+
+    records: list[dict[str, Any]] = []
+    for ref_dt, grp in df.groupby("ref_dt"):
+        pre = grp[grp["bond_type"].str.startswith("Tesouro Prefixado")].sort_values("years_to_mat")
+        ipca = grp[grp["bond_type"].str.startswith("Tesouro IPCA+")].sort_values("years_to_mat")
+        records.append(
+            {
+                "ref_dt": ref_dt,
+                "tesouro_pre_short": float(pre["rate"].iloc[0]) if not pre.empty else np.nan,
+                "tesouro_pre_long": float(pre["rate"].iloc[-1]) if len(pre) >= 2 else (float(pre["rate"].iloc[0]) if not pre.empty else np.nan),
+                "tesouro_ipca_short": float(ipca["rate"].iloc[0]) if not ipca.empty else np.nan,
+                "tesouro_ipca_long": float(ipca["rate"].iloc[-1]) if len(ipca) >= 2 else (float(ipca["rate"].iloc[0]) if not ipca.empty else np.nan),
+            }
+        )
+    out = pd.DataFrame(records).set_index("ref_dt").sort_index()
+    out["curve_slope_pre"] = out["tesouro_pre_long"] - out["tesouro_pre_short"]
+    return out
+
+
+def classify_regime(
+    growth_score: float | None,
+    inflation_score: float | None,
+    fiscal_pressure: float | None = None,
+    global_fci: float | None = None,
+) -> tuple[str, str]:
+    """Classificação determinística e auditável de regime macro (Crescimento × Inflação)."""
+    if growth_score is None or np.isnan(growth_score) or inflation_score is None or np.isnan(inflation_score):
+        return (
+            "Indefinido",
+            "Amostra insuficiente para classificar o quadrante de crescimento e inflação.",
+        )
+
+    if growth_score >= 0 and inflation_score < 0:
+        label = "Desinflação"
+        base_desc = "Atividade acima da tendência recente com inflação arrefecendo."
+    elif growth_score >= 0 and inflation_score >= 0:
+        label = "Superaquecimento / Aperto"
+        base_desc = "Atividade resiliente acompanhada de pressões inflacionárias."
+    elif growth_score < 0 and inflation_score >= 0:
+        label = "Estagflação"
+        base_desc = "Atividade perdendo tração enquanto a inflação permanece pressionada."
+    else:
+        label = "Reflação / Desaceleração"
+        base_desc = "Atividade moderada e inflação cedendo, abrindo espaço para flexibilização."
+
+    extras: list[str] = []
+    if fiscal_pressure is not None and not np.isnan(fiscal_pressure):
+        if fiscal_pressure >= 1.5:
+            extras.append("pressão fiscal elevada (alta da DBGG/PIB)")
+        elif fiscal_pressure <= -0.5:
+            extras.append("alívio fiscal marginal")
+    if global_fci is not None and not np.isnan(global_fci):
+        if global_fci >= 0.75:
+            extras.append("ambiente global restritivo")
+        elif global_fci <= -0.75:
+            extras.append("ambiente global construtivo")
+
+    summary = base_desc if not extras else f"{base_desc} Contexto adicional: {', '.join(extras)}."
+    return label, summary
+
+
+def build_macro_panels(
+    conn: sqlite3.Connection,
+    *,
+    as_of_date: str | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Constrói painéis diário e mensal estritamente sem look-ahead bias."""
+    cond_sgs = "WHERE ref_date <= ?" if as_of_date else ""
+    params_sgs = (as_of_date,) if as_of_date else ()
+
+    sgs_df = query_df(conn, f"SELECT series_name, ref_date, value FROM raw_sgs {cond_sgs}", params_sgs)
+    fred_df = query_df(conn, f"SELECT series_id, ref_date, value FROM raw_fred {cond_sgs}", params_sgs)
+    mkt_df = query_df(conn, f"SELECT ticker, ref_date, close, adj_close FROM raw_market {cond_sgs}", params_sgs)
+
+    sgs_piv = _pivot_series(sgs_df, "ref_date", "series_name", "value")
+    fred_piv = _pivot_series(fred_df, "ref_date", "series_id", "value")
+    mkt_piv = _pivot_series(mkt_df, "ref_date", "ticker", "adj_close")
+    if mkt_piv.empty and not mkt_df.empty:
+        mkt_piv = _pivot_series(mkt_df, "ref_date", "ticker", "close")
+    elif not mkt_piv.empty:
+        mkt_close = _pivot_series(mkt_df, "ref_date", "ticker", "close")
+        mkt_piv = mkt_piv.combine_first(mkt_close)
+
+    # Descobre intervalo de dias úteis
+    indices = [df.index for df in (sgs_piv, fred_piv, mkt_piv) if not df.empty]
+    if not indices:
+        return pd.DataFrame(), pd.DataFrame()
+    min_dt = min(idx.min() for idx in indices)
+    max_dt = max(idx.max() for idx in indices)
+    if as_of_date:
+        max_dt = min(max_dt, pd.Timestamp(as_of_date))
+    bday_idx = pd.bdate_range(start=min_dt, end=max_dt)
+
+    # Painel diário (forward-fill estritamente passado -> presente, nunca bfill)
+    daily = pd.DataFrame(index=bday_idx)
+    daily.index.name = "ref_dt"
+
+    def _assign_ffill(target_col: str, source: pd.DataFrame, src_col: str, limit: int = 10) -> None:
+        if not source.empty and src_col in source.columns:
+            aligned = source[src_col].reindex(bday_idx.union(source.index)).sort_index().ffill(limit=limit)
+            daily[target_col] = aligned.reindex(bday_idx)
+        else:
+            daily[target_col] = np.nan
+
+    _assign_ffill("selic_meta", sgs_piv, "selic_meta", limit=30)
+    _assign_ffill("selic_efetiva", sgs_piv, "selic_efetiva", limit=10)
+    _assign_ffill("cdi_anual", sgs_piv, "cdi_anual", limit=10)
+    _assign_ffill("ptax_venda", sgs_piv, "ptax_venda", limit=10)
+
+    mkt_map = {
+        "bvsp": "^BVSP",
+        "usdbrl_spot": "USDBRL=X",
+        "bova11": "BOVA11.SA",
+        "smal11": "SMAL11.SA",
+        "ivvb11": "IVVB11.SA",
+        "imab11": "IMAB11.SA",
+        "b5p211": "B5P211.SA",
+        "irfm11": "IRFM11.SA",
+        "lftb11": "LFTB11.SA",
+        "sp500": "^GSPC",
+        "brent_fut": "BZ=F",
+    }
+    for col, tk in mkt_map.items():
+        _assign_ffill(col, mkt_piv, tk, limit=10)
+
+    fred_map = {
+        "dgs10": "DGS10",
+        "dgs2": "DGS2",
+        "t10y2y": "T10Y2Y",
+        "fedfunds": "FEDFUNDS",
+        "vix": "VIXCLS",
+        "dtwexbgs": "DTWEXBGS",
+        "brent_spot": "DCOILBRENTEU",
+    }
+    for col, sid in fred_map.items():
+        _assign_ffill(col, fred_piv, sid, limit=25)
+
+    # Focus diário
+    f_ipca_12m = _extract_focus_12m_daily(conn, as_of_date=as_of_date)
+    f_selic_y0 = _extract_focus_annual_daily(conn, "ExpectativasMercadoAnuais", "Selic", 0, as_of_date=as_of_date)
+    f_selic_y1 = _extract_focus_annual_daily(conn, "ExpectativasMercadoAnuais", "Selic", 1, as_of_date=as_of_date)
+
+    if not f_ipca_12m.empty:
+        daily["focus_ipca_12m"] = f_ipca_12m.reindex(bday_idx.union(f_ipca_12m.index)).sort_index().ffill(limit=25).reindex(bday_idx)
+    else:
+        daily["focus_ipca_12m"] = np.nan
+
+    if not f_selic_y0.empty:
+        s0 = f_selic_y0.reindex(bday_idx.union(f_selic_y0.index)).sort_index().ffill(limit=25).reindex(bday_idx)
+        s1 = (
+            f_selic_y1.reindex(bday_idx.union(f_selic_y1.index)).sort_index().ffill(limit=25).reindex(bday_idx)
+            if not f_selic_y1.empty
+            else s0
+        )
+        # Interpolação linear de 12 meses à frente usando ano-calendário (sem look-ahead)
+        w_next = bday_idx.dayofyear / 365.25
+        daily["focus_selic_12m"] = s0 * (1.0 - w_next) + s1.fillna(s0) * w_next
+    else:
+        daily["focus_selic_12m"] = daily["selic_meta"]
+
+    # Juro real ex-ante pela equação de Fisher
+    daily["real_rate_ex_ante"] = (
+        ((1.0 + daily["focus_selic_12m"] / 100.0) / (1.0 + daily["focus_ipca_12m"] / 100.0)) - 1.0
+    ) * 100.0
+
+    # Curva Tesouro Direto
+    td = _extract_tesouro_curve_daily(conn, as_of_date=as_of_date)
+    for col in ("tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long", "curve_slope_pre"):
+        if not td.empty and col in td.columns:
+            daily[col] = td[col].reindex(bday_idx.union(td.index)).sort_index().ffill(limit=15).reindex(bday_idx)
+        else:
+            daily[col] = np.nan
+
+    # Índice composto de condições financeiras globais (positivo = mais restritivo)
+    z_dgs10 = _safe_zscore(daily["dgs10"], window=252, min_periods=40)
+    z_vix = _safe_zscore(daily["vix"], window=252, min_periods=40)
+    z_dxy = _safe_zscore(daily["dtwexbgs"], window=252, min_periods=40)
+    z_slope = _safe_zscore(-daily["t10y2y"], window=252, min_periods=40)  # inversão = aperto
+    fci_frame = pd.concat([z_dgs10, z_vix, z_dxy, z_slope], axis=1)
+    daily["global_fci"] = fci_frame.mean(axis=1, skipna=True)
+
+    # ---- Painel Mensal ----
+    m_daily = daily.resample("ME").last()
+    if not sgs_piv.empty:
+        sgs_m = sgs_piv.resample("ME").last()
+        for col in ("ipca_12m", "ipca_difusao", "ipca_ex0", "ipca_ms", "ipca_ex2", "igpm_mensal", "ibcbr_sa", "dbgg_pib", "balanca_comercial"):
+            if col in sgs_m.columns:
+                m_daily[col] = sgs_m[col].reindex(m_daily.index)
+            else:
+                m_daily[col] = np.nan
+    else:
+        for col in ("ipca_12m", "ipca_difusao", "ipca_ex0", "ipca_ms", "ipca_ex2", "igpm_mensal", "ibcbr_sa", "dbgg_pib", "balanca_comercial"):
+            m_daily[col] = np.nan
+
+    # Forward fill controlado apenas para séries mensais com atraso de divulgação (até 2 meses)
+    for col in ("ipca_12m", "ipca_difusao", "ipca_ex0", "ipca_ms", "ipca_ex2", "ibcbr_sa", "dbgg_pib", "balanca_comercial"):
+        m_daily[col] = m_daily[col].ffill(limit=2)
+
+    cores_cols = ["ipca_ex0", "ipca_ms", "ipca_ex2"]
+    m_daily["cores_mean"] = m_daily[cores_cols].mean(axis=1, skipna=True)
+    m_daily["cores_std"] = m_daily[cores_cols].std(axis=1, skipna=True)
+    m_daily["cores_mean_12m_est"] = (((1.0 + m_daily["cores_mean"] / 100.0).rolling(12, min_periods=6).apply(np.prod, raw=True)) - 1.0) * 100.0
+    m_daily["ipca_accel_3m"] = m_daily["ipca_12m"].diff(3)
+
+    m_daily["ibcbr_mom"] = m_daily["ibcbr_sa"].pct_change(1, fill_method=None) * 100.0
+    m_daily["ibcbr_qoq_ann"] = ((m_daily["ibcbr_sa"] / m_daily["ibcbr_sa"].shift(3)) ** 4 - 1.0) * 100.0
+    m_daily["ibcbr_yoy"] = m_daily["ibcbr_sa"].pct_change(12, fill_method=None) * 100.0
+
+    m_daily["dbgg_delta_12m"] = m_daily["dbgg_pib"].diff(12)
+    m_daily["balanca_12m"] = m_daily["balanca_comercial"].rolling(12, min_periods=6).sum()
+    m_daily["real_rate_ex_post"] = (
+        ((1.0 + m_daily["selic_meta"] / 100.0) / (1.0 + m_daily["ipca_12m"] / 100.0)) - 1.0
+    ) * 100.0
+
+    # Focus anuais e Top 5 no fechamento de cada mês
+    focus_specs = [
+        ("focus_ipca_y0", "ExpectativasMercadoAnuais", "IPCA", 0),
+        ("focus_ipca_y1", "ExpectativasMercadoAnuais", "IPCA", 1),
+        ("focus_selic_y0", "ExpectativasMercadoAnuais", "Selic", 0),
+        ("focus_selic_y1", "ExpectativasMercadoAnuais", "Selic", 1),
+        ("focus_pib_y0", "ExpectativasMercadoAnuais", "PIB Total", 0),
+        ("focus_cambio_y0", "ExpectativasMercadoAnuais", "Câmbio", 0),
+        ("focus_top5_ipca_y0", "ExpectativasMercadoTop5Anuais", "IPCA", 0),
+        ("focus_top5_selic_y0", "ExpectativasMercadoTop5Anuais", "Selic", 0),
+    ]
+    for col, ep, ind, off in focus_specs:
+        s = _extract_focus_annual_daily(conn, ep, ind, off, as_of_date=as_of_date)
+        if not s.empty:
+            m_daily[col] = s.resample("ME").last().reindex(m_daily.index).ffill(limit=2)
+        else:
+            m_daily[col] = np.nan
+
+    m_daily["focus_div_ipca"] = m_daily["focus_top5_ipca_y0"] - m_daily["focus_ipca_y0"]
+    m_daily["focus_div_selic"] = m_daily["focus_top5_selic_y0"] - m_daily["focus_selic_y0"]
+
+    # Scores causais de regime (Crescimento × Inflação)
+    g_raw = m_daily["ibcbr_qoq_ann"].combine_first(m_daily["ibcbr_yoy"])
+    m_daily["regime_growth_score"] = _safe_zscore(g_raw, window=36, min_periods=6).clip(-3.0, 3.0)
+    infl_gap = m_daily["ipca_12m"] - IPCA_TARGET_CENTER
+    m_daily["regime_inflation_score"] = (
+        0.55 * (infl_gap / IPCA_TARGET_BAND)
+        + 0.45 * _safe_zscore(m_daily["ipca_12m"].diff(3).fillna(0.0), window=36, min_periods=6).fillna(0.0)
+    ).clip(-3.0, 3.0)
+    m_daily["fiscal_pressure"] = m_daily["dbgg_delta_12m"].fillna(0.0)
+
+    labels: list[str] = []
+    for row in m_daily[["regime_growth_score", "regime_inflation_score", "fiscal_pressure", "global_fci"]].itertuples(index=False):
+        lbl, _ = classify_regime(row[0], row[1], row[2], row[3])
+        labels.append(lbl)
+    m_daily["regime_label"] = labels
+
+    # Prepara DataFrames para gravação SQLite
+    daily_out = daily.reset_index()
+    daily_out["ref_date"] = daily_out["ref_dt"].dt.date.astype(str)
+    daily_cols = [
+        "ref_date", "selic_meta", "selic_efetiva", "cdi_anual", "ptax_venda", "bvsp", "usdbrl_spot",
+        "bova11", "smal11", "ivvb11", "imab11", "b5p211", "irfm11", "lftb11", "sp500", "brent_fut",
+        "dgs10", "dgs2", "t10y2y", "fedfunds", "vix", "dtwexbgs", "brent_spot",
+        "focus_ipca_12m", "focus_selic_12m", "real_rate_ex_ante",
+        "tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long",
+        "curve_slope_pre", "global_fci",
+    ]
+    daily_out = daily_out[daily_cols]
+
+    monthly_out = m_daily.reset_index().rename(columns={"ref_dt": "month_end"})
+    monthly_out["ref_month"] = monthly_out["month_end"].dt.strftime("%Y-%m")
+    monthly_out["ref_date"] = monthly_out["month_end"].dt.date.astype(str)
+    monthly_cols = [
+        "ref_month", "ref_date", "selic_meta", "cdi_anual", "ptax_venda", "ipca_12m", "ipca_difusao",
+        "ipca_ex0", "ipca_ms", "ipca_ex2", "cores_mean", "cores_std", "cores_mean_12m_est",
+        "ipca_accel_3m", "igpm_mensal", "ibcbr_sa", "ibcbr_mom", "ibcbr_qoq_ann", "ibcbr_yoy",
+        "dbgg_pib", "dbgg_delta_12m", "balanca_comercial", "balanca_12m", "real_rate_ex_post",
+        "real_rate_ex_ante", "focus_ipca_y0", "focus_ipca_y1", "focus_selic_y0", "focus_selic_y1",
+        "focus_pib_y0", "focus_cambio_y0", "focus_ipca_12m", "focus_top5_ipca_y0",
+        "focus_top5_selic_y0", "focus_div_ipca", "focus_div_selic", "dgs10", "t10y2y", "vix",
+        "dtwexbgs", "brent_spot", "global_fci", "bvsp", "regime_label", "regime_growth_score",
+        "regime_inflation_score", "fiscal_pressure",
+    ]
+    monthly_out = monthly_out[monthly_cols]
+
+    return daily_out, monthly_out
+
+
+def _pct_rank(series: pd.Series, current: float, window: int) -> float | None:
+    s = series.dropna().tail(window)
+    if len(s) < 6:
+        return None
+    return float((s <= current).mean() * 100.0)
+
+
+def _semantic_signal(indicator_id: str, current: float, delta_3m: float | None, z_score: float | None) -> str:
+    if z_score is None:
+        return "neutro"
+    if indicator_id in {"ipca_12m", "cores_mean_12m_est", "ipca_difusao", "dbgg_pib", "vix", "dgs10", "ptax_venda"}:
+        if z_score >= 1.0 or (delta_3m is not None and delta_3m > 0.6 and indicator_id in {"ipca_12m", "dbgg_pib"}):
+            return "alerta"
+        if z_score <= -0.5:
+            return "favoravel"
+        return "atencao" if z_score > 0.35 else "neutro"
+    if indicator_id in {"ibcbr_sa", "bvsp", "balanca_12m"}:
+        if z_score >= 0.5:
+            return "favoravel"
+        if z_score <= -0.8:
+            return "alerta"
+        return "neutro"
+    return "neutro"
+
+
+def compute_indicators_summary(monthly_df: pd.DataFrame) -> pd.DataFrame:
+    """Consolida KPIs atuais, deltas, percentis 5a/10a, z-score e sparklines."""
+    if monthly_df.empty:
+        return pd.DataFrame()
+
+    specs = [
+        ("selic_meta", "Selic Meta", "Juros", "% a.a."),
+        ("real_rate_ex_ante", "Juro Real ex-ante", "Juros", "% a.a."),
+        ("real_rate_ex_post", "Juro Real ex-post", "Juros", "% a.a."),
+        ("ipca_12m", "IPCA 12m", "Inflação", "%"),
+        ("cores_mean_12m_est", "Média dos Núcleos (12m est.)", "Inflação", "%"),
+        ("ipca_difusao", "Difusão do IPCA", "Inflação", "%"),
+        ("igpm_mensal", "IGP-M mensal", "Inflação", "% m/m"),
+        ("ptax_venda", "Câmbio PTAX", "Câmbio", "R$/US$"),
+        ("ibcbr_sa", "IBC-Br (dessaz.)", "Atividade", "pts"),
+        ("ibcbr_yoy", "IBC-Br YoY", "Atividade", "%"),
+        ("dbgg_pib", "DBGG / PIB", "Fiscal", "% PIB"),
+        ("balanca_12m", "Balança Comercial 12m", "Externo", "US$ mi"),
+        ("bvsp", "Ibovespa", "Mercado", "pts"),
+        ("dgs10", "Treasury 10Y (EUA)", "Global", "% a.a."),
+        ("vix", "VIX", "Global", "pts"),
+        ("global_fci", "Condições Globais (FCI)", "Global", "z-score"),
+    ]
+
+    work = monthly_df.copy().sort_values("ref_month")
+    work["year"] = work["ref_month"].str.slice(0, 4)
+    cur_year = str(work["year"].iloc[-1])
+    prev_year_rows = work[work["year"] < cur_year]
+
+    rows: list[dict[str, Any]] = []
+    for ind_id, label, cat, unit in specs:
+        if ind_id not in work.columns:
+            continue
+        s = pd.to_numeric(work[ind_id], errors="coerce").dropna()
+        if s.empty:
+            continue
+        idx_last = s.index[-1]
+        as_of = str(work.loc[idx_last, "ref_date"])
+        cur = float(s.iloc[-1])
+        d1 = float(cur - s.iloc[-2]) if len(s) >= 2 else None
+        d3 = float(cur - s.iloc[-4]) if len(s) >= 4 else None
+        d12 = float(cur - s.iloc[-13]) if len(s) >= 13 else None
+
+        ytd: float | None = None
+        if not prev_year_rows.empty and ind_id in prev_year_rows.columns:
+            prev_vals = pd.to_numeric(prev_year_rows[ind_id], errors="coerce").dropna()
+            if not prev_vals.empty:
+                ytd = float(cur - float(prev_vals.iloc[-1]))
+
+        p5 = _pct_rank(s, cur, 60)
+        p10 = _pct_rank(s, cur, 120)
+        tail = s.tail(60)
+        z = float((cur - tail.mean()) / tail.std()) if len(tail) >= 12 and float(tail.std()) > 0 else 0.0
+        direction = "alta" if (d1 is not None and d1 > 1e-6) else ("queda" if (d1 is not None and d1 < -1e-6) else "estavel")
+        signal = _semantic_signal(ind_id, cur, d3, z)
+        spark = [round(float(v), 4) for v in s.tail(18).tolist()]
+
+        rows.append(
+            {
+                "indicator_id": ind_id,
+                "label_pt": label,
+                "category": cat,
+                "unit": unit,
+                "as_of_date": as_of,
+                "current_value": round(cur, 4),
+                "delta_1m": round(d1, 4) if d1 is not None else None,
+                "delta_3m": round(d3, 4) if d3 is not None else None,
+                "delta_12m": round(d12, 4) if d12 is not None else None,
+                "delta_ytd": round(ytd, 4) if ytd is not None else None,
+                "pct_rank_5y": round(p5, 1) if p5 is not None else None,
+                "pct_rank_10y": round(p10, 1) if p10 is not None else None,
+                "z_score": round(z, 3),
+                "direction": direction,
+                "signal": signal,
+                "sparkline_json": json.dumps(spark),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def build_all(conn: sqlite3.Connection) -> dict[str, int]:
+    """Executa o comando build e grava as tabelas analíticas no SQLite."""
+    daily_df, monthly_df = build_macro_panels(conn)
+    summary_df = compute_indicators_summary(monthly_df)
+    replace_table_from_df(conn, "macro_panel_daily", daily_df)
+    replace_table_from_df(conn, "macro_panel_monthly", monthly_df)
+    replace_table_from_df(conn, "indicators_summary", summary_df)
+    conn.commit()
+    return {
+        "macro_panel_daily": len(daily_df),
+        "macro_panel_monthly": len(monthly_df),
+        "indicators_summary": len(summary_df),
+    }
+
+
+def compute_focus_revisions(conn: sqlite3.Connection, endpoint: str = "ExpectativasMercadoAnuais") -> list[dict[str, Any]]:
+    """Calcula revisões do Focus em 1s, 4s e 13s + comparação com Top 5."""
+    df = query_df(
+        conn,
+        """
+        SELECT indicator, survey_date, ref_period, median, std, min_val, max_val, respondents
+        FROM raw_focus
+        WHERE endpoint = ? AND ref_base = 0
+        ORDER BY survey_date ASC
+        """,
+        (endpoint,),
+    )
+    if df.empty:
+        return []
+    df["survey_dt"] = pd.to_datetime(df["survey_date"])
+    cur_year = date.today().year
+    df = df[df["ref_period"].isin([str(cur_year), str(cur_year + 1), str(cur_year + 2)])]
+    if df.empty:
+        return []
+
+    top5_df = query_df(
+        conn,
+        """
+        SELECT indicator, survey_date, ref_period, median
+        FROM raw_focus
+        WHERE endpoint = 'ExpectativasMercadoTop5Anuais' AND ref_base = 0
+        ORDER BY survey_date ASC
+        """,
+    )
+    top5_latest: dict[tuple[str, str], float] = {}
+    if not top5_df.empty:
+        last_t5 = top5_df.sort_values("survey_date").groupby(["indicator", "ref_period"]).last().reset_index()
+        for r in last_t5.to_dict(orient="records"):
+            if r["median"] is not None:
+                top5_latest[(str(r["indicator"]), str(r["ref_period"]))] = float(r["median"])
+
+    out: list[dict[str, Any]] = []
+    for (ind, ref_p), grp in df.groupby(["indicator", "ref_period"]):
+        grp = grp.sort_values("survey_dt")
+        last = grp.iloc[-1]
+        last_dt = last["survey_dt"]
+        val_now = float(last["median"]) if pd.notna(last["median"]) else None
+        if val_now is None:
+            continue
+
+        def _val_at_lag(days: int) -> float | None:
+            cutoff = last_dt - pd.Timedelta(days=days)
+            sub = grp[grp["survey_dt"] <= cutoff]
+            if sub.empty or pd.isna(sub.iloc[-1]["median"]):
+                return None
+            return float(sub.iloc[-1]["median"])
+
+        v1 = _val_at_lag(7)
+        v4 = _val_at_lag(28)
+        v13 = _val_at_lag(91)
+        t5 = top5_latest.get((str(ind), str(ref_p)))
+        out.append(
+            {
+                "indicator": str(ind),
+                "ref_period": str(ref_p),
+                "survey_date": last_dt.date().isoformat(),
+                "median": round(val_now, 4),
+                "std": round(float(last["std"]), 4) if pd.notna(last["std"]) else None,
+                "min_val": round(float(last["min_val"]), 4) if pd.notna(last["min_val"]) else None,
+                "max_val": round(float(last["max_val"]), 4) if pd.notna(last["max_val"]) else None,
+                "respondents": int(last["respondents"]) if pd.notna(last["respondents"]) else None,
+                "rev_1w": round(val_now - v1, 4) if v1 is not None else None,
+                "rev_4w": round(val_now - v4, 4) if v4 is not None else None,
+                "rev_13w": round(val_now - v13, 4) if v13 is not None else None,
+                "top5_median": round(t5, 4) if t5 is not None else None,
+                "div_top5": round(t5 - val_now, 4) if t5 is not None else None,
+            }
+        )
+    return sorted(out, key=lambda x: (x["indicator"], x["ref_period"]))

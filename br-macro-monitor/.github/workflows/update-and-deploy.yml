@@ -1,0 +1,107 @@
+name: Update & Deploy BR Macro Monitor
+
+on:
+  schedule:
+    # 10:00 BRT (13:00 UTC) — após divulgação matinal do Boletim Focus / abertura
+    - cron: "0 13 * * 1-5"
+    # 19:30 BRT (22:30 UTC) — após fechamento da B3 e consolidação diária
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      force_outlook:
+        description: "Forçar regravação do run live de hoje"
+        required: false
+        type: boolean
+        default: false
+      run_backfill:
+        description: "Executar backfill walk-forward (24 meses)"
+        required: false
+        type: boolean
+        default: false
+      skip_ingest:
+        description: "Pular coleta externa (apenas rebuild/report)"
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: ["main"]
+    paths-ignore:
+      - "data/macro_monitor.db"
+      - "README.md"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "macro-monitor-pipeline"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Sync dependencies
+        run: uv sync --frozen --all-extras || uv sync --all-extras
+
+      - name: Run backfill (optional)
+        if: ${{ inputs.run_backfill == true }}
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: uv run macro-monitor backfill-history --months 24
+
+      - name: Run full pipeline
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.skip_ingest }}" = "true" ]; then ARGS="$ARGS --skip-ingest"; fi
+          if [ "${{ inputs.force_outlook }}" = "true" ]; then ARGS="$ARGS --force-outlook"; fi
+          uv run macro-monitor run-all $ARGS
+
+      - name: Check SQLite integrity
+        run: |
+          python3 -c "import sqlite3; c=sqlite3.connect('data/macro_monitor.db'); r=c.execute('PRAGMA integrity_check;').fetchone()[0]; print('integrity_check:', r); assert r=='ok'"
+
+      - name: Commit & push updated SQLite database
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f data/macro_monitor.db ] && ! git diff --quiet -- data/macro_monitor.db; then
+            git add data/macro_monitor.db
+            git commit -m "chore(data): update macro_monitor.db [skip ci]"
+            git push
+          elif [ -f data/macro_monitor.db ] && [ -n "$(git status --porcelain data/macro_monitor.db)" ]; then
+            git add data/macro_monitor.db
+            git commit -m "chore(data): initialize macro_monitor.db [skip ci]"
+            git push
+          else
+            echo "No changes in data/macro_monitor.db."
+          fi
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

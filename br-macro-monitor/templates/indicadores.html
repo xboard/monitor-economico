@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block page_scripts %}
+<script defer src="static/js/charts_indicadores.js"></script>
+{% endblock %}
+{% block content %}
+<section class="page-head">
+  <p class="kicker">Painel Macroeconômico Completo</p>
+  <h1 class="page-title">Inflação, Juros, Atividade, Fiscal & Global</h1>
+  <p class="page-meta">Séries históricas com zoom interativo e comparação temporal.</p>
+</section>
+
+<div class="tab-bar" role="tablist" aria-label="Grupos de indicadores">
+  <button class="tab-btn active" data-tab="inflacao" type="button">Inflação</button>
+  <button class="tab-btn" data-tab="juros" type="button">Juros & Curva</button>
+  <button class="tab-btn" data-tab="atividade" type="button">Atividade, Fiscal & Externo</button>
+  <button class="tab-btn" data-tab="global" type="button">Global & Ativos</button>
+</div>
+
+<section id="tab-inflacao" class="tab-panel active">
+  <div class="panel">
+    <div class="panel-head"><h2>IPCA 12m vs. Média dos Núcleos (est. 12m)</h2></div>
+    <div id="chart-ipca-nucleos" class="chart-box"></div>
+    <details class="how-to-read">
+      <summary>Como ler este gráfico</summary>
+      <p>Quando a média dos núcleos (EX0, MS e EX2) acompanha ou supera o IPCA cheio, há indício de pressão inflacionária persistente, e não apenas choque pontual de alimentos ou energia.</p>
+    </details>
+  </div>
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head"><h2>Difusão do IPCA (%)</h2></div>
+      <div id="chart-difusao" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>IGP-M mensal (%)</h2></div>
+      <div id="chart-igpm" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-juros" class="tab-panel">
+  <div class="panel">
+    <div class="panel-head"><h2>Selic Meta, CDI e Juro Real ex-ante</h2></div>
+    <div id="chart-juros" class="chart-box"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h2>Curva do Tesouro Direto (Atual vs. 1 semana vs. 1 mês)</h2></div>
+    <div id="chart-curva-td" class="chart-box"></div>
+    <details class="how-to-read">
+      <summary>Como ler este gráfico</summary>
+      <p>Deslocamentos para cima indicam abertura da curva (exigência de maior prêmio de risco); deslocamentos para baixo refletem fechamento das taxas futuras.</p>
+    </details>
+  </div>
+</section>
+
+<section id="tab-atividade" class="tab-panel">
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head"><h2>IBC-Br (dessaz.) e variação YoY</h2></div>
+      <div id="chart-ibcbr" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>DBGG / PIB (%)</h2></div>
+      <div id="chart-dbgg" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head"><h2>Balança Comercial acumulada 12m (US$ mi)</h2></div>
+      <div id="chart-balanca" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Dólar PTAX (R$/US$)</h2></div>
+      <div id="chart-ptax" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-global" class="tab-panel">
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head"><h2>Treasury 10Y, Spread 10Y-2Y e VIX</h2></div>
+      <div id="chart-global-rates" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Dólar Global (Broad) & Petróleo Brent</h2></div>
+      <div id="chart-global-fx" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h2>Desempenho Comparativo de Ativos & ETFs (Base 100 · últimos 252 DU)</h2></div>
+    <div id="chart-base100" class="chart-box"></div>
+  </div>
+</section>
+{% endblock %}

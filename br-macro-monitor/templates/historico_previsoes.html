@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block page_scripts %}
+<script defer src="static/js/charts_historico.js"></script>
+{% endblock %}
+{% block content %}
+<section class="page-head">
+  <p class="kicker">Auditoria Quantitativa & Reconciliação</p>
+  <h1 class="page-title">Histórico, Evolução dos Cenários & Previsto × Real</h1>
+  <p class="page-meta">Compare projeções ao vivo e backfill walk-forward (sem look-ahead bias) diretamente contra os dados realizados.</p>
+</section>
+
+<section class="toolbar-panel">
+  <label class="field">
+    <span>Variável</span>
+    <select id="hist-var-select" class="select"></select>
+  </label>
+  <label class="field">
+    <span>Horizonte</span>
+    <select id="hist-horizon-select" class="select">
+      <option value="63">63 DU (~3 meses)</option>
+      <option value="252" selected>252 DU (~12 meses)</option>
+    </select>
+  </label>
+  <label class="field">
+    <span>Origem</span>
+    <select id="hist-type-select" class="select">
+      <option value="all">Todos</option>
+      <option value="live">Ao vivo (live)</option>
+      <option value="backfill_walk_forward">Backfill walk-forward</option>
+    </select>
+  </label>
+  <label class="field">
+    <span>Replay de run</span>
+    <select id="hist-run-select" class="select"></select>
+  </label>
+</section>
+
+<section class="kpi-grid kpi-compact" id="metrics-cards" aria-label="Métricas de validação"></section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head"><h2>Previsto × Realizado ao Longo do Tempo (com banda 80%)</h2></div>
+    <div id="chart-hist-compare" class="chart-box"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h2>Dispersão Previsto × Real (diagonal 45° = acerto perfeito)</h2></div>
+    <div id="chart-hist-scatter" class="chart-box"></div>
+  </div>
+</section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head"><h2>Evolução das Projeções (Drift Chart) vs. Mediana Focus</h2></div>
+    <div id="chart-hist-drift" class="chart-box chart-sm"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h2>Evolução Histórica das Probabilidades (100%)</h2></div>
+    <div id="chart-hist-probs" class="chart-box chart-sm"></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Série Temporal dos Erros (Previsto − Realizado)</h2></div>
+  <div id="chart-hist-errors" class="chart-box chart-sm"></div>
+</section>
+
+<section class="panel" id="replay-panel">
+  <div class="panel-head"><h2>Replay da Execução Selecionada</h2></div>
+  <div id="replay-body" class="replay-box"></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Tabela Auditável Previsto × Real</h2>
+    <div class="table-controls">
+      <input id="hist-search" class="input" type="search" placeholder="Filtrar data, status ou cenário…" />
+      <button id="hist-export" class="btn-secondary" type="button">Exportar CSV</button>
+    </div>
+  </div>
+  <div id="hist-table-wrap" class="table-wrap"></div>
+</section>
+{% endblock %}

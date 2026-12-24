@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block page_scripts %}
+<script defer src="static/js/charts_metodologia.js"></script>
+{% endblock %}
+{% block content %}
+<section class="page-head">
+  <p class="kicker">Transparência & Operação</p>
+  <h1 class="page-title">Metodologia, Fontes e Saúde do Pipeline</h1>
+  <p class="page-meta">Fórmulas determinísticas, catálogos oficiais e histórico de execuções.</p>
+</section>
+
+<section class="panel prose-panel">
+  <h2>Princípios Metodológicos</h2>
+  <p><strong>Sem look-ahead bias:</strong> os painéis analíticos e o backfill histórico utilizam exclusivamente informações publicadas até a data de referência (<code>as_of_date</code>). Nenhum preenchimento retroativo (<code>bfill</code>) é permitido.</p>
+  <p><strong>Juro real ex-ante:</strong> calculado pela equação de Fisher com base nas expectativas Focus de 12 meses: <code>((1 + Selic_Focus_12m) / (1 + IPCA_Focus_12m)) - 1</code>.</p>
+  <p><strong>Banco único SQLite:</strong> execuções locais operam em modo <code>WAL</code> com <code>UPSERT</code> idempotente; ao final do comando <code>run-all</code>, o banco passa por <code>wal_checkpoint(TRUNCATE)</code>, conversão para <code>journal_mode = DELETE</code>, <code>VACUUM</code>, <code>ANALYZE</code> e <code>integrity_check</code> antes do versionamento no Git.</p>
+  <p><strong>Aviso legal:</strong> todo o conteúdo possui caráter estritamente educacional e analítico, não configurando recomendação individualizada de compra ou venda de ativos.</p>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Saúde Atual das Séries & Fontes</h2></div>
+  <div id="freshness-table" class="table-wrap"></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Execuções Recentes do Pipeline</h2></div>
+  <div id="pipeline-table" class="table-wrap"></div>
+</section>
+{% endblock %}

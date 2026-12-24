@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block page_scripts %}
+<script defer src="static/js/charts_focus.js"></script>
+{% endblock %}
+{% block content %}
+<section class="page-head">
+  <p class="kicker">Expectativas de Mercado · Boletim Focus</p>
+  <h1 class="page-title">Focus, Top 5 e Calor das Revisões</h1>
+  <p class="page-meta">Medianas anuais, bandas de incerteza (mínimo/máximo e ±1 desvio), Copom e câmbio mensal.</p>
+</section>
+
+<section class="toolbar-panel">
+  <label class="field">
+    <span>Indicador</span>
+    <select id="focus-ind-select" class="select">
+      <option value="IPCA">IPCA</option>
+      <option value="Selic">Selic</option>
+      <option value="PIB Total">PIB Total</option>
+      <option value="Câmbio">Câmbio</option>
+    </select>
+  </label>
+  <label class="field">
+    <span>Ano-calendário</span>
+    <select id="focus-year-select" class="select"></select>
+  </label>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Evolução da Mediana Focus vs. Top 5 e Banda Mín/Máx</h2>
+  </div>
+  <div id="chart-focus-evolution" class="chart-box"></div>
+  <details class="how-to-read">
+    <summary>Como ler este gráfico</summary>
+    <p>A faixa sombreada indica a dispersão mínima–máxima entre as instituições pesquisadas. Quando a mediana Top 5 se descola do consenso geral, costuma antecipar revisões direcionais.</p>
+  </details>
+</section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head"><h2>Curva Selic esperada por reunião do Copom</h2></div>
+    <div id="chart-focus-selic" class="chart-box chart-sm"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h2>Câmbio mensal esperado (ExpectativaMercadoMensais)</h2></div>
+    <div id="chart-focus-cambio" class="chart-box chart-sm"></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Calor das Revisões (1s, 4s e 13s)</h2>
+    <button id="focus-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <div id="focus-rev-table" class="table-wrap"></div>
+</section>
+{% endblock %}

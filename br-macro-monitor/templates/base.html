@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ page_title }} · br-macro-monitor</title>
+  <meta name="description" content="Boletim macroeconômico quantitativo brasileiro com dados BCB, Focus, Tesouro Direto, FRED e yfinance." />
+  <link rel="stylesheet" href="static/css/styles.css" />
+  <script>
+    (function () {
+      var saved = localStorage.getItem('brmm_theme');
+      if (saved === 'dark' || (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+    })();
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+  <script defer src="static/js/common.js"></script>
+  {% block page_scripts %}{% endblock %}
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html">br-macro-monitor</a>
+      <nav class="site-nav" aria-label="Navegação principal">
+        {% for item in nav_items %}
+        <a href="{{ item.href }}" class="nav-link {% if active_page == item.href %}active{% endif %}">{{ item.label }}</a>
+        {% endfor %}
+      </nav>
+      <button id="theme-toggle" class="btn-secondary" type="button" aria-label="Alternar tema claro/escuro">Tema</button>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>br-macro-monitor · Conteúdo educacional e informativo (não constitui recomendação de investimento).</span>
+      <span>Atualizado em {{ meta.generated_at or '—' }}</span>
+    </div>
+  </footer>
+</body>
+</html>

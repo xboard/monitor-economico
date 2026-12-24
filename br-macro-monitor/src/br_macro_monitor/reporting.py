@@ -1,0 +1,465 @@
+"""Geração de relatório Markdown e exportação de JSONs leves em site/data/."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from br_macro_monitor.config import (
+    FOCUS_ENDPOINTS,
+    FRED_SERIES,
+    MARKET_TICKERS,
+    SGS_SERIES,
+    TARGET_LABELS_PT,
+    TARGET_UNITS,
+    TARGET_VARIABLES,
+    Settings,
+)
+from br_macro_monitor.db import query_df
+from br_macro_monitor.features import compute_focus_revisions
+from br_macro_monitor.outlook import load_latest_run
+
+
+def _clean_records(df: pd.DataFrame) -> list[dict[str, Any]]:
+    if df.empty:
+        return []
+    out = df.replace([float("inf"), float("-inf")], None)
+    return out.where(pd.notna(out), None).to_dict(orient="records")
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+def _format_pt_br(value: float | None, decimals: int = 2) -> str:
+    if value is None:
+        return "—"
+    return f"{value:,.{decimals}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def build_summary_30s(
+    regime: dict[str, Any] | None,
+    kpis: list[dict[str, Any]],
+    latest_scenarios: list[dict[str, Any]],
+) -> str:
+    kpi_map = {k["indicator_id"]: k["current_value"] for k in kpis}
+    selic = _format_pt_br(kpi_map.get("selic_meta"))
+    ipca = _format_pt_br(kpi_map.get("ipca_12m"))
+    ptax = _format_pt_br(kpi_map.get("ptax_venda"))
+    juro_real = _format_pt_br(kpi_map.get("real_rate_ex_ante"))
+    regime_name = regime["regime_label"] if regime else "Indefinido"
+    probs = {r["scenario"]: r["probability"] for r in latest_scenarios if r["horizon_du"] == 252}
+    p_base = _format_pt_br((probs.get("base") or 0.0) * 100, 0)
+    return (
+        f"A economia brasileira encontra-se em regime de {regime_name}. "
+        f"Selic meta em {selic}% a.a., juro real ex-ante em {juro_real}% a.a., "
+        f"IPCA acumulado em 12 meses de {ipca}% e dólar PTAX em R$ {ptax}. "
+        f"O cenário base para 252 DU concentra {p_base}% de probabilidade calibrada."
+    )
+
+
+def generate_markdown_report(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    latest_run: dict[str, Any] | None,
+    kpis: list[dict[str, Any]],
+    latest_scenarios: list[dict[str, Any]],
+    metrics: list[dict[str, Any]],
+) -> str:
+    lines: list[str] = [
+        "# br-macro-monitor — Relatório Macroeconômico Consolidado",
+        "",
+        f"**Gerado em:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}",
+        "",
+    ]
+    if latest_run:
+        lines += [
+            f"## Regime Atual: {latest_run['regime_label']}",
+            "",
+            latest_run["regime_summary"],
+            "",
+            f"**O que mudou desde a execução anterior:** {latest_run.get('changes_from_prev') or '—'}",
+            "",
+        ]
+
+    lines += [
+        "## Indicadores-Chave",
+        "",
+        "| Indicador | Valor Atual | Δ 1m | Δ 12m | Percentil 5a | Sinal |",
+        "| --- | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for k in kpis:
+        lines.append(
+            f"| {k['label_pt']} ({k['unit']}) | {_format_pt_br(k['current_value'])} | "
+            f"{_format_pt_br(k['delta_1m'])} | {_format_pt_br(k['delta_12m'])} | "
+            f"{_format_pt_br(k['pct_rank_5y'], 1)}% | {k['signal']} |"
+        )
+
+    lines += ["", "## Cenários Atuais (252 DU)", ""]
+    s252 = [s for s in latest_scenarios if s["horizon_du"] == 252]
+    if s252:
+        lines += [
+            "| Variável | Cenário | Prob. | Projeção | Banda 80% | Focus Ref. |",
+            "| --- | --- | ---: | ---: | --- | ---: |",
+        ]
+        for s in s252:
+            lines.append(
+                f"| {TARGET_LABELS_PT.get(s['target_variable'], s['target_variable'])} | "
+                f"{s['scenario'].capitalize()} | {_format_pt_br(s['probability']*100, 0)}% | "
+                f"{_format_pt_br(s['point_forecast'])} | "
+                f"[{_format_pt_br(s['lower_80'])}; {_format_pt_br(s['upper_80'])}] | "
+                f"{_format_pt_br(s.get('focus_median_ref'))} |"
+            )
+    else:
+        lines.append("Sem cenários registrados até o momento.")
+
+    lines += ["", "## Métricas de Validação (Consolidado)", ""]
+    m_all = [m for m in metrics if m["run_type"] == "all"]
+    if m_all:
+        lines += [
+            "| Variável | Horizonte | N | MAE | RMSE | Viés | Hit Rate | Cob. 80% | Skill vs Focus | Skill vs Naive |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for m in m_all:
+            lines.append(
+                f"| {TARGET_LABELS_PT.get(m['target_variable'], m['target_variable'])} | {m['horizon_du']} DU | "
+                f"{m['n_obs']} | {_format_pt_br(m['mae'])} | {_format_pt_br(m['rmse'])} | "
+                f"{_format_pt_br(m['bias'])} | {_format_pt_br(m['hit_rate'], 1)}% | "
+                f"{_format_pt_br(m['cov_80'], 1)}% | {_format_pt_br(m['skill_vs_focus'], 3)} | "
+                f"{_format_pt_br(m['skill_vs_naive'], 3)} |"
+            )
+    else:
+        lines.append("Ainda não há previsões fechadas para avaliação fora da amostra.")
+
+    lines += [
+        "",
+        "---",
+        "*Nota metodológica: conteúdo estritamente informativo e educacional. Não constitui recomendação de investimento.*",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, Any]:
+    """Exporta JSONs otimizados em site/data/ e relatório Markdown report_latest.md."""
+    settings.ensure_dirs()
+    out_dir = settings.site_data_dir
+
+    kpis_df = query_df(conn, "SELECT * FROM indicators_summary")
+    kpis = _clean_records(kpis_df)
+    for k in kpis:
+        raw_spark = k.pop("sparkline_json", None)
+        k["sparkline"] = json.loads(raw_spark) if raw_spark else []
+
+    monthly_df = query_df(conn, "SELECT * FROM macro_panel_monthly ORDER BY ref_month ASC")
+    monthly = _clean_records(monthly_df)
+
+    daily_df = query_df(
+        conn,
+        """
+        SELECT * FROM (
+            SELECT * FROM macro_panel_daily ORDER BY ref_date DESC LIMIT 520
+        ) ORDER BY ref_date ASC
+        """,
+    )
+    daily = _clean_records(daily_df)
+
+    latest_run = load_latest_run(conn)
+    latest_scenarios: list[dict[str, Any]] = []
+    latest_trajectories: list[dict[str, Any]] = []
+    if latest_run:
+        sf_df = query_df(
+            conn,
+            "SELECT * FROM scenario_forecasts WHERE run_id = ? ORDER BY target_variable, horizon_du, scenario",
+            (latest_run["run_id"],),
+        )
+        latest_scenarios = _clean_records(sf_df)
+        for s in latest_scenarios:
+            raw_t = s.pop("triggers_json", None)
+            s["triggers"] = json.loads(raw_t) if raw_t else []
+        tr_df = query_df(
+            conn,
+            "SELECT * FROM scenario_trajectories WHERE run_id = ? ORDER BY target_variable, scenario, step_date",
+            (latest_run["run_id"],),
+        )
+        latest_trajectories = _clean_records(tr_df)
+
+    # Curvas do Tesouro Direto (atual vs 1 semana vs 1 mês)
+    td_dates_df = query_df(conn, "SELECT DISTINCT ref_date FROM raw_tesouro ORDER BY ref_date DESC LIMIT 45")
+    tesouro_curves: dict[str, Any] = {"snapshots": []}
+    if not td_dates_df.empty:
+        all_dates = [str(d) for d in td_dates_df["ref_date"].tolist()]
+        picked = [("Atual", all_dates[0])]
+        if len(all_dates) > 5:
+            picked.append(("1 semana atrás", all_dates[5]))
+        if len(all_dates) > 21:
+            picked.append(("1 mês atrás", all_dates[21]))
+        for label, d_iso in picked:
+            c_df = query_df(
+                conn,
+                """
+                SELECT bond_type, maturity_date, buy_rate, sell_rate, buy_pu, sell_pu
+                FROM raw_tesouro
+                WHERE ref_date = ?
+                ORDER BY bond_type, maturity_date
+                """,
+                (d_iso,),
+            )
+            tesouro_curves["snapshots"].append(
+                {"label": label, "ref_date": d_iso, "bonds": _clean_records(c_df)}
+            )
+
+    # Focus consolidado
+    focus_annual = _clean_records(
+        query_df(
+            conn,
+            """
+            SELECT indicator, survey_date, ref_period, median, mean, std, min_val, max_val, respondents
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativasMercadoAnuais' AND ref_base = 0
+              AND survey_date >= date('now', '-540 day')
+            ORDER BY survey_date ASC
+            """,
+        )
+    )
+    focus_top5 = _clean_records(
+        query_df(
+            conn,
+            """
+            SELECT indicator, survey_date, ref_period, median
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativasMercadoTop5Anuais' AND ref_base = 0
+              AND survey_date >= date('now', '-540 day')
+            ORDER BY survey_date ASC
+            """,
+        )
+    )
+    focus_selic_meetings = _clean_records(
+        query_df(
+            conn,
+            """
+            SELECT survey_date, ref_period, median, min_val, max_val, std
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativasMercadoSelic' AND ref_base = 0
+              AND survey_date = (SELECT MAX(survey_date) FROM raw_focus WHERE endpoint = 'ExpectativasMercadoSelic')
+            ORDER BY ref_period ASC
+            """,
+        )
+    )
+    focus_cambio_monthly = _clean_records(
+        query_df(
+            conn,
+            """
+            SELECT survey_date, ref_period, median, min_val, max_val, std
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativaMercadoMensais' AND indicator = 'Câmbio' AND ref_base = 0
+              AND survey_date = (SELECT MAX(survey_date) FROM raw_focus WHERE endpoint = 'ExpectativaMercadoMensais' AND indicator = 'Câmbio')
+            ORDER BY ref_period ASC
+            """,
+        )
+    )
+    focus_revisions = compute_focus_revisions(conn)
+
+    # Histórico de runs, cenários e reconciliação
+    runs = _clean_records(query_df(conn, "SELECT * FROM forecast_runs ORDER BY as_of_date DESC, created_at DESC"))
+    history_forecasts = _clean_records(
+        query_df(
+            conn,
+            """
+            SELECT r.run_id, r.as_of_date, r.run_type, r.regime_label,
+                   f.target_variable, f.horizon_du, f.target_date, f.scenario,
+                   f.probability, f.point_forecast, f.lower_80, f.upper_80,
+                   f.lower_95, f.upper_95, f.focus_median_ref, f.focus_top5_ref
+            FROM scenario_forecasts f
+            JOIN forecast_runs r ON r.run_id = f.run_id
+            ORDER BY r.as_of_date ASC, f.target_variable, f.horizon_du
+            """,
+        )
+    )
+    realized = _clean_records(
+        query_df(
+            conn,
+            """
+            SELECT sr.*, r.as_of_date, r.run_type, r.regime_label
+            FROM scenario_realized sr
+            JOIN forecast_runs r ON r.run_id = sr.run_id
+            ORDER BY r.as_of_date DESC, sr.target_variable, sr.horizon_du, sr.scenario
+            """,
+        )
+    )
+    metrics = _clean_records(query_df(conn, "SELECT * FROM validation_metrics ORDER BY run_type, target_variable, horizon_du"))
+
+    # Saúde operacional e catálogo de fontes
+    pipeline_runs = _clean_records(
+        query_df(conn, "SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 30")
+    )
+    for pr in pipeline_runs:
+        raw_src = pr.pop("sources_json", None)
+        pr["sources"] = json.loads(raw_src) if raw_src else {}
+
+    series_freshness: list[dict[str, Any]] = []
+    for spec in SGS_SERIES:
+        row = conn.execute(
+            "SELECT MAX(ref_date), COUNT(*) FROM raw_sgs WHERE series_name = ?",
+            (spec.name,),
+        ).fetchone()
+        series_freshness.append(
+            {
+                "source": "BCB SGS",
+                "id": f"{spec.name} ({spec.code})",
+                "label": spec.label_pt,
+                "latest_date": row[0] if row else None,
+                "rows": int(row[1]) if row else 0,
+            }
+        )
+    for ep in FOCUS_ENDPOINTS:
+        row = conn.execute(
+            "SELECT MAX(survey_date), COUNT(*) FROM raw_focus WHERE endpoint = ?",
+            (ep.endpoint,),
+        ).fetchone()
+        series_freshness.append(
+            {
+                "source": "BCB Focus",
+                "id": ep.endpoint,
+                "label": ep.description,
+                "latest_date": row[0] if row else None,
+                "rows": int(row[1]) if row else 0,
+            }
+        )
+    for fs in FRED_SERIES:
+        row = conn.execute(
+            "SELECT MAX(ref_date), COUNT(*) FROM raw_fred WHERE series_id = ?",
+            (fs.series_id,),
+        ).fetchone()
+        series_freshness.append(
+            {
+                "source": "FRED",
+                "id": fs.series_id,
+                "label": fs.label_pt,
+                "latest_date": row[0] if row else None,
+                "rows": int(row[1]) if row else 0,
+            }
+        )
+    for mk in MARKET_TICKERS:
+        row = conn.execute(
+            "SELECT MAX(ref_date), COUNT(*) FROM raw_market WHERE ticker = ?",
+            (mk.ticker,),
+        ).fetchone()
+        series_freshness.append(
+            {
+                "source": "yfinance",
+                "id": mk.ticker,
+                "label": mk.label_pt,
+                "latest_date": row[0] if row else None,
+                "rows": int(row[1]) if row else 0,
+            }
+        )
+
+    db_size = settings.db_path.stat().st_size if settings.db_path.exists() else 0
+    generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    summary_30s = build_summary_30s(latest_run, kpis, latest_scenarios)
+
+    # Série normalizada base 100 para ativos de referência (últimos 252 DU)
+    asset_cols = ["bvsp", "bova11", "smal11", "ivvb11", "imab11", "b5p211", "irfm11", "lftb11", "sp500"]
+    asset_base100: dict[str, Any] = {"dates": [], "series": {}}
+    if not daily_df.empty:
+        tail_d = daily_df.tail(252).copy()
+        asset_base100["dates"] = tail_d["ref_date"].tolist()
+        for c in asset_cols:
+            if c in tail_d.columns:
+                s = pd.to_numeric(tail_d[c], errors="coerce")
+                first_valid = s.first_valid_index()
+                if first_valid is not None and float(s.loc[first_valid]) > 0:
+                    norm = (s / float(s.loc[first_valid]) * 100.0).round(2)
+                    asset_base100["series"][c] = [None if pd.isna(v) else float(v) for v in norm.tolist()]
+
+    # Grava arquivos JSON otimizados
+    meta = {
+        "generated_at": generated_at,
+        "db_size_bytes": db_size,
+        "db_size_mb": round(db_size / (1024 * 1024), 2),
+        "latest_run": latest_run,
+        "summary_30s": summary_30s,
+        "total_runs": len(runs),
+        "target_variables": [
+            {"id": v, "label": TARGET_LABELS_PT[v], "unit": TARGET_UNITS[v]} for v in TARGET_VARIABLES
+        ],
+    }
+
+    _write_json(out_dir / "meta.json", meta)
+    _write_json(out_dir / "overview.json", {
+        "meta": meta,
+        "kpis": kpis,
+        "regime_trajectory": [
+            {
+                "ref_month": r["ref_month"],
+                "regime_label": r["regime_label"],
+                "growth_score": r["regime_growth_score"],
+                "inflation_score": r["regime_inflation_score"],
+            }
+            for r in monthly[-18:]
+            if r.get("regime_growth_score") is not None and r.get("regime_inflation_score") is not None
+        ],
+        "latest_scenarios": [s for s in latest_scenarios if s["horizon_du"] == 252],
+    })
+    _write_json(out_dir / "indicadores.json", {
+        "monthly": monthly,
+        "daily": daily,
+        "tesouro_curves": tesouro_curves,
+        "asset_base100": asset_base100,
+    })
+    _write_json(out_dir / "focus.json", {
+        "annual": focus_annual,
+        "top5": focus_top5,
+        "selic_meetings": focus_selic_meetings,
+        "cambio_monthly": focus_cambio_monthly,
+        "revisions": focus_revisions,
+    })
+    _write_json(out_dir / "cenarios.json", {
+        "latest_run": latest_run,
+        "forecasts": latest_scenarios,
+        "trajectories": latest_trajectories,
+        "history_monthly": monthly[-36:],
+        "history_daily": daily[-180:],
+        "target_labels": TARGET_LABELS_PT,
+    })
+    _write_json(out_dir / "historico.json", {
+        "runs": runs,
+        "forecasts": history_forecasts,
+        "realized": realized,
+        "metrics": metrics,
+        "target_labels": TARGET_LABELS_PT,
+        "monthly_actuals": [
+            {
+                "ref_date": r["ref_date"],
+                "ipca_12m": r.get("ipca_12m"),
+                "selic_meta": r.get("selic_meta"),
+                "ptax_venda": r.get("ptax_venda"),
+                "ibcbr_sa": r.get("ibcbr_sa"),
+                "dbgg_pib": r.get("dbgg_pib"),
+                "bvsp": r.get("bvsp"),
+            }
+            for r in monthly
+        ],
+    })
+    _write_json(out_dir / "metodologia.json", {
+        "meta": meta,
+        "pipeline_runs": pipeline_runs,
+        "series_freshness": series_freshness,
+        "catalog": {
+            "sgs": [s.__dict__ for s in SGS_SERIES],
+            "focus": [f.__dict__ for f in FOCUS_ENDPOINTS],
+            "fred": [fr.__dict__ for fr in FRED_SERIES],
+            "yfinance": [m.__dict__ for m in MARKET_TICKERS],
+        },
+    })
+
+    report_md = generate_markdown_report(conn, settings, latest_run, kpis, latest_scenarios, metrics)
+    (out_dir / "report_latest.md").write_text(report_md, encoding="utf-8")
+
+    return {"meta": meta, "report_path": str(out_dir / "report_latest.md"), "data_dir": str(out_dir)}
