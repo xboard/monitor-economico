@@ -560,7 +560,7 @@ def compute_focus_revisions(conn: sqlite3.Connection, endpoint: str = "Expectati
     if not top5_df.empty:
         last_t5 = top5_df.sort_values("survey_date").groupby(["indicator", "ref_period"]).last().reset_index()
         for r in last_t5.to_dict(orient="records"):
-            if r["median"] is not None:
+            if pd.notna(r["median"]):
                 top5_latest[(str(r["indicator"]), str(r["ref_period"]))] = float(r["median"])
 
     out: list[dict[str, Any]] = []

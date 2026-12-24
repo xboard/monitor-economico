@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,19 +26,40 @@ from br_macro_monitor.features import compute_focus_revisions
 from br_macro_monitor.outlook import load_latest_run
 
 
+def _sanitize_json(value: Any) -> Any:
+    """Converte NaN/Inf/pd.NA recursivamente para None garantindo JSON RFC 8259 válido."""
+    if value is None or isinstance(value, bool | str | int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k): _sanitize_json(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_sanitize_json(v) for v in value]
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return value
+
+
 def _clean_records(df: pd.DataFrame) -> list[dict[str, Any]]:
     if df.empty:
         return []
-    out = df.replace([float("inf"), float("-inf")], None)
     return [
-        {str(k): v for k, v in row.items()}
-        for row in out.where(pd.notna(out), None).to_dict(orient="records")
+        {str(k): _sanitize_json(v) for k, v in row.items()}
+        for row in df.to_dict(orient="records")
     ]
 
 
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    clean_payload = _sanitize_json(payload)
+    path.write_text(
+        json.dumps(clean_payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+        encoding="utf-8",
+    )
 
 
 def _format_pt_br(value: float | None, decimals: int = 2) -> str:
