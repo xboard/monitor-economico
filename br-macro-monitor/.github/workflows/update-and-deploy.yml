@@ -96,17 +96,32 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -f data/macro_monitor.db ] && ! git diff --quiet -- data/macro_monitor.db; then
-            git add data/macro_monitor.db
-            git commit -m "chore(data): update macro_monitor.db [skip ci]"
-            git push origin HEAD:main
-          elif [ -f data/macro_monitor.db ] && [ -n "$(git status --porcelain data/macro_monitor.db)" ]; then
-            git add data/macro_monitor.db
-            git commit -m "chore(data): initialize macro_monitor.db [skip ci]"
-            git push origin HEAD:main
-          else
-            echo "No changes in data/macro_monitor.db."
+          DB_PATH="data/macro_monitor.db"
+          if [ ! -f "$DB_PATH" ]; then
+            echo "$DB_PATH not found."
+            exit 0
           fi
+          TMP_DB="$(mktemp)"
+          cp "$DB_PATH" "$TMP_DB"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            mkdir -p "$(dirname "$DB_PATH")"
+            cp "$TMP_DB" "$DB_PATH"
+            if git diff --quiet -- "$DB_PATH" && [ -z "$(git status --porcelain "$DB_PATH")" ]; then
+              echo "No changes in $DB_PATH."
+              break
+            fi
+            git add "$DB_PATH"
+            git commit -m "chore(data): update macro_monitor.db [skip ci]"
+            if git push origin HEAD:main; then
+              echo "Pushed $DB_PATH successfully on attempt $attempt."
+              break
+            fi
+            echo "Push attempt $attempt rejected; retrying..."
+            sleep 3
+          done
+          rm -f "$TMP_DB"
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
