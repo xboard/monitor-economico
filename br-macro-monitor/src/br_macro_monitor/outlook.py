@@ -18,6 +18,7 @@ from br_macro_monitor.config import (
     RunType,
     Settings,
 )
+from br_macro_monitor.bvar_forecast import generate_bvar_forecasts
 from br_macro_monitor.db import query_df, utc_now_iso
 from br_macro_monitor.features import build_macro_panels, classify_regime
 from br_macro_monitor.ml_forecast import generate_ml_forecasts
@@ -480,6 +481,15 @@ def generate_outlook(
         run_type=run_type,
         force=force,
     )
+    bvar_written = generate_bvar_forecasts(
+        conn,
+        settings,
+        monthly_df,
+        run_id=run_id,
+        as_of_date=ref_date,
+        run_type=run_type,
+        force=force,
+    )
     return {
         "run_id": run_id,
         "as_of_date": as_of_iso,
@@ -489,6 +499,7 @@ def generate_outlook(
         "forecasts_written": len(scenario_rows),
         "trajectories_written": len(traj_rows),
         "ml_forecasts_written": ml_written,
+        "bvar_forecasts_written": bvar_written,
     }
 
 

@@ -359,6 +359,87 @@ CREATE TABLE IF NOT EXISTS ml_validation_metrics (
     PRIMARY KEY (run_type, target_variable, horizon_du)
 );
 
+CREATE TABLE IF NOT EXISTS bvar_forecasts (
+    run_id TEXT NOT NULL,
+    as_of_date TEXT NOT NULL,
+    run_type TEXT NOT NULL,
+    target_variable TEXT NOT NULL,
+    horizon_du INTEGER NOT NULL,
+    target_date TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    ci_method TEXT NOT NULL,
+    point_forecast REAL NOT NULL,
+    lower_80 REAL NOT NULL,
+    upper_80 REAL NOT NULL,
+    lower_95 REAL NOT NULL,
+    upper_95 REAL NOT NULL,
+    lambda_tightness REAL NOT NULL,
+    lags INTEGER NOT NULL,
+    train_n INTEGER NOT NULL,
+    cv_folds INTEGER NOT NULL,
+    cv_rmse_std REAL,
+    n_draws INTEGER NOT NULL,
+    system_vars_json TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, target_variable, horizon_du),
+    FOREIGN KEY (run_id) REFERENCES forecast_runs (run_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bvar_var_horizon ON bvar_forecasts (target_variable, horizon_du, target_date);
+
+CREATE TABLE IF NOT EXISTS bvar_trajectories (
+    run_id TEXT NOT NULL,
+    target_variable TEXT NOT NULL,
+    step_date TEXT NOT NULL,
+    value REAL NOT NULL,
+    lower_80 REAL NOT NULL,
+    upper_80 REAL NOT NULL,
+    PRIMARY KEY (run_id, target_variable, step_date),
+    FOREIGN KEY (run_id) REFERENCES forecast_runs (run_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS bvar_realized (
+    run_id TEXT NOT NULL,
+    target_variable TEXT NOT NULL,
+    horizon_du INTEGER NOT NULL,
+    target_date TEXT NOT NULL,
+    forecast_value REAL NOT NULL,
+    lower_80 REAL NOT NULL,
+    upper_80 REAL NOT NULL,
+    lower_95 REAL NOT NULL,
+    upper_95 REAL NOT NULL,
+    realized_value REAL,
+    realized_date TEXT,
+    abs_error REAL,
+    sq_error REAL,
+    pct_error REAL,
+    signed_error REAL,
+    inside_80 INTEGER,
+    inside_95 INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('pendente', 'em_andamento', 'fechado')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, target_variable, horizon_du),
+    FOREIGN KEY (run_id) REFERENCES forecast_runs (run_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bvarr_lookup ON bvar_realized (target_variable, horizon_du, status);
+
+CREATE TABLE IF NOT EXISTS bvar_validation_metrics (
+    computed_at TEXT NOT NULL,
+    run_type TEXT NOT NULL,
+    target_variable TEXT NOT NULL,
+    horizon_du INTEGER NOT NULL,
+    n_obs INTEGER NOT NULL,
+    mae REAL,
+    rmse REAL,
+    mape REAL,
+    bias REAL,
+    hit_rate REAL,
+    cov_80 REAL,
+    cov_95 REAL,
+    mae_naive_ref REAL,
+    skill_vs_naive REAL,
+    PRIMARY KEY (run_type, target_variable, horizon_du)
+);
+
 -- Governança operacional
 CREATE TABLE IF NOT EXISTS pipeline_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

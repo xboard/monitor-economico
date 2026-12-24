@@ -35,6 +35,27 @@ window.BRMM = (function () {
     };
   }
 
+  function modelPalette() {
+    const dark = document.documentElement.classList.contains('dark');
+    return {
+      realized: dark ? '#34d399' : '#15803d',
+      regra: dark ? '#60a5fa' : '#1d4ed8',
+      regraPess: dark ? '#f87171' : '#dc2626',
+      regraOpt: dark ? '#2dd4bf' : '#0d9488',
+      ml: dark ? '#fbbf24' : '#d97706',
+      bvar: dark ? '#a78bfa' : '#7c3aed',
+      focus: dark ? '#94a3b8' : '#64748b',
+    };
+  }
+
+  function hexToRgba(hex, alpha) {
+    const h = hex.replace('#', '');
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
   async function fetchJson(path) {
     const resp = await fetch(path, { cache: 'no-store' });
     if (!resp.ok) throw new Error(`HTTP ${resp.status} ao carregar ${path}`);
@@ -197,5 +218,5 @@ window.BRMM = (function () {
   }
 
   document.addEventListener('DOMContentLoaded', initTheme);
-  return { fetchJson, fmtNum, fmtPct, createChart, themePalette, renderSparklineSvg, createInteractiveTable, exportCsv };
+  return { fetchJson, fmtNum, fmtPct, createChart, themePalette, modelPalette, hexToRgba, renderSparklineSvg, createInteractiveTable, exportCsv };
 })();

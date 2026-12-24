@@ -6,7 +6,7 @@
 <section class="page-head">
   <p class="kicker">Auditoria Quantitativa & Reconciliação</p>
   <h1 class="page-title">Histórico, Evolução dos Cenários & Previsto × Real</h1>
-  <p class="page-meta">Compare projeções ao vivo e backfill walk-forward (sem look-ahead bias) diretamente contra os dados realizados.</p>
+  <p class="page-meta">Compare projeções ao vivo e backfill walk-forward (sem look-ahead bias) entre Regra (Base + Focus), ML (Ridge + Conformal) e BVAR (Minnesota Prior).</p>
 </section>
 
 <section class="toolbar-panel">
@@ -35,38 +35,74 @@
   </label>
 </section>
 
+<section class="model-bar" aria-label="Filtro de modelos exibidos nos gráficos">
+  <span class="model-bar-label">Modelos nos gráficos:</span>
+  <label class="model-toggle"><input type="checkbox" id="show-realized" checked /><span class="swatch swatch-realized"></span>Realizado</label>
+  <label class="model-toggle"><input type="checkbox" id="show-regra" checked /><span class="swatch swatch-regra"></span>Regra (Base)</label>
+  <label class="model-toggle"><input type="checkbox" id="show-ml" checked /><span class="swatch swatch-ml"></span>ML (Ridge)</label>
+  <label class="model-toggle"><input type="checkbox" id="show-bvar" checked /><span class="swatch swatch-bvar"></span>BVAR (Minnesota)</label>
+  <label class="model-toggle"><input type="checkbox" id="show-focus" checked /><span class="swatch swatch-focus"></span>Mediana Focus</label>
+  <label class="band-field">
+    <span>Banda 80%:</span>
+    <select id="hist-band-select" class="select">
+      <option value="none">Nenhuma</option>
+      <option value="regra" selected>Regra (Base)</option>
+      <option value="ml">ML (Conformal)</option>
+      <option value="bvar">BVAR (Posterior MC)</option>
+    </select>
+  </label>
+</section>
+
 <section class="kpi-grid kpi-compact" id="metrics-cards" aria-label="Métricas de validação"></section>
 
 <section class="panel" id="ml-compare-panel">
-  <div class="panel-head"><h2>Comparativo Fora da Amostra: Modelo Regra vs. ML (Ridge + IC Conformal)</h2></div>
+  <div class="panel-head"><h2>Comparativo Fora da Amostra: Regra vs. ML (Ridge) vs. BVAR</h2></div>
   <div id="ml-compare-table" class="table-wrap"></div>
 </section>
 
-<section class="split-grid">
-  <div class="panel">
-    <div class="panel-head"><h2>Previsto × Realizado ao Longo do Tempo (com banda 80%)</h2></div>
-    <div id="chart-hist-compare" class="chart-box"></div>
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>Previsto × Realizado ao Longo do Tempo</h2>
+      <div class="panel-sub" id="hist-compare-sub">Banda 80% ativa identificada explicitamente na legenda e no tooltip.</div>
+    </div>
   </div>
-  <div class="panel">
-    <div class="panel-head"><h2>Dispersão Previsto × Real (diagonal 45° = acerto perfeito)</h2></div>
-    <div id="chart-hist-scatter" class="chart-box"></div>
-  </div>
+  <div id="chart-hist-compare" class="chart-box chart-lg"></div>
 </section>
 
 <section class="split-grid">
   <div class="panel">
-    <div class="panel-head"><h2>Evolução das Projeções (Drift Chart) vs. Mediana Focus</h2></div>
-    <div id="chart-hist-drift" class="chart-box chart-sm"></div>
+    <div class="panel-head">
+      <h2>Dispersão Previsto × Real (45° = acerto perfeito)</h2>
+      <span class="panel-sub">Círculo: Regra · Triângulo: ML · Losango: BVAR</span>
+    </div>
+    <div id="chart-hist-scatter" class="chart-box"></div>
   </div>
   <div class="panel">
-    <div class="panel-head"><h2>Evolução Histórica das Probabilidades (100%)</h2></div>
-    <div id="chart-hist-probs" class="chart-box chart-sm"></div>
+    <div class="panel-head">
+      <h2>Evolução das Projeções (Drift Chart) vs. Focus</h2>
+      <span class="panel-sub">Comparativo por data de emissão (<code>as_of_date</code>).</span>
+    </div>
+    <div id="chart-hist-drift" class="chart-box"></div>
   </div>
 </section>
 
 <section class="panel">
-  <div class="panel-head"><h2>Série Temporal dos Erros (Previsto − Realizado)</h2></div>
-  <div id="chart-hist-errors" class="chart-box chart-sm"></div>
+  <div class="panel-head">
+    <h2>Série Temporal dos Erros (Previsto − Realizado)</h2>
+    <span class="panel-sub">Barras agrupadas por modelo selecionado (mesmas cores em todo o painel).</span>
+  </div>
+  <div id="chart-hist-errors" class="chart-box"></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>Evolução Histórica das Probabilidades (100%) — Apenas Modelo Regra</h2>
+      <div class="panel-sub">Exclusivo dos cenários Pessimista / Base / Otimista do modelo Regra. ML (Ridge) e BVAR estimam previsões pontuais com intervalos probabilísticos, sem probabilidades de cenário.</div>
+    </div>
+  </div>
+  <div id="chart-hist-probs" class="chart-box chart-sm"></div>
 </section>
 
 <section class="panel" id="replay-panel">
@@ -76,7 +112,7 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Tabela Auditável Previsto × Real</h2>
+    <h2>Tabela Auditável Previsto × Real (Modelo Regra — Base)</h2>
     <div class="table-controls">
       <input id="hist-search" class="input" type="search" placeholder="Filtrar data, status ou cenário…" />
       <button id="hist-export" class="btn-secondary" type="button">Exportar CSV</button>

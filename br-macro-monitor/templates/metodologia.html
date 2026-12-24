@@ -106,6 +106,21 @@
   <p>• <strong>Intervalo de confiança de 80% e 95% (<em>Conformal Prediction</em>):</strong> em vez de assumir erros Gaussianos, os quantis de amostra finita dos resíduos fora da amostra da CV definem as faixas <code>[ŷ − q<sub>80</sub>, ŷ + q<sub>80</sub>]</code> e <code>[ŷ − q<sub>95</sub>, ŷ + q<sub>95</sub>]</code> (<code>conformal_oos</code> quando há ≥ 12 resíduos; fallback Normal caso contrário). A cobertura empírica (<code>cv_cov_80</code>) é publicada ao lado da projeção.</p>
 </section>
 
+<section class="panel prose-panel">
+  <h2>Modelo BVAR (Bayesian VAR com Minnesota Prior)</h2>
+  <p>O <strong>BVAR</strong> (<code>bvar_forecast.py</code>) modela as 6 séries macroeconômicas em conjunto como um <strong>sistema dinâmico acoplado</strong> (variações mensais <code>Δy</code> para taxas/razões e <code>100·Δlog y</code> para câmbio, IBC-Br e Ibovespa), capturando efeitos cruzados e realimentação entre inflação, juros, atividade, câmbio, fiscal e bolsa.</p>
+  <p>• <strong>Minnesota Prior (Bañbura, Giannone &amp; Reichlin, 2010):</strong> encolhe os coeficientes das defasagens em direção a zero (equivalente a passeio aleatório em nível), penalizando mais fortemente defasagens longas (decaimento <code>1/lag</code>) e variáveis com menor histórico.</p>
+  <p>• <strong>Calibração fora da amostra (<code>λ</code>):</strong> o hiperparâmetro de <em>tightness</em> é selecionado na grade <code>[0,05; 0,1; 0,2; 0,5; 1,0]</code> via CV expansiva purgada em horizonte de 3 meses.</p>
+  <p>• <strong>Bandas de 80% e 95% via simulação posterior:</strong> 300 sorteios determinísticos da distribuição Normal–Inverse-Wishart propagam tanto a incerteza dos parâmetros quanto a covariância dos choques <code>Σ</code> mês a mês, gerando a mediana, as bandas P10–P90 (80%) / P2,5–P97,5 (95%) e as trajetórias intermediárias (21, 63, 126, 189 e 252 DU) do <em>Fan Chart</em>.</p>
+  <p><strong>Convenção fixa de cores em todos os gráficos:</strong>
+    <span class="swatch swatch-realized"></span> Realizado ·
+    <span class="swatch swatch-regra"></span> Regra (Base + Focus) ·
+    <span class="swatch swatch-ml"></span> ML (Ridge + Conformal) ·
+    <span class="swatch swatch-bvar"></span> BVAR (Minnesota Prior) ·
+    <span class="swatch swatch-focus"></span> Mediana Focus.
+  </p>
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>Saúde Atual das Séries & Fontes</h2></div>
   <div id="freshness-table" class="table-wrap"></div>

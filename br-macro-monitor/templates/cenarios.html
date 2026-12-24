@@ -5,29 +5,55 @@
 {% block content %}
 <section class="page-head">
   <p class="kicker">Projeções Transparentes · 63 DU & 252 DU</p>
-  <h1 class="page-title">Cenários Pessimista, Base e Otimista</h1>
+  <h1 class="page-title">Cenários Pessimista, Base, Otimista, ML & BVAR</h1>
   <p class="page-meta" id="cenarios-meta">Carregando execução mais recente…</p>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2 id="fan-title">Fan Chart — Trajetória e Banda 80%</h2>
+      <div class="panel-sub" id="fan-sub">Compare trajetórias e escolha exatamente de qual modelo exibir o intervalo de 80%.</div>
+    </div>
+    <div class="table-controls">
+      <select id="fan-var-select" class="select"></select>
+    </div>
+  </div>
+  <div class="model-bar" aria-label="Modelos exibidos no Fan Chart">
+    <span class="model-bar-label">Exibir:</span>
+    <label class="model-toggle"><input type="checkbox" id="cen-show-regra" checked /><span class="swatch swatch-regra"></span>Regra (Base)</label>
+    <label class="model-toggle"><input type="checkbox" id="cen-show-regra-sc" checked /><span class="swatch swatch-regra-sc"></span>Pessimista / Otimista</label>
+    <label class="model-toggle"><input type="checkbox" id="cen-show-bvar" checked /><span class="swatch swatch-bvar"></span>BVAR (Minnesota)</label>
+    <label class="model-toggle"><input type="checkbox" id="cen-show-ml" checked /><span class="swatch swatch-ml"></span>ML (Ridge 252 DU)</label>
+    <label class="band-field">
+      <span>Banda 80%:</span>
+      <select id="cen-band-select" class="select">
+        <option value="none">Nenhuma</option>
+        <option value="regra" selected>Regra (Base)</option>
+        <option value="bvar">BVAR (Posterior MC)</option>
+      </select>
+    </label>
+  </div>
+  <div id="chart-fan" class="chart-box chart-lg"></div>
 </section>
 
 <section class="split-grid">
   <div class="panel">
-    <div class="panel-head"><h2>Distribuição de Probabilidades</h2></div>
+    <div class="panel-head">
+      <h2>Distribuição de Probabilidades (Regra)</h2>
+      <span class="panel-sub">Exclusivo dos cenários Pessimista / Base / Otimista.</span>
+    </div>
     <div id="chart-prob-donut" class="chart-box chart-sm"></div>
   </div>
   <div class="panel">
-    <div class="panel-head">
-      <h2>Fan Chart — Trajetória e Bandas 80%</h2>
-      <div class="table-controls">
-        <select id="fan-var-select" class="select"></select>
-      </div>
-    </div>
-    <div id="chart-fan" class="chart-box chart-sm"></div>
+    <div class="panel-head"><h2>Comparativo Direto — Projeções 252 DU</h2></div>
+    <div id="model-summary-table" class="table-wrap"></div>
   </div>
 </section>
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Matriz Comparativa (63 DU e 252 DU)</h2>
+    <h2>Matriz Comparativa de Cenários (Regra — 63 DU e 252 DU)</h2>
     <button id="cen-export" class="btn-secondary" type="button">Exportar CSV</button>
   </div>
   <div id="cen-table-wrap" class="table-wrap"></div>
@@ -39,6 +65,14 @@
     <button id="ml-export" class="btn-secondary" type="button">Exportar CSV</button>
   </div>
   <div id="ml-table-wrap" class="table-wrap"></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Previsão BVAR — Minnesota Prior + Simulação Posterior (80% e 95%)</h2>
+    <button id="bvar-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <div id="bvar-table-wrap" class="table-wrap"></div>
 </section>
 
 <section class="panel">
