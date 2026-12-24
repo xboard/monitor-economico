@@ -1,0 +1,122 @@
+name: Update & Deploy BR Macro Monitor
+
+on:
+  schedule:
+    # 20:30 BRT (23:30 UTC, sem horário de verão) — segunda a sexta após fechamento diário
+    - cron: "30 23 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      force_outlook:
+        description: "Forçar regravação do run live de hoje"
+        required: false
+        type: boolean
+        default: false
+      run_backfill:
+        description: "Executar backfill walk-forward (24 meses)"
+        required: false
+        type: boolean
+        default: false
+      skip_ingest:
+        description: "Pular coleta externa (apenas rebuild/report)"
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: ["main"]
+    paths:
+      - "br-macro-monitor/**"
+      - ".github/workflows/update-and-deploy.yml"
+    paths-ignore:
+      - "br-macro-monitor/data/macro_monitor.db"
+      - "br-macro-monitor/README.md"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "macro-monitor-pipeline"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: br-macro-monitor
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: br-macro-monitor/pyproject.toml
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Sync dependencies
+        run: |
+          if [ -f uv.lock ]; then
+            uv sync --frozen --all-extras
+          else
+            uv sync --all-extras
+          fi
+
+      - name: Run backfill (first run or manual request)
+        if: ${{ inputs.run_backfill == true }}
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: uv run macro-monitor backfill-history --months 24
+
+      - name: Run full pipeline
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.skip_ingest }}" = "true" ]; then ARGS="$ARGS --skip-ingest"; fi
+          if [ "${{ inputs.force_outlook }}" = "true" ]; then ARGS="$ARGS --force-outlook"; fi
+          uv run macro-monitor run-all $ARGS
+
+      - name: Check SQLite integrity
+        run: |
+          python3 -c "import sqlite3; c=sqlite3.connect('data/macro_monitor.db'); r=c.execute('PRAGMA integrity_check;').fetchone()[0]; print('integrity_check:', r); assert r=='ok'"
+
+      - name: Commit & push updated SQLite database
+        working-directory: .
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          DB_PATH="br-macro-monitor/data/macro_monitor.db"
+          if [ -f "$DB_PATH" ] && ! git diff --quiet -- "$DB_PATH"; then
+            git add "$DB_PATH"
+            git commit -m "chore(data): update macro_monitor.db [skip ci]"
+            git push origin HEAD:main
+          elif [ -f "$DB_PATH" ] && [ -n "$(git status --porcelain "$DB_PATH")" ]; then
+            git add "$DB_PATH"
+            git commit -m "chore(data): initialize macro_monitor.db [skip ci]"
+            git push origin HEAD:main
+          else
+            echo "No changes in $DB_PATH."
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: br-macro-monitor/site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -202,8 +202,8 @@ class Settings(BaseSettings):
     http_max_retries: int = 3
     http_backoff_base: float = 1.5
 
-    fred_api_key: str | None = Field(default=None, alias="FRED_API_KEY")
-    git_sha: str | None = Field(default=None, alias="GITHUB_SHA")
+    fred_api_key: str | None = Field(default=None, validation_alias="FRED_API_KEY")
+    git_sha: str | None = Field(default=None, validation_alias="GITHUB_SHA")
 
     @property
     def site_data_dir(self) -> Path:

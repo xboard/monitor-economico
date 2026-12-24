@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+br-macro-monitor/.venv/
+br-macro-monitor/**/__pycache__/
+br-macro-monitor/data/*.db-wal
+br-macro-monitor/data/*.db-shm
+br-macro-monitor/data/*.db-journal
+br-macro-monitor/site/
