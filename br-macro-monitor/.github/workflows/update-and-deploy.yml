@@ -2,10 +2,8 @@ name: Update & Deploy BR Macro Monitor
 
 on:
   schedule:
-    # 10:00 BRT (13:00 UTC) — após divulgação matinal do Boletim Focus / abertura
-    - cron: "0 13 * * 1-5"
-    # 19:30 BRT (22:30 UTC) — após fechamento da B3 e consolidação diária
-    - cron: "30 22 * * 1-5"
+    # 20:30 BRT (23:30 UTC, sem horário de verão) — segunda a sexta após fechamento diário
+    - cron: "30 23 * * 1-5"
   workflow_dispatch:
     inputs:
       force_outlook:
