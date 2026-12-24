@@ -65,6 +65,56 @@ document.addEventListener('DOMContentLoaded', async () => {
     ).sort((a, b) => a.target_date.localeCompare(b.target_date));
     auditTable.update(rowsBase);
 
+    const mlRowsBase = (data.ml_realized || []).filter((r) =>
+      r.target_variable === v && r.horizon_du === h && (rt === 'all' || r.run_type === rt)
+    );
+    const mlByTarget = {};
+    mlRowsBase.forEach((r) => { mlByTarget[r.target_date] = r; });
+
+    const mlMetric = (data.ml_metrics || []).find((m) => m.run_type === rt && m.target_variable === v && m.horizon_du === h);
+    const cmpRows = [];
+    if (metric) {
+      cmpRows.push({
+        model: 'Regra (Base + Focus)',
+        n_obs: metric.n_obs,
+        mae: metric.mae,
+        rmse: metric.rmse,
+        bias: metric.bias,
+        hit_rate: metric.hit_rate,
+        cov_80: metric.cov_80,
+        cov_95: metric.cov_95,
+        skill_vs_naive: metric.skill_vs_naive,
+      });
+    }
+    if (mlMetric) {
+      cmpRows.push({
+        model: 'ML (Ridge + Conformal)',
+        n_obs: mlMetric.n_obs,
+        mae: mlMetric.mae,
+        rmse: mlMetric.rmse,
+        bias: mlMetric.bias,
+        hit_rate: mlMetric.hit_rate,
+        cov_80: mlMetric.cov_80,
+        cov_95: mlMetric.cov_95,
+        skill_vs_naive: mlMetric.skill_vs_naive,
+      });
+    }
+    BRMM.createInteractiveTable('ml-compare-table', {
+      rows: cmpRows,
+      pageSize: 10,
+      columns: [
+        { key: 'model', label: 'Modelo' },
+        { key: 'n_obs', label: 'Obs. Fechadas', numeric: true, render: (val) => BRMM.fmtNum(val, 0) },
+        { key: 'mae', label: 'MAE', numeric: true, render: (val) => BRMM.fmtNum(val) },
+        { key: 'rmse', label: 'RMSE', numeric: true, render: (val) => BRMM.fmtNum(val) },
+        { key: 'bias', label: 'Viés', numeric: true, render: (val) => BRMM.fmtNum(val) },
+        { key: 'hit_rate', label: 'Hit Rate', numeric: true, render: (val) => BRMM.fmtPct(val, 1) },
+        { key: 'cov_80', label: 'Cob. 80%', numeric: true, render: (val) => BRMM.fmtPct(val, 1) },
+        { key: 'cov_95', label: 'Cob. 95%', numeric: true, render: (val) => BRMM.fmtPct(val, 1) },
+        { key: 'skill_vs_naive', label: 'Skill vs Naive', numeric: true, render: (val) => BRMM.fmtNum(val, 3) },
+      ],
+    });
+
     const tDates = rowsBase.map((r) => r.target_date);
     BRMM.createChart('chart-hist-compare')?.setOption({
       backgroundColor: 'transparent',
@@ -76,6 +126,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       series: [
         { name: 'Realizado', type: 'line', data: rowsBase.map((r) => r.realized_value), lineStyle: { color: p.ok, width: 2.2 } },
         { name: 'Previsto (Base)', type: 'line', data: rowsBase.map((r) => r.forecast_value), lineStyle: { color: p.primary, width: 2, type: 'dashed' } },
+        { name: 'ML (Ridge)', type: 'line', data: tDates.map((d) => (mlByTarget[d] ? mlByTarget[d].forecast_value : null)), lineStyle: { color: p.warn, width: 2 } },
         { name: 'Sup. 80%', type: 'line', data: rowsBase.map((r) => r.upper_80), showSymbol: false, lineStyle: { color: p.muted, width: 1, type: 'dotted' } },
         { name: 'Inf. 80%', type: 'line', data: rowsBase.map((r) => r.lower_80), showSymbol: false, lineStyle: { color: p.muted, width: 1, type: 'dotted' } },
       ],

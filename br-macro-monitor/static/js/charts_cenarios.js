@@ -3,6 +3,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const lr = data.latest_run || {};
   const labels = data.target_labels || {};
   const forecasts = data.forecasts || [];
+  const mlForecasts = data.ml_forecasts || [];
   const trajectories = data.trajectories || [];
 
   document.getElementById('cenarios-meta').textContent =
@@ -49,6 +50,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       { name: 'Pessimista', type: 'line', data: [...pad.slice(0, -1), joinLast, ...tPess.map((t) => t.value)], lineStyle: { color: p.err, width: 1.6, type: 'dashed' } },
       { name: 'Otimista', type: 'line', data: [...pad.slice(0, -1), joinLast, ...tOpt.map((t) => t.value)], lineStyle: { color: p.ok, width: 1.6, type: 'dashed' } },
     ];
+    const ml252 = mlForecasts.find((m) => m.target_variable === v && m.horizon_du === 252);
+    if (ml252 && tBase.length > 0) {
+      const mlData = new Array(allDates.length).fill(null);
+      mlData[allDates.length - 1] = ml252.point_forecast;
+      series.push({
+        name: 'ML (Ridge)',
+        type: 'scatter',
+        data: mlData,
+        symbol: 'diamond',
+        symbolSize: 12,
+        itemStyle: { color: p.warn },
+      });
+    }
     BRMM.createChart('chart-fan')?.setOption({
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis' },
@@ -79,6 +93,42 @@ document.addEventListener('DOMContentLoaded', async () => {
       { key: 'lower_80', label: 'Inf. 80%', numeric: true, render: (v) => BRMM.fmtNum(v) },
       { key: 'upper_80', label: 'Sup. 80%', numeric: true, render: (v) => BRMM.fmtNum(v) },
       { key: 'focus_median_ref', label: 'Focus Ref.', numeric: true, render: (v) => BRMM.fmtNum(v) },
+    ],
+  });
+
+  const baseMap = {};
+  forecasts.filter((f) => f.scenario === 'base').forEach((f) => {
+    baseMap[`${f.target_variable}|${f.horizon_du}`] = f;
+  });
+  const mlRows = mlForecasts.map((m) => {
+    const b = baseMap[`${m.target_variable}|${m.horizon_du}`];
+    return {
+      ...m,
+      rule_base: b ? b.point_forecast : null,
+      focus_ref: b ? b.focus_median_ref : null,
+      features_text: (m.features || []).join(', '),
+    };
+  });
+  BRMM.createInteractiveTable('ml-table-wrap', {
+    rows: mlRows,
+    exportBtnId: 'ml-export',
+    csvName: 'previsoes_ml_ridge.csv',
+    columns: [
+      { key: 'target_variable', label: 'Variável', render: (v) => labels[v] || v },
+      { key: 'horizon_du', label: 'DU', numeric: true },
+      { key: 'target_date', label: 'Data-Alvo' },
+      { key: 'rule_base', label: 'Regra (Base)', numeric: true, render: (v) => BRMM.fmtNum(v) },
+      { key: 'point_forecast', label: 'ML (Ridge)', numeric: true, render: (v) => BRMM.fmtNum(v) },
+      { key: 'lower_80', label: 'Inf. 80%', numeric: true, render: (v) => BRMM.fmtNum(v) },
+      { key: 'upper_80', label: 'Sup. 80%', numeric: true, render: (v) => BRMM.fmtNum(v) },
+      { key: 'lower_95', label: 'Inf. 95%', numeric: true, render: (v) => BRMM.fmtNum(v) },
+      { key: 'upper_95', label: 'Sup. 95%', numeric: true, render: (v) => BRMM.fmtNum(v) },
+      { key: 'best_alpha', label: 'α L2', numeric: true, render: (v) => BRMM.fmtNum(v, 1) },
+      { key: 'shrink_weight', label: 'Peso ML', numeric: true, render: (v) => BRMM.fmtNum(v, 2) },
+      { key: 'cv_skill_vs_naive', label: 'Skill CV', numeric: true, render: (v) => BRMM.fmtNum(v, 3) },
+      { key: 'cv_cov_80', label: 'Cob. CV 80%', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+      { key: 'ci_method', label: 'Método IC' },
+      { key: 'features_text', label: 'Features Ativas' },
     ],
   });
 

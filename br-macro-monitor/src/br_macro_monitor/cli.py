@@ -21,6 +21,7 @@ from br_macro_monitor.db import (
     record_pipeline_run_start,
 )
 from br_macro_monitor.features import build_all
+from br_macro_monitor.ml_forecast import backfill_missing_ml_forecasts
 from br_macro_monitor.outlook import backfill_walk_forward_history, generate_outlook
 from br_macro_monitor.reporting import export_site_data
 from br_macro_monitor.site_builder import build_static_site
@@ -190,6 +191,9 @@ def run_all(
         outlook_res = generate_outlook(conn, settings, run_type="live", force=force_outlook)
         sources_summary["outlook"] = outlook_res or {"status": "already_exists"}
 
+        ml_backfilled = backfill_missing_ml_forecasts(conn, settings)
+        sources_summary["ml_backfilled"] = ml_backfilled
+
         val_res = validate_all(conn)
         sources_summary["validate"] = val_res
 
@@ -230,6 +234,7 @@ def status() -> None:
         runs_bt = conn.execute("SELECT COUNT(*) FROM forecast_runs WHERE run_type = 'backfill_walk_forward'").fetchone()[0]
         pend = conn.execute("SELECT COUNT(*) FROM scenario_realized WHERE status = 'pendente'").fetchone()[0]
         closed = conn.execute("SELECT COUNT(*) FROM scenario_realized WHERE status = 'fechado'").fetchone()[0]
+        ml_cnt = conn.execute("SELECT COUNT(*) FROM ml_forecasts").fetchone()[0]
 
         table = Table(title=f"br-macro-monitor — Status ({size_mb:.2f} MB)")
         table.add_column("Métrica")
@@ -239,6 +244,7 @@ def status() -> None:
         table.add_row("Forecast runs (backfill)", str(runs_bt))
         table.add_row("Previsões pendentes", str(pend))
         table.add_row("Previsões fechadas/reconciliadas", str(closed))
+        table.add_row("Previsões ML (Ridge + Conformal)", str(ml_cnt))
         console.print(table)
 
 

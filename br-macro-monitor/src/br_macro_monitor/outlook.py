@@ -20,6 +20,7 @@ from br_macro_monitor.config import (
 )
 from br_macro_monitor.db import query_df, utc_now_iso
 from br_macro_monitor.features import build_macro_panels, classify_regime
+from br_macro_monitor.ml_forecast import generate_ml_forecasts
 
 FOCUS_MAP: dict[str, tuple[str, str]] = {
     "ipca_12m": ("ExpectativasMercadoAnuais", "IPCA"),
@@ -470,6 +471,15 @@ def generate_outlook(
         traj_rows,
     )
     conn.commit()
+    ml_written = generate_ml_forecasts(
+        conn,
+        settings,
+        monthly_df,
+        run_id=run_id,
+        as_of_date=ref_date,
+        run_type=run_type,
+        force=force,
+    )
     return {
         "run_id": run_id,
         "as_of_date": as_of_iso,
@@ -478,6 +488,7 @@ def generate_outlook(
         "probabilities": probs,
         "forecasts_written": len(scenario_rows),
         "trajectories_written": len(traj_rows),
+        "ml_forecasts_written": ml_written,
     }
 
 

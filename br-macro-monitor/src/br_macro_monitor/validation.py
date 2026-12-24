@@ -338,10 +338,204 @@ def compute_validation_metrics(conn: sqlite3.Connection) -> list[dict[str, Any]]
     return results
 
 
+def reconcile_ml_forecasts(conn: sqlite3.Connection, *, today: date | None = None) -> int:
+    """Reconcilia `ml_forecasts` contra valores realizados e popula `ml_realized`."""
+    ref_today = (today or date.today()).isoformat()
+    now_iso = utc_now_iso()
+    df = query_df(
+        conn,
+        """
+        SELECT run_id, target_variable, horizon_du, target_date,
+               point_forecast, lower_80, upper_80, lower_95, upper_95
+        FROM ml_forecasts
+        ORDER BY run_id, target_variable, horizon_du
+        """,
+    )
+    if df.empty:
+        return 0
+
+    rows_to_upsert: list[tuple[Any, ...]] = []
+    for rec in df.to_dict(orient="records"):
+        target_var = str(rec["target_variable"])
+        target_dt = str(rec["target_date"])
+        fval = float(rec["point_forecast"])
+        l80, u80 = float(rec["lower_80"]), float(rec["upper_80"])
+        l95, u95 = float(rec["lower_95"]), float(rec["upper_95"])
+
+        if target_dt > ref_today:
+            status = "pendente"
+            realized_val: float | None = None
+            realized_dt: str | None = None
+        else:
+            realized_val, realized_dt = _lookup_realized(conn, target_var, target_dt)
+            status = "fechado" if realized_val is not None else "em_andamento"
+
+        signed_err: float | None
+        abs_err: float | None
+        sq_err: float | None
+        pct_err: float | None
+        in_80: int | None
+        in_95: int | None
+        if realized_val is not None:
+            signed_err = fval - realized_val
+            abs_err = abs(signed_err)
+            sq_err = signed_err**2
+            pct_err = (abs_err / abs(realized_val) * 100.0) if abs(realized_val) > 1e-9 else None
+            in_80 = 1 if l80 <= realized_val <= u80 else 0
+            in_95 = 1 if l95 <= realized_val <= u95 else 0
+        else:
+            signed_err = abs_err = sq_err = pct_err = None
+            in_80 = in_95 = None
+
+        rows_to_upsert.append(
+            (
+                str(rec["run_id"]),
+                target_var,
+                int(str(rec["horizon_du"])),
+                target_dt,
+                fval,
+                l80,
+                u80,
+                l95,
+                u95,
+                realized_val,
+                realized_dt,
+                abs_err,
+                sq_err,
+                pct_err,
+                signed_err,
+                in_80,
+                in_95,
+                status,
+                now_iso,
+            )
+        )
+
+    conn.executemany(
+        """
+        INSERT INTO ml_realized (
+            run_id, target_variable, horizon_du, target_date,
+            forecast_value, lower_80, upper_80, lower_95, upper_95,
+            realized_value, realized_date, abs_error, sq_error,
+            pct_error, signed_error, inside_80, inside_95, status, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(run_id, target_variable, horizon_du) DO UPDATE SET
+            forecast_value = excluded.forecast_value,
+            lower_80 = excluded.lower_80,
+            upper_80 = excluded.upper_80,
+            lower_95 = excluded.lower_95,
+            upper_95 = excluded.upper_95,
+            realized_value = excluded.realized_value,
+            realized_date = excluded.realized_date,
+            abs_error = excluded.abs_error,
+            sq_error = excluded.sq_error,
+            pct_error = excluded.pct_error,
+            signed_error = excluded.signed_error,
+            inside_80 = excluded.inside_80,
+            inside_95 = excluded.inside_95,
+            status = excluded.status,
+            updated_at = excluded.updated_at
+        """,
+        rows_to_upsert,
+    )
+    conn.commit()
+    return len(rows_to_upsert)
+
+
+def compute_ml_validation_metrics(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Calcula métricas fora da amostra (MAE, RMSE, viés, cobertura e skill vs naive) do ML."""
+    df = query_df(
+        conn,
+        """
+        SELECT mr.*, r.run_type, r.as_of_date
+        FROM ml_realized mr
+        JOIN forecast_runs r ON r.run_id = mr.run_id
+        WHERE mr.status = 'fechado' AND mr.realized_value IS NOT NULL
+        """,
+    )
+    now_iso = utc_now_iso()
+    conn.execute("DELETE FROM ml_validation_metrics")
+    if df.empty:
+        conn.commit()
+        return []
+
+    results: list[dict[str, Any]] = []
+    for scope in ("all", "live", "backfill_walk_forward"):
+        sub_scope = df if scope == "all" else df[df["run_type"] == scope]
+        if sub_scope.empty:
+            continue
+        for (target_var, horizon_du), grp in sub_scope.groupby(["target_variable", "horizon_du"]):
+            abs_errs = grp["abs_error"].astype(float).to_numpy()
+            sq_errs = grp["sq_error"].astype(float).to_numpy()
+            signed_errs = grp["signed_error"].astype(float).to_numpy()
+            pct_vals = pd.to_numeric(grp["pct_error"], errors="coerce").dropna().to_numpy()
+
+            mae = float(np.mean(abs_errs))
+            rmse = float(math.sqrt(np.mean(sq_errs)))
+            mape = float(np.mean(pct_vals)) if len(pct_vals) else None
+            bias = float(np.mean(signed_errs))
+            cov_80 = float(grp["inside_80"].astype(float).mean() * 100.0)
+            cov_95 = float(grp["inside_95"].astype(float).mean() * 100.0)
+
+            naive_errs: list[float] = []
+            dir_hits: list[int] = []
+            for rec in grp.to_dict(orient="records"):
+                naive = _lookup_naive_ref(conn, str(target_var), str(rec["as_of_date"]))
+                if naive is not None:
+                    real_v = float(rec["realized_value"])
+                    f_v = float(rec["forecast_value"])
+                    naive_errs.append(abs(real_v - naive))
+                    dir_hits.append(1 if np.sign(f_v - naive) == np.sign(real_v - naive) else 0)
+
+            mae_naive = float(np.mean(naive_errs)) if naive_errs else None
+            hit_rate = float(np.mean(dir_hits) * 100.0) if dir_hits else None
+            skill_naive = (
+                float(1.0 - (mae / mae_naive)) if (mae_naive is not None and mae_naive > 1e-9) else None
+            )
+
+            results.append(
+                {
+                    "computed_at": now_iso,
+                    "run_type": scope,
+                    "target_variable": str(target_var),
+                    "horizon_du": int(str(horizon_du)),
+                    "n_obs": int(len(grp)),
+                    "mae": round(mae, 4),
+                    "rmse": round(rmse, 4),
+                    "mape": round(mape, 2) if mape is not None else None,
+                    "bias": round(bias, 4),
+                    "hit_rate": round(hit_rate, 1) if hit_rate is not None else None,
+                    "cov_80": round(cov_80, 1),
+                    "cov_95": round(cov_95, 1),
+                    "mae_naive_ref": round(mae_naive, 4) if mae_naive is not None else None,
+                    "skill_vs_naive": round(skill_naive, 4) if skill_naive is not None else None,
+                }
+            )
+
+    conn.executemany(
+        """
+        INSERT INTO ml_validation_metrics (
+            computed_at, run_type, target_variable, horizon_du, n_obs,
+            mae, rmse, mape, bias, hit_rate, cov_80, cov_95, mae_naive_ref, skill_vs_naive
+        ) VALUES (
+            :computed_at, :run_type, :target_variable, :horizon_du, :n_obs,
+            :mae, :rmse, :mape, :bias, :hit_rate, :cov_80, :cov_95, :mae_naive_ref, :skill_vs_naive
+        )
+        """,
+        results,
+    )
+    conn.commit()
+    return results
+
+
 def validate_all(conn: sqlite3.Connection, *, today: date | None = None) -> dict[str, Any]:
     reconciled = reconcile_scenarios(conn, today=today)
     metrics = compute_validation_metrics(conn)
+    ml_reconciled = reconcile_ml_forecasts(conn, today=today)
+    ml_metrics = compute_ml_validation_metrics(conn)
     return {
         "rows_reconciled": reconciled,
         "metrics_computed": len(metrics),
+        "ml_rows_reconciled": ml_reconciled,
+        "ml_metrics_computed": len(ml_metrics),
     }

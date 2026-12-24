@@ -96,6 +96,16 @@
   <p><strong>Importante:</strong> as previsões <strong>não alteram</strong> os painéis históricos, os indicadores realizados nem o cálculo do juro real ex-ante (que usa diretamente o Focus). Elas ficam isoladas em tabelas próprias de cenários e reconciliação para garantir auditoria limpa.</p>
 </section>
 
+<section class="panel prose-panel">
+  <h2>Previsão por Machine Learning (Ridge Regularizado + IC Conformal)</h2>
+  <p>Além do modelo determinístico ancorado no Focus, o sistema executa em paralelo uma camada de <strong>Machine Learning supervisionado</strong> (<code>ml_forecast.py</code>) desenhada especificamente para séries macroeconômicas de amostra curta (~100–130 meses). O objetivo é capturar sinais multivariados (núcleos, difusão, juro real ex-ante, repasse cambial, condições globais e hiato fiscal) <strong>sem cair em overfitting nem underfitting</strong>.</p>
+  <p>• <strong>Alvo em variação (<code>Δy<sub>t+h</sub> = y<sub>t+h</sub> − y<sub>t</sub></code>):</strong> evita regressão espúria em tendência e reduz viés em séries não estacionárias.</p>
+  <p>• <strong>Features compactas por variável (4 a 6 indicadores):</strong> por exemplo, para <strong>IPCA 12m</strong> (<code>ipca_accel_3m</code>, média dos núcleos, difusão, juro real ex-ante, Focus IPCA t+1 e câmbio 12m) e para <strong>Selic Meta</strong> (distância para o Focus, desvio do IPCA frente à meta, juro real ex-ante, IBC-Br 12m, Focus IPCA t+1 e variação da Selic em 3m). Features com menos de 50% de preenchimento são descartadas automaticamente.</p>
+  <p>• <strong>Validação cruzada expansiva com purga (<em>Purged Walk-Forward CV</em>):</strong> um ponto de treino só entra na validação se seu alvo futuro já tiver ocorrido antes da data validada (<code>t_treino + h ≤ t_val</code>). Imputação por mediana e padronização (<em>z-score</em>) são ajustadas <strong>exclusivamente dentro de cada fold de treino</strong>.</p>
+  <p>• <strong>Regularização L2 + <em>Shrinkage</em> adaptativo:</strong> o hiperparâmetro <code>α</code> é escolhido fora da amostra na grade <code>[0,3; 1; 3; 10; 30; 100; 300]</code> (evitando tanto overfitting com <code>α</code> baixo quanto underfitting com <code>α</code> alto). Em seguida, aplica-se um peso de encolhimento (<code>0,00</code> a <code>1,00</code>) em direção ao modelo ingênuo (<code>Δy = 0</code>): se o Ridge não superar o passeio aleatório fora da amostra, seu peso é automaticamente reduzido.</p>
+  <p>• <strong>Intervalo de confiança de 80% e 95% (<em>Conformal Prediction</em>):</strong> em vez de assumir erros Gaussianos, os quantis de amostra finita dos resíduos fora da amostra da CV definem as faixas <code>[ŷ − q<sub>80</sub>, ŷ + q<sub>80</sub>]</code> e <code>[ŷ − q<sub>95</sub>, ŷ + q<sub>95</sub>]</code> (<code>conformal_oos</code> quando há ≥ 12 resíduos; fallback Normal caso contrário). A cobertura empírica (<code>cv_cov_80</code>) é publicada ao lado da projeção.</p>
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>Saúde Atual das Séries & Fontes</h2></div>
   <div id="freshness-table" class="table-wrap"></div>

@@ -96,6 +96,7 @@ def generate_markdown_report(
     kpis: list[dict[str, Any]],
     latest_scenarios: list[dict[str, Any]],
     metrics: list[dict[str, Any]],
+    latest_ml: list[dict[str, Any]] | None = None,
 ) -> str:
     lines: list[str] = [
         "# br-macro-monitor — Relatório Macroeconômico Consolidado",
@@ -162,6 +163,27 @@ def generate_markdown_report(
     else:
         lines.append("Ainda não há previsões fechadas para avaliação fora da amostra.")
 
+    ml_252 = [m for m in (latest_ml or []) if m.get("horizon_du") == 252]
+    lines += ["", "## Previsões Machine Learning (252 DU — Ridge Regularizado + IC Conformal)", ""]
+    if ml_252:
+        lines += [
+            "| Variável | Projeção ML | Banda 80% | Banda 95% | α L2 | Peso vs Naive | Skill CV | Método IC |",
+            "| --- | ---: | --- | --- | ---: | ---: | ---: | --- |",
+        ]
+        for ml in ml_252:
+            lines.append(
+                f"| {TARGET_LABELS_PT.get(ml['target_variable'], ml['target_variable'])} | "
+                f"{_format_pt_br(ml.get('point_forecast'))} | "
+                f"[{_format_pt_br(ml.get('lower_80'))}; {_format_pt_br(ml.get('upper_80'))}] | "
+                f"[{_format_pt_br(ml.get('lower_95'))}; {_format_pt_br(ml.get('upper_95'))}] | "
+                f"{_format_pt_br(ml.get('best_alpha'), 1)} | "
+                f"{_format_pt_br(ml.get('shrink_weight'), 2)} | "
+                f"{_format_pt_br(ml.get('cv_skill_vs_naive'), 3)} | "
+                f"{ml.get('ci_method', '—')} |"
+            )
+    else:
+        lines.append("Sem previsões ML registradas até o momento.")
+
     lines += [
         "",
         "---",
@@ -213,6 +235,20 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
             (latest_run["run_id"],),
         )
         latest_trajectories = _clean_records(tr_df)
+
+    latest_ml: list[dict[str, Any]] = []
+    if latest_run:
+        ml_df = query_df(
+            conn,
+            "SELECT * FROM ml_forecasts WHERE run_id = ? ORDER BY target_variable, horizon_du",
+            (latest_run["run_id"],),
+        )
+        latest_ml = _clean_records(ml_df)
+        for ml in latest_ml:
+            raw_f = ml.pop("features_json", None)
+            raw_c = ml.pop("coeffs_json", None)
+            ml["features"] = json.loads(raw_f) if raw_f else []
+            ml["coeffs"] = json.loads(raw_c) if raw_c else {}
 
     # Curvas do Tesouro Direto (atual vs 1 semana vs 1 mês)
     td_dates_df = query_df(conn, "SELECT DISTINCT ref_date FROM raw_tesouro ORDER BY ref_date DESC LIMIT 45")
@@ -318,6 +354,30 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         )
     )
     metrics = _clean_records(query_df(conn, "SELECT * FROM validation_metrics ORDER BY run_type, target_variable, horizon_du"))
+
+    ml_history = _clean_records(
+        query_df(conn, "SELECT * FROM ml_forecasts ORDER BY as_of_date ASC, target_variable, horizon_du")
+    )
+    for ml in ml_history:
+        raw_f = ml.pop("features_json", None)
+        raw_c = ml.pop("coeffs_json", None)
+        ml["features"] = json.loads(raw_f) if raw_f else []
+        ml["coeffs"] = json.loads(raw_c) if raw_c else {}
+
+    ml_realized = _clean_records(
+        query_df(
+            conn,
+            """
+            SELECT mr.*, r.as_of_date, r.run_type, r.regime_label
+            FROM ml_realized mr
+            JOIN forecast_runs r ON r.run_id = mr.run_id
+            ORDER BY r.as_of_date DESC, mr.target_variable, mr.horizon_du
+            """,
+        )
+    )
+    ml_metrics = _clean_records(
+        query_df(conn, "SELECT * FROM ml_validation_metrics ORDER BY run_type, target_variable, horizon_du")
+    )
 
     # Saúde operacional e catálogo de fontes
     pipeline_runs = _clean_records(
@@ -437,6 +497,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
             if r.get("regime_growth_score") is not None and r.get("regime_inflation_score") is not None
         ],
         "latest_scenarios": [s for s in latest_scenarios if s["horizon_du"] == 252],
+        "latest_ml": [m for m in latest_ml if m["horizon_du"] == 252],
     })
     _write_json(out_dir / "indicadores.json", {
         "monthly": monthly,
@@ -454,6 +515,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     _write_json(out_dir / "cenarios.json", {
         "latest_run": latest_run,
         "forecasts": latest_scenarios,
+        "ml_forecasts": latest_ml,
         "trajectories": latest_trajectories,
         "history_monthly": monthly[-36:],
         "history_daily": daily[-180:],
@@ -464,6 +526,9 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         "forecasts": history_forecasts,
         "realized": realized,
         "metrics": metrics,
+        "ml_forecasts": ml_history,
+        "ml_realized": ml_realized,
+        "ml_metrics": ml_metrics,
         "target_labels": TARGET_LABELS_PT,
         "monthly_actuals": [
             {
@@ -490,7 +555,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         },
     })
 
-    report_md = generate_markdown_report(conn, settings, latest_run, kpis, latest_scenarios, metrics)
+    report_md = generate_markdown_report(conn, settings, latest_run, kpis, latest_scenarios, metrics, latest_ml)
     (out_dir / "report_latest.md").write_text(report_md, encoding="utf-8")
 
     return {"meta": meta, "report_path": str(out_dir / "report_latest.md"), "data_dir": str(out_dir)}
