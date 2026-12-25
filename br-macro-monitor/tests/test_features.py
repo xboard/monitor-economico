@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from br_macro_monitor.db import db_session, init_db, upsert_raw_fred, upsert_raw_market, upsert_raw_sgs
+from br_macro_monitor.db import (
+    db_session,
+    init_db,
+    upsert_raw_fred,
+    upsert_raw_market,
+    upsert_raw_sgs,
+)
 from br_macro_monitor.features import build_macro_panels, classify_regime
 
 
