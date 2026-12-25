@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block page_scripts %}
+<script defer src="static/js/charts_portfolio.js"></script>
+{% endblock %}
+{% block content %}
+<section class="page-head">
+  <p class="kicker">Alocação Quantitativa · Horizonte 252 DU</p>
+  <h1 class="page-title">Otimização de Portfólio: Target Semi-MAD &amp; Black–Litterman (Idzorek)</h1>
+  <p class="page-meta" id="portfolio-meta">Carregando cenários, retornos esperados e matriz de covariância…</p>
+</section>
+
+<section class="toolbar-panel" aria-label="Parâmetros de otimização">
+  <label class="field">
+    Fonte dos cenários / views
+    <select id="pf-scenario-mode" class="select"></select>
+  </label>
+  <label class="field">
+    Alvo mínimo τ (Target Semi-MAD)
+    <select id="pf-target-mode" class="select"></select>
+  </label>
+  <label class="field">
+    Confiança Idzorek (Black–Litterman)
+    <select id="pf-conf-mode" class="select"></select>
+  </label>
+  <label class="field">
+    Teto máximo por ativo (w<sub>max</sub>)
+    <select id="pf-cap-mode" class="select"></select>
+  </label>
+</section>
+
+<section class="kpi-grid" id="pf-kpi-grid" aria-label="Métricas comparativas das carteiras"></section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Alocação Ótima por Ativo (%) — Comparativo entre Métodos</h2>
+    <span class="panel-sub" id="pf-alloc-sub">Target Semi-MAD vs. Black–Litterman (Idzorek) vs. Consenso 50/50 vs. Equilíbrio</span>
+  </div>
+  <div id="chart-pf-alloc" class="chart-box chart-lg"></div>
+  <details class="how-to-read">
+    <summary>Como ler este gráfico</summary>
+    <p>Cada grupo mostra o peso (%) recomendado para o ativo em 252 DU. O <strong>Target Semi-MAD</strong> penaliza apenas quedas abaixo do alvo τ usando os cenários macro; o <strong>Black–Litterman (Idzorek)</strong> parte do equilíbrio de mercado e desloca os pesos rumo às views dos modelos conforme o nível de confiança calibrado. O <strong>Consenso</strong> é a média simples 50/50 das duas carteiras.</p>
+  </details>
+</section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Calibração de Idzorek (Equilíbrio Π → View Q → Posterior μ<sub>BL</sub>)</h2>
+      <span class="panel-sub" id="pf-idzorek-sub">Retorno total esperado em 252 DU (%)</span>
+    </div>
+    <div id="chart-pf-idzorek" class="chart-box"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Fronteira Eficiente — Target Semi-MAD</h2>
+      <span class="panel-sub">Retorno Esperado × Risco de Baixa abaixo de τ (%)</span>
+    </div>
+    <div id="chart-pf-frontier" class="chart-box"></div>
+  </div>
+</section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Composição por Classe de Ativo — Consenso 50/50</h2>
+      <span class="panel-sub">Soma das classes no portfólio combinado</span>
+    </div>
+    <div id="chart-pf-classes" class="chart-box chart-sm"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Matriz de Correlação dos Ativos</h2>
+      <span class="panel-sub" id="pf-corr-sub">Estimada com shrinkage para estabilidade</span>
+    </div>
+    <div id="chart-pf-corr" class="chart-box chart-sm"></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Tabela de Alocação Ótima &amp; Parâmetros Idzorek</h2>
+    <button id="pf-alloc-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <div id="pf-alloc-table" class="table-wrap"></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Rentabilidade Esperada por Cenário &amp; Modelo (252 DU, % a.a.)</h2>
+    <button id="pf-scen-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <div id="chart-pf-scenarios" class="chart-box chart-lg"></div>
+  <div id="pf-scen-table" class="table-wrap"></div>
+</section>
+
+<section class="panel prose-panel">
+  <h2>Nota sobre Proxies e Uso Educacional</h2>
+  <p>As projeções combinam os <strong>3 cenários do modelo por Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> no horizonte de 252 DU. Como <strong>NTNF11</strong> e <strong>NTFB11</strong> não possuem ETFs idênticos na coleta diária, seus retornos e riscos usam proxies transparentes de <em>duration</em> modificada/convexidade sobre a curva do Tesouro Direto e ETFs correlatos (<code>IRFM11</code> e <code>IMAB11</code>). Todo conteúdo tem caráter estritamente educacional e não constitui recomendação individualizada de investimento.</p>
+</section>
+{% endblock %}

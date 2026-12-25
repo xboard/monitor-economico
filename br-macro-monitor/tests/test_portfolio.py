@@ -1,0 +1,165 @@
+"""Testes offline da otimização Target Semi-MAD e Black-Litterman (Idzorek)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from br_macro_monitor.db import init_db
+from br_macro_monitor.portfolio import (
+    ASSET_TICKERS,
+    N_ASSETS,
+    build_portfolio_analysis,
+    estimate_asset_covariance,
+    project_asset_returns,
+    solve_black_litterman_idzorek,
+    solve_target_semi_mad,
+)
+from br_macro_monitor.reporting import _write_json
+
+
+def _reject_json_constant(token: str) -> None:
+    raise AssertionError(f"Invalid JSON constant emitted: {token}")
+
+
+def _sample_inputs() -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+    regra = [
+        {"target_variable": "ipca_12m", "horizon_du": 252, "scenario": "pessimista", "probability": 0.25, "point_forecast": 5.8},
+        {"target_variable": "ipca_12m", "horizon_du": 252, "scenario": "base", "probability": 0.55, "point_forecast": 4.4},
+        {"target_variable": "ipca_12m", "horizon_du": 252, "scenario": "otimista", "probability": 0.20, "point_forecast": 3.4},
+        {"target_variable": "selic_meta", "horizon_du": 252, "scenario": "pessimista", "probability": 0.25, "point_forecast": 15.0},
+        {"target_variable": "selic_meta", "horizon_du": 252, "scenario": "base", "probability": 0.55, "point_forecast": 13.0},
+        {"target_variable": "selic_meta", "horizon_du": 252, "scenario": "otimista", "probability": 0.20, "point_forecast": 11.25},
+        {"target_variable": "ptax_venda", "horizon_du": 252, "scenario": "pessimista", "probability": 0.25, "point_forecast": 6.25},
+        {"target_variable": "ptax_venda", "horizon_du": 252, "scenario": "base", "probability": 0.55, "point_forecast": 5.75},
+        {"target_variable": "ptax_venda", "horizon_du": 252, "scenario": "otimista", "probability": 0.20, "point_forecast": 5.25},
+        {"target_variable": "dbgg_pib", "horizon_du": 252, "scenario": "pessimista", "probability": 0.25, "point_forecast": 82.0},
+        {"target_variable": "dbgg_pib", "horizon_du": 252, "scenario": "base", "probability": 0.55, "point_forecast": 79.0},
+        {"target_variable": "dbgg_pib", "horizon_du": 252, "scenario": "otimista", "probability": 0.20, "point_forecast": 76.5},
+        {"target_variable": "bvsp", "horizon_du": 252, "scenario": "pessimista", "probability": 0.25, "point_forecast": 112000.0},
+        {"target_variable": "bvsp", "horizon_du": 252, "scenario": "base", "probability": 0.55, "point_forecast": 134000.0},
+        {"target_variable": "bvsp", "horizon_du": 252, "scenario": "otimista", "probability": 0.20, "point_forecast": 152000.0},
+    ]
+    ml = [
+        {"target_variable": "ipca_12m", "horizon_du": 252, "point_forecast": 4.6, "lower_80": 3.7, "upper_80": 5.5},
+        {"target_variable": "selic_meta", "horizon_du": 252, "point_forecast": 12.75, "lower_80": 11.5, "upper_80": 14.2},
+        {"target_variable": "ptax_venda", "horizon_du": 252, "point_forecast": 5.65, "lower_80": 5.2, "upper_80": 6.1},
+        {"target_variable": "bvsp", "horizon_du": 252, "point_forecast": 138000.0, "lower_80": 118000.0, "upper_80": 155000.0},
+    ]
+    bvar = [
+        {"target_variable": "ipca_12m", "horizon_du": 252, "point_forecast": 4.2, "lower_80": 3.2, "upper_80": 5.3},
+        {"target_variable": "selic_meta", "horizon_du": 252, "point_forecast": 12.5, "lower_80": 11.0, "upper_80": 14.5},
+        {"target_variable": "ptax_venda", "horizon_du": 252, "point_forecast": 5.8, "lower_80": 5.1, "upper_80": 6.4},
+        {"target_variable": "bvsp", "horizon_du": 252, "point_forecast": 136000.0, "lower_80": 115000.0, "upper_80": 158000.0},
+    ]
+    return regra, ml, bvar
+
+
+def test_expected_eight_assets_present() -> None:
+    assert set(ASSET_TICKERS) == {
+        "LFTB11",
+        "B5P211",
+        "IMAB11",
+        "BOVA11",
+        "SELIC",
+        "USD",
+        "NTNF11",
+        "NTFB11",
+    }
+    assert N_ASSETS == 8
+
+
+def test_idzorek_boundary_limits() -> None:
+    cov, _, _ = estimate_asset_covariance(pd.DataFrame())
+    w_mkt = np.full(N_ASSETS, 1.0 / N_ASSETS, dtype=float)
+    q_views = np.array([0.11, 0.12, 0.16, 0.22, 0.13, 0.04, 0.15, 0.18], dtype=float)
+    rf = 0.12
+
+    low = solve_black_litterman_idzorek(cov, w_mkt, q_views, np.full(N_ASSETS, 0.001), rf)
+    high = solve_black_litterman_idzorek(cov, w_mkt, q_views, np.full(N_ASSETS, 0.999), rf)
+
+    assert np.allclose(low["mu_bl_total"], low["pi_total"], atol=1e-2)
+    assert np.allclose(high["mu_bl_total"], q_views, atol=1e-2)
+    assert abs(float(np.sum(low["weights"])) - 1.0) < 1e-6
+    assert abs(float(np.sum(high["weights"])) - 1.0) < 1e-6
+
+
+def test_target_semi_mad_respects_bounds_and_monotonicity() -> None:
+    ret_mat = np.array(
+        [
+            [0.12, 0.08, -0.02, -0.15, 0.13, 0.12, -0.01, -0.08],
+            [0.13, 0.11, 0.12, 0.08, 0.13, 0.02, 0.11, 0.14],
+            [0.12, 0.13, 0.22, 0.25, 0.11, -0.07, 0.19, 0.28],
+        ],
+        dtype=float,
+    )
+    probs = np.array([0.25, 0.55, 0.20], dtype=float)
+
+    w_low, _, sm_low = solve_target_semi_mad(ret_mat, probs, target_tau=0.0, w_max=0.35)
+    w_hi, _, sm_hi = solve_target_semi_mad(ret_mat, probs, target_tau=0.14, w_max=0.35)
+
+    assert abs(float(np.sum(w_low)) - 1.0) < 1e-6
+    assert abs(float(np.sum(w_hi)) - 1.0) < 1e-6
+    assert float(np.max(w_low)) <= 0.3502
+    assert float(np.max(w_hi)) <= 0.3502
+    assert sm_hi >= sm_low - 1e-9
+
+
+def test_build_portfolio_analysis_and_strict_json(tmp_path: Path) -> None:
+    conn = sqlite3.connect(":memory:")
+    init_db(conn)
+    regra, ml, bvar = _sample_inputs()
+    monthly_df = pd.DataFrame(
+        [{"ref_month": "2025-12", "selic_meta": 13.75, "ipca_12m": 4.8, "ptax_venda": 5.8, "bvsp": 124000.0, "dbgg_pib": 78.5}]
+    )
+    payload = build_portfolio_analysis(
+        conn=conn,
+        latest_run={"run_id": "live_2025-12-31", "as_of_date": "2025-12-31", "regime_label": "Desinflação"},
+        latest_scenarios=regra,
+        latest_ml=ml,
+        latest_bvar=bvar,
+        monthly_df=monthly_df,
+        daily_df=pd.DataFrame(),
+    )
+    assert len(payload["assets"]) == 8
+    assert len(payload["configs"]) == 3 * 3 * 3 * 2
+    for cfg in payload["configs"].values():
+        allocs = cfg["allocations"]
+        assert abs(sum(a["tsmad_pct"] for a in allocs) - 100.0) < 0.2
+        assert abs(sum(a["bl_pct"] for a in allocs) - 100.0) < 0.2
+        assert abs(sum(a["consenso_pct"] for a in allocs) - 100.0) < 0.2
+
+    out_json = tmp_path / "portfolio.json"
+    _write_json(out_json, payload)
+    json.loads(out_json.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+
+
+def test_duration_pricing_sign_coherence() -> None:
+    cur = {
+        "selic_0": 13.5,
+        "ipca_0": 4.5,
+        "ptax_0": 5.8,
+        "bvsp_0": 125000.0,
+        "dbgg_0": 78.0,
+        "y_pre_long_0": 0.135,
+        "y_real_short_0": 0.068,
+        "y_real_mid_0": 0.066,
+        "y_real_long_0": 0.065,
+    }
+    rally = project_asset_returns(
+        {"selic_meta": 11.0, "ipca_12m": 3.5, "ptax_venda": 5.4, "bvsp": 145000.0, "dbgg_pib": 76.0},
+        cur,
+    )
+    stress = project_asset_returns(
+        {"selic_meta": 15.5, "ipca_12m": 5.8, "ptax_venda": 6.4, "bvsp": 108000.0, "dbgg_pib": 82.0},
+        cur,
+    )
+    # Queda de juros favorece ativos longos; alta do dólar favorece USD
+    assert rally["NTFB11"] > stress["NTFB11"]
+    assert rally["NTNF11"] > stress["NTNF11"]
+    assert rally["BOVA11"] > stress["BOVA11"]
+    assert stress["USD"] > rally["USD"]

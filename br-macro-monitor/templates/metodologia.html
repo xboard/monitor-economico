@@ -280,6 +280,43 @@
   </p>
 </section>
 
+<section class="panel prose-panel">
+  <h2>Portfólio Quantitativo (Target Semi-MAD &amp; Black–Litterman com Idzorek)</h2>
+  <p>A aba <strong>Portfólio</strong> (<code>portfolio.py</code>) traduz os cenários macroeconômicos de <strong>252 DU</strong> — os 3 cenários do modelo por <strong>Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> — em projeções de retorno total para os 8 ativos solicitados e calcula duas carteiras ótimas complementares (além do <em>Consenso 50/50</em> e da carteira de <em>Equilíbrio</em>):</p>
+
+  <h3>1. Mapeamento dos 8 ativos e proxies de retorno (252 DU)</h3>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Ativo</th>
+          <th>Classe</th>
+          <th>Duration mod. / Convex.</th>
+          <th>Peso Equil.</th>
+          <th>Regra de projeção e covariância</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>LFTB11</strong></td><td>Pós-fixado</td><td class="num">0,85a / 20</td><td class="num">16%</td><td>~90% Selic média + ~10% NTN-B longa (taxa adm. 0,19%); covariância via <code>LFTB11.SA</code></td></tr>
+        <tr><td><strong>B5P211</strong></td><td>Inflação Curta</td><td class="num">2,2a / 7</td><td class="num">15%</td><td>Carrego real + IPCA + MtM (taxa adm. 0,20%); covariância via <code>B5P211.SA</code></td></tr>
+        <tr><td><strong>IMAB11</strong></td><td>Inflação Longa</td><td class="num">6,5a / 60</td><td class="num">14%</td><td>Carrego real + IPCA + MtM (taxa adm. 0,25%); covariância via <code>IMAB11.SA</code></td></tr>
+        <tr><td><strong>BOVA11</strong></td><td>Renda Variável</td><td class="num">—</td><td class="num">12%</td><td>Retorno projetado do Ibovespa menos 0,10%; covariância via <code>BOVA11.SA</code> (fallback <code>^BVSP</code>)</td></tr>
+        <tr><td><strong>SELIC</strong></td><td>Pós-fixado</td><td class="num">0,0a / 0</td><td class="num">18%</td><td>Taxa média <code>0,5×(Selic<sub>0</sub> + Selic<sub>T</sub>)</code>; sem risco de marcação a mercado</td></tr>
+        <tr><td><strong>USD</strong></td><td>Câmbio</td><td class="num">—</td><td class="num">8%</td><td>Variação cambial PTAX (sem carrego de T-Bill); covariância via <code>USDBRL=X</code></td></tr>
+        <tr><td><strong>NTNF11</strong></td><td>Prefixado</td><td class="num">4,5a / 28</td><td class="num">10%</td><td>Proxy NTN-F longa sobre curva Prefixada (taxa adm. 0,20%); covariância via <code>IRFM11.SA</code> escalado</td></tr>
+        <tr><td><strong>NTFB11</strong></td><td>Inflação Longa</td><td class="num">10,5a / 140</td><td class="num">7%</td><td>Proxy NTN-B longa (IPCA+) com maior convexidade (taxa adm. 0,25%); covariância via <code>IMAB11.SA</code> escalado</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>As bandas de 80% de ML (Ridge) e BVAR geram cenários alinhados por risco econômico (<em>Estresse</em> vs. <em>Favorável</em>), compondo até <strong>9 cenários</strong> no modo <em>Combinado</em> (Regra 50%, ML 25%, BVAR 25%). A matriz de covariância anualizada usa retornos mensais (até 756 DU) com <em>shrinkage</em> estrutural e projeção espectral semidefinida positiva.</p>
+
+  <h3>2. Target Semi-MAD (Programação Linear exata)</h3>
+  <p>Penaliza exclusivamente quedas abaixo de um retorno-alvo mínimo <code>τ</code> (<em>Selic esperada</em>, <em>IPCA esperado</em> ou <em>0% nominal</em>): <code>min ∑ π<sub>s</sub> · max(0, τ − R<sub>s</sub>·w)</code>, sujeito a <code>∑ w<sub>i</sub> = 1</code> e <code>0 ≤ w<sub>i</sub> ≤ w<sub>max</sub></code> (resolvido globalmente via <code>scipy.optimize.linprog</code> / HiGHS). A fronteira eficiente escolhe o ponto de melhor razão <code>(E[R] − τ) / Semi-MAD</code>.</p>
+
+  <h3>3. Black–Litterman com Calibração de Idzorek (2004)</h3>
+  <p>Parte dos retornos implícitos de equilíbrio <code>Π = δ·Σ·w<sub>mkt</sub></code> (<code>δ = 2,5</code>, <code>τ<sub>BL</sub> = 0,05</code>) e incorpora views absolutas <code>Q</code> (<code>P = I</code>) dos modelos. A variância diagonal da incerteza <code>Ω</code> segue exatamente Idzorek: <code>ω<sub>k</sub> = ((1 − c<sub>k</sub>) / c<sub>k</sub>) · p<sub>k</sub><sup>T</sup>(τ<sub>BL</sub>Σ)p<sub>k</sub></code>, onde <code>c<sub>k</sub> → 0</code> recupera o equilíbrio (<code>Π</code>) e <code>c<sub>k</sub> → 1</code> converge para as projeções (<code>Q</code>). No modo <em>Calibrada</em>, <code>c<sub>k</sub></code> cresce automaticamente quando Regra, ML e BVAR concordam e cai quando divergem. Os pesos finais maximizam <code>μ<sub>BL</sub><sup>T</sup>w − (δ/2)w<sup>T</sup>Σ<sub>BL</sub>w</code> (SLSQP com gradiente analítico, <em>long-only</em>).</p>
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>Saúde Atual das Séries & Fontes</h2></div>
   <div id="freshness-table" class="table-wrap"></div>

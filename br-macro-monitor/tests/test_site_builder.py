@@ -56,7 +56,7 @@ def test_site_builder_generates_all_html_and_json(tmp_path: Path) -> None:
         assert "echarts@5.6.0" in text
         assert "static/css/styles.css" in text
 
-    for json_name in ("meta.json", "overview.json", "indicadores.json", "focus.json", "cenarios.json", "historico.json", "metodologia.json"):
+    for json_name in ("meta.json", "overview.json", "indicadores.json", "focus.json", "cenarios.json", "portfolio.json", "historico.json", "metodologia.json"):
         jf = settings.site_data_dir / json_name
         assert jf.exists()
         json.loads(jf.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)

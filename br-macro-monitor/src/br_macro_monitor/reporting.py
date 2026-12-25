@@ -24,6 +24,7 @@ from br_macro_monitor.config import (
 from br_macro_monitor.db import query_df
 from br_macro_monitor.features import compute_focus_revisions
 from br_macro_monitor.outlook import load_latest_run
+from br_macro_monitor.portfolio import build_portfolio_analysis
 
 
 def _sanitize_json(value: Any) -> Any:
@@ -98,6 +99,7 @@ def generate_markdown_report(
     metrics: list[dict[str, Any]],
     latest_ml: list[dict[str, Any]] | None = None,
     latest_bvar: list[dict[str, Any]] | None = None,
+    portfolio_data: dict[str, Any] | None = None,
 ) -> str:
     lines: list[str] = [
         "# br-macro-monitor — Relatório Macroeconômico Consolidado",
@@ -205,6 +207,26 @@ def generate_markdown_report(
             )
     else:
         lines.append("Sem previsões BVAR registradas até o momento.")
+
+    default_cfg = (portfolio_data or {}).get("configs", {}).get("combinado|selic|calibrada|diversificado")
+    lines += ["", "## Alocação de Portfólio (252 DU — Target Semi-MAD & Black-Litterman Idzorek)", ""]
+    if default_cfg:
+        lines += [
+            "| Ativo | Classe | Target Semi-MAD | BL (Idzorek) | Consenso 50/50 | Equilíbrio | E[R] View | Conf. Idzorek |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for al in default_cfg["allocations"]:
+            lines.append(
+                f"| {al['ticker']} | {al['asset_class']} | "
+                f"{_format_pt_br(al['tsmad_pct'], 1)}% | "
+                f"{_format_pt_br(al['bl_pct'], 1)}% | "
+                f"{_format_pt_br(al['consenso_pct'], 1)}% | "
+                f"{_format_pt_br(al['mercado_pct'], 1)}% | "
+                f"{_format_pt_br(al['q_pct'], 2)}% | "
+                f"{_format_pt_br(al['conf_pct'], 0)}% |"
+            )
+    else:
+        lines.append("Otimização de portfólio indisponível.")
 
     lines += [
         "",
@@ -624,8 +646,36 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         },
     })
 
+    # Portfólio quantitativo (usa até 756 DU para covariância empírica mais estável)
+    daily_cov_df = query_df(
+        conn,
+        """
+        SELECT * FROM (
+            SELECT * FROM macro_panel_daily ORDER BY ref_date DESC LIMIT 756
+        ) ORDER BY ref_date ASC
+        """,
+    )
+    portfolio_data = build_portfolio_analysis(
+        conn=conn,
+        latest_run=latest_run,
+        latest_scenarios=latest_scenarios,
+        latest_ml=latest_ml,
+        latest_bvar=latest_bvar,
+        monthly_df=monthly_df,
+        daily_df=daily_cov_df,
+    )
+    _write_json(out_dir / "portfolio.json", portfolio_data)
+
     report_md = generate_markdown_report(
-        conn, settings, latest_run, kpis, latest_scenarios, metrics, latest_ml, latest_bvar
+        conn,
+        settings,
+        latest_run,
+        kpis,
+        latest_scenarios,
+        metrics,
+        latest_ml,
+        latest_bvar,
+        portfolio_data,
     )
     (out_dir / "report_latest.md").write_text(report_md, encoding="utf-8")
 
