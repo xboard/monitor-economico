@@ -1502,5 +1502,26 @@ def build_portfolio_analysis(
             "target_values": {k: round(float(v), 8) for k, v in target_values.items()},
             "cap_values": {k: round(float(v), 8) for k, v in CAP_VALUES.items()},
         },
+        "pricing_inputs": {
+            "horizon_du": 252,
+            "initial_state": {k: round(float(v), 6) for k, v in cur.items()},
+            "macro_scenarios": {
+                sc: {k: round(float(v), 6) for k, v in macro_scens[sc].items()}
+                for sc in scen_order
+            },
+            "asset_specs": [
+                {
+                    "ticker": a.ticker,
+                    "label_pt": a.label_pt,
+                    "asset_class": a.asset_class,
+                    "duration_mod": a.duration_mod,
+                    "convexity": a.convexity,
+                    "annual_fee_pct": round(a.annual_fee * 100.0, 2),
+                    "default_vol_pct": round(a.default_vol * 100.0, 2),
+                    "proxy_note": a.proxy_note,
+                }
+                for a in PORTFOLIO_ASSETS
+            ],
+        },
         "configs": configs,
     }

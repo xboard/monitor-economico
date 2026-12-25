@@ -153,6 +153,11 @@ def test_build_portfolio_analysis_and_strict_json(tmp_path: Path) -> None:
     assert len(inputs["ret_matrix"]) == 9 and all(len(row) == 18 for row in inputs["ret_matrix"])
     assert set(inputs["target_values"].keys()) == {"selic", "ipca", "nominal_0"}
     assert set(inputs["cap_values"].keys()) == {"diversificado", "flexivel"}
+    p_in = payload["pricing_inputs"]
+    assert p_in["horizon_du"] == 252
+    assert len(p_in["macro_scenarios"]) == 9
+    assert len(p_in["asset_specs"]) == 18
+    assert "y_real_long_0" in p_in["initial_state"] and "us_rf_0" in p_in["initial_state"]
     for cfg in payload["configs"].values():
         allocs = cfg["allocations"]
         assert abs(sum(a["tsmad_pct"] for a in allocs) - 100.0) < 0.2

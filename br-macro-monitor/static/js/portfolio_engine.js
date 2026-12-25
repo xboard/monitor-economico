@@ -1017,8 +1017,453 @@
     return cfg;
   }
 
+  const ASSET_FORMULA_INFO = {
+    LFTB11: {
+      method: 'Pós-fixado híbrido (Selic + NTN-B longa)',
+      formula: 'clip(0,90 × r_selic + 0,10 × NTNB_ultra(dur=8,5; conv=95) − 0,19%; −15%; +45%)',
+      defaultDur: 0.85,
+      defaultConv: 20.0,
+      defaultFeePct: 0.19,
+    },
+    LFIN11: {
+      method: 'Carrego CDI + spread LF bancário',
+      formula: 'clip(r_selic + 0,55% − 0,30% × Δcrédito − 0,20%; −10%; +40%)',
+      defaultDur: 0.15,
+      defaultConv: 0.5,
+      defaultFeePct: 0.20,
+    },
+    DEBB11: {
+      method: 'Carrego CDI + spread crédito privado',
+      formula: 'clip(r_selic + 1,10% − 0,75% × Δcrédito − 0,60%; −18%; +45%)',
+      defaultDur: 0.35,
+      defaultConv: 2.0,
+      defaultFeePct: 0.60,
+    },
+    KNCR11: {
+      method: 'FII CRI CDI+ com sensibilidade a spread',
+      formula: 'clip(r_selic + 2,00% − 1,60% × Δcrédito − 1,00%; −25%; +45%)',
+      defaultDur: 0.40,
+      defaultConv: 2.5,
+      defaultFeePct: 1.00,
+    },
+    KDIF11: {
+      method: 'FI-Infra IPCA+ (Duration + Convexidade + spread)',
+      formula: '(1 + IPCA_t) × (1 + y_real_médio₀ + 1,20%) × MtM(dur=4,5; conv=26; Δy=Δy_real_m + 0,35%×Δcrédito) − 1 − 1,00%',
+      defaultDur: 4.50,
+      defaultConv: 26.0,
+      defaultFeePct: 1.00,
+    },
+    JURO11: {
+      method: 'FI-Infra IPCA+ (Duration + Convexidade + spread)',
+      formula: '(1 + IPCA_t) × (1 + y_real_médio₀ + 1,30%) × MtM(dur=4,2; conv=24; Δy=Δy_real_m + 0,40%×Δcrédito) − 1 − 1,00%',
+      defaultDur: 4.20,
+      defaultConv: 24.0,
+      defaultFeePct: 1.00,
+    },
+    IRFM11: {
+      method: 'Prefixado nominal (Duration + Convexidade)',
+      formula: '(1 + y_pré_médio₀) × MtM(dur=2,8; conv=12; Δy=Δy_pré_m) − 1 − 0,20%',
+      defaultDur: 2.80,
+      defaultConv: 12.0,
+      defaultFeePct: 0.20,
+    },
+    B5P211: {
+      method: 'IPCA+ curto (Duration + Convexidade)',
+      formula: '(1 + IPCA_t) × (1 + y_real_curto₀) × MtM(dur=2,2; conv=7; Δy=Δy_real_s) − 1 − 0,20%',
+      defaultDur: 2.20,
+      defaultConv: 7.0,
+      defaultFeePct: 0.20,
+    },
+    IMAB11: {
+      method: 'IPCA+ intermediário/longo (Duration + Convexidade)',
+      formula: '(1 + IPCA_t) × (1 + y_real_médio₀) × MtM(dur=6,5; conv=60; Δy=Δy_real_m) − 1 − 0,25%',
+      defaultDur: 6.50,
+      defaultConv: 60.0,
+      defaultFeePct: 0.25,
+    },
+    IB5M11: {
+      method: 'IPCA+ longo (Duration + Convexidade)',
+      formula: '(1 + IPCA_t) × (1 + y_real_longo₀) × MtM(dur=9,2; conv=115; Δy=Δy_real_l) − 1 − 0,25%',
+      defaultDur: 9.20,
+      defaultConv: 115.0,
+      defaultFeePct: 0.25,
+    },
+    DIVO11: {
+      method: 'RV Brasil Dividendos (Beta Ibovespa)',
+      formula: 'clip(0,88 × r_bvsp + 1,20% − 0,50%; −55%; +85%)',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.50,
+    },
+    NDIV11: {
+      method: 'RV Brasil Dividendos (Beta Ibovespa)',
+      formula: 'clip(0,86 × r_bvsp + 1,00% − 0,50%; −55%; +85%)',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.50,
+    },
+    USDB11: {
+      method: 'Câmbio + juro curto EUA (Fed Funds)',
+      formula: 'clip((1 + r_fx) × (1 + us_rf₀) − 1 − 0,20%; −55%; +85%)',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.20,
+    },
+    WRLD11: {
+      method: 'RV Global em USD convertida para BRL',
+      formula: '(1 + r_fx) × (1 + clip(7,50% − 3,80% × Δrisco_global; −35%; +42%)) − 1 − 0,38%',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.38,
+    },
+    IVVB11: {
+      method: 'S&P 500 em USD convertido para BRL',
+      formula: '(1 + r_fx) × (1 + clip(8,00% − 4,20% × Δrisco_global; −35%; +45%)) − 1 − 0,23%',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.23,
+    },
+    NASD11: {
+      method: 'Nasdaq-100 em USD convertido para BRL',
+      formula: '(1 + r_fx) × (1 + clip(10,00% − 6,20% × Δrisco_global; −45%; +60%)) − 1 − 0,30%',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.30,
+    },
+    GOLD11: {
+      method: 'Ouro em USD (hedge de risco/inflação) em BRL',
+      formula: '(1 + r_fx) × (1 + clip(5,50% + 2,00%×max(0,Δrisco_global) + 0,60%×ΔIPCA_pp; −25%; +45%)) − 1 − 0,30%',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.30,
+    },
+    HASH11: {
+      method: 'Cripto NCI em USD (alto beta risco global + BR) em BRL',
+      formula: '(1 + r_fx) × (1 + clip(14,00% − 11,00%×Δrisco_global + 0,18×r_bvsp; −65%; +95%)) − 1 − 1,30%',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 1.30,
+    },
+  };
+
+  function durationBondDetail(carryRate, deltaYield, durationMod, convexity, inflationPass, annualFee) {
+    const mtmRaw = 1.0 - durationMod * deltaYield + 0.5 * convexity * (deltaYield * deltaYield);
+    const mtm = clamp(mtmRaw, 0.45, 1.85);
+    const gross = (1.0 + inflationPass) * (1.0 + carryRate) * mtm - 1.0;
+    const netRaw = gross - annualFee;
+    const ret = clamp(netRaw, -0.55, 0.85);
+    return {
+      carryRate,
+      deltaYield,
+      durationMod,
+      convexity,
+      inflationPass,
+      annualFee,
+      mtmRaw,
+      mtm,
+      mtmEffect: mtm - 1.0,
+      gross,
+      ret,
+      clipped: Math.abs(mtm - mtmRaw) > 1e-9 || Math.abs(ret - netRaw) > 1e-9,
+    };
+  }
+
+  function extractPricingInputs(data) {
+    const meta = (data && data.meta) || {};
+    const assets = (data && data.assets) || [];
+    const pIn = data && data.pricing_inputs;
+    const hasFullMacros = Boolean(pIn && pIn.initial_state && pIn.macro_scenarios && Object.keys(pIn.macro_scenarios).length);
+
+    const initState = hasFullMacros
+      ? Object.assign({}, pIn.initial_state)
+      : {
+          selic_0: Number(meta.selic_0_pct ?? meta.risk_free_pct ?? 13.0),
+          ipca_0: Number(meta.ipca_0_pct ?? 4.5),
+          ptax_0: Number(meta.ptax_0 ?? 5.5),
+          bvsp_0: Number(meta.bvsp_0 ?? 125000),
+          dbgg_0: Number(meta.dbgg_0_pct ?? 78.0),
+          us_rf_0: 0.04,
+          y_pre_short_0: Number(meta.selic_0_pct ?? 13.0) / 100.0 + 0.0015,
+          y_pre_mid_0: Number(meta.y_pre_long_0_pct ?? 13.2) / 100.0,
+          y_pre_long_0: Number(meta.y_pre_long_0_pct ?? 13.2) / 100.0,
+          y_real_short_0: Number(meta.y_real_short_0_pct ?? 6.8) / 100.0,
+          y_real_mid_0: Number(meta.y_real_mid_0_pct ?? meta.y_real_long_0_pct ?? 6.6) / 100.0,
+          y_real_long_0: Number(meta.y_real_long_0_pct ?? 6.5) / 100.0,
+        };
+
+    const specsSource = (pIn && Array.isArray(pIn.asset_specs) && pIn.asset_specs.length) ? pIn.asset_specs : assets;
+    const assetSpecs = specsSource.map((a) => {
+      const info = ASSET_FORMULA_INFO[a.ticker] || { method: 'Modelo estrutural', formula: '—', defaultDur: 0, defaultConv: 0, defaultFeePct: 0 };
+      return {
+        ticker: a.ticker,
+        label_pt: a.label_pt || a.ticker,
+        asset_class: a.asset_class || '—',
+        duration_mod: Number(a.duration_mod ?? info.defaultDur),
+        convexity: Number(a.convexity ?? info.defaultConv),
+        annual_fee_pct: Number(a.annual_fee_pct ?? info.defaultFeePct),
+        default_vol_pct: Number(a.default_vol_pct ?? a.vol_pct ?? 0),
+        proxy_note: a.proxy_note || '',
+        method: info.method,
+        formula: info.formula,
+      };
+    });
+
+    return {
+      horizon_du: (pIn && pIn.horizon_du) || 252,
+      has_full_macros: hasFullMacros,
+      initial_state: initState,
+      macro_scenarios: hasFullMacros ? pIn.macro_scenarios : null,
+      asset_specs: assetSpecs,
+      scen_order: ((data && data.inputs && data.inputs.scen_order) || SCEN_ORDER_DEFAULT).slice(),
+      scen_labels: (data && data.inputs && data.inputs.scen_labels) || SCEN_LABELS_DEFAULT,
+      scen_sources: (data && data.inputs && data.inputs.scen_sources) || SCEN_SOURCES_DEFAULT,
+    };
+  }
+
+  function computeMacroFactors(macroTarget, cur) {
+    const selic0 = Number(cur.selic_0 ?? 13.0);
+    const ipca0 = Number(cur.ipca_0 ?? 4.5);
+    const ptax0 = Math.max(Number(cur.ptax_0 ?? 5.5), 0.1);
+    const bvsp0 = Math.max(Number(cur.bvsp_0 ?? 125000), 1.0);
+    const dbgg0 = Number(cur.dbgg_0 ?? 78.0);
+    const usRf = clamp(Number(cur.us_rf_0 ?? 0.04), 0.005, 0.08);
+
+    const selicT = Number.isFinite(Number(macroTarget.selic_meta)) ? Number(macroTarget.selic_meta) : selic0;
+    const ipcaT = Number.isFinite(Number(macroTarget.ipca_12m)) ? Number(macroTarget.ipca_12m) : ipca0;
+    const ptaxT = Math.max(Number.isFinite(Number(macroTarget.ptax_venda)) ? Number(macroTarget.ptax_venda) : ptax0, 0.1);
+    const bvspT = Math.max(Number.isFinite(Number(macroTarget.bvsp)) ? Number(macroTarget.bvsp) : bvsp0, 1.0);
+    const dbggT = Number.isFinite(Number(macroTarget.dbgg_pib)) ? Number(macroTarget.dbgg_pib) : dbgg0;
+
+    const selicAvg = 0.5 * (selic0 + selicT) / 100.0;
+    const ipcaExp = ipcaT / 100.0;
+    const dSelic = (selicT - selic0) / 100.0;
+    const dIpca = (ipcaT - ipca0) / 100.0;
+    const dDbggClipped = clamp(dbggT - dbgg0, -5.0, 6.0);
+
+    const rSelic = clamp(selicAvg, 0.0, 0.35);
+    const rFx = clamp((ptaxT / ptax0) - 1.0, -0.55, 0.85);
+    const rBvsp = clamp((bvspT / bvsp0) - 1.0, -0.60, 0.85);
+
+    const dCredit = clamp(0.35 * dDbggClipped + 0.25 * (dSelic * 100.0) - 0.10 * (rBvsp * 10.0), -1.8, 3.0);
+    const dRiskGlobal = clamp(0.22 * (dSelic * 100.0) + 0.18 * (dIpca * 100.0) - 0.18 * (rBvsp * 10.0), -2.0, 3.0);
+
+    const dyPreM = 0.50 * dSelic + 0.20 * dIpca + 0.0006 * dDbggClipped;
+    const dyRealS = 0.30 * (dSelic - 0.50 * dIpca) + 0.0005 * dDbggClipped;
+    const dyRealM = 0.40 * (dSelic - 0.50 * dIpca) + 0.0008 * dDbggClipped;
+    const dyRealL = 0.45 * (dSelic - 0.50 * dIpca) + 0.0010 * dDbggClipped;
+
+    return {
+      selic0, ipca0, ptax0, bvsp0, dbgg0, usRf,
+      selicT, ipcaT, ptaxT, bvspT, dbggT,
+      selicAvg, ipcaExp, dSelic, dIpca, dDbggClipped,
+      rSelic, rFx, rBvsp, dCredit, dRiskGlobal,
+      dyPreM, dyRealS, dyRealM, dyRealL,
+    };
+  }
+
+  function decomposeAssetScenario(ticker, macroTarget, cur) {
+    const f = computeMacroFactors(macroTarget, cur);
+    const info = ASSET_FORMULA_INFO[ticker] || { method: 'Modelo estrutural', formula: '—' };
+    const yPreM = Number(cur.y_pre_mid_0 ?? cur.y_pre_long_0 ?? 0.132);
+    const yRealS = Number(cur.y_real_short_0 ?? 0.068);
+    const yRealM = Number(cur.y_real_mid_0 ?? 0.066);
+    const yRealL = Number(cur.y_real_long_0 ?? 0.065);
+
+    const fmtP = (v, d = 2) => `${(v * 100).toFixed(d)}%`;
+    const fmtS = (v, d = 2) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(d)}%`;
+
+    const bondRes = (carry, dy, dur, conv, infl, fee, extraLabel) => {
+      const b = durationBondDetail(carry, dy, dur, conv, infl, fee);
+      const baseCarry = (1 + infl) * (1 + carry) - 1;
+      return {
+        ticker,
+        method: info.method,
+        formula: info.formula,
+        carry_pct: baseCarry * 100,
+        effect_label: `MtM (${extraLabel})`,
+        effect_pct: b.mtmEffect * 100,
+        spread_pct: 0,
+        fee_pct: -fee * 100,
+        ret_pct: b.ret * 100,
+        clipped: b.clipped,
+        steps: [
+          `Carrego base + inflação: (1 + ${fmtP(infl)}) × (1 + ${fmtP(carry)}) − 1 = ${fmtP(baseCarry)}`,
+          `Choque na taxa (Δy): ${fmtS(dy, 2)} p.p. (${extraLabel})`,
+          `Marcação a mercado (MtM): 1 − ${dur.toFixed(1)}×(${fmtS(dy, 2)}) + 0,5×${conv.toFixed(0)}×(${dy.toFixed(4)}²) = ${b.mtm.toFixed(4)} (${fmtS(b.mtmEffect)})`,
+          `Retorno bruto: ${b.mtm.toFixed(4)} × ${(1 + baseCarry).toFixed(4)} − 1 = ${fmtP(b.gross)}`,
+          `Taxa anual: −${fmtP(fee)} ⇒ Retorno líquido 252 DU = ${fmtP(b.ret)}${b.clipped ? ' (limitado por clip)' : ''}`,
+        ],
+      };
+    };
+
+    if (ticker === 'LFTB11') {
+      const ntnb = durationBondDetail(yRealL, f.dyRealL, 8.5, 95.0, f.ipcaExp, 0.0);
+      const raw = 0.90 * f.rSelic + 0.10 * ntnb.ret - 0.0019;
+      const ret = clamp(raw, -0.15, 0.45);
+      return {
+        ticker, method: info.method, formula: info.formula,
+        carry_pct: 0.90 * f.rSelic * 100,
+        effect_label: '10% NTN-B longa',
+        effect_pct: 0.10 * ntnb.ret * 100,
+        spread_pct: 0,
+        fee_pct: -0.19,
+        ret_pct: ret * 100,
+        clipped: Math.abs(ret - raw) > 1e-9 || ntnb.clipped,
+        steps: [
+          `Parcela Selic (90%): 0,90 × ${fmtP(f.rSelic)} = ${fmtP(0.90 * f.rSelic)}`,
+          `NTN-B longa (dur=8,5; conv=95; Δy_real_l=${fmtS(f.dyRealL)}): MtM ${ntnb.mtm.toFixed(4)} ⇒ ${fmtP(ntnb.ret)}`,
+          `Parcela NTN-B (10%): 0,10 × ${fmtP(ntnb.ret)} = ${fmtS(0.10 * ntnb.ret)}`,
+          `Taxa anual: −0,19% ⇒ Retorno líquido 252 DU = ${fmtP(ret)}`,
+        ],
+      };
+    }
+
+    if (ticker === 'LFIN11' || ticker === 'DEBB11' || ticker === 'KNCR11') {
+      const params = {
+        LFIN11: { sp: 0.0055, sens: 0.0030, fee: 0.0020, lo: -0.10, hi: 0.40 },
+        DEBB11: { sp: 0.0110, sens: 0.0075, fee: 0.0060, lo: -0.18, hi: 0.45 },
+        KNCR11: { sp: 0.0200, sens: 0.0160, fee: 0.0100, lo: -0.25, hi: 0.45 },
+      }[ticker];
+      const spImpact = -params.sens * f.dCredit;
+      const raw = f.rSelic + params.sp + spImpact - params.fee;
+      const ret = clamp(raw, params.lo, params.hi);
+      return {
+        ticker, method: info.method, formula: info.formula,
+        carry_pct: f.rSelic * 100,
+        effect_label: 'Abertura/fech. spread',
+        effect_pct: spImpact * 100,
+        spread_pct: params.sp * 100,
+        fee_pct: -params.fee * 100,
+        ret_pct: ret * 100,
+        clipped: Math.abs(ret - raw) > 1e-9,
+        steps: [
+          `Carrego Selic média 252 DU: 0,5 × (${f.selic0.toFixed(2)}% + ${f.selicT.toFixed(2)}%) = ${fmtP(f.rSelic)}`,
+          `Spread contratado típico: +${fmtP(params.sp)}`,
+          `Efeito de crédito (Δcrédito = ${f.dCredit >= 0 ? '+' : ''}${f.dCredit.toFixed(2)}): −${fmtP(params.sens)} × (${f.dCredit.toFixed(2)}) = ${fmtS(spImpact)}`,
+          `Taxa anual: −${fmtP(params.fee)} ⇒ Retorno líquido 252 DU = ${fmtP(ret)}`,
+        ],
+      };
+    }
+
+    if (ticker === 'KDIF11') return bondRes(yRealM + 0.012, f.dyRealM + 0.0035 * f.dCredit, 4.5, 26.0, f.ipcaExp, 0.0100, 'Δy_real_m + spread crédito');
+    if (ticker === 'JURO11') return bondRes(yRealM + 0.013, f.dyRealM + 0.0040 * f.dCredit, 4.2, 24.0, f.ipcaExp, 0.0100, 'Δy_real_m + spread crédito');
+    if (ticker === 'IRFM11') return bondRes(yPreM, f.dyPreM, 2.8, 12.0, 0.0, 0.0020, 'Δy_pré_m');
+    if (ticker === 'B5P211') return bondRes(yRealS, f.dyRealS, 2.2, 7.0, f.ipcaExp, 0.0020, 'Δy_real_s');
+    if (ticker === 'IMAB11') return bondRes(yRealM, f.dyRealM, 6.5, 60.0, f.ipcaExp, 0.0025, 'Δy_real_m');
+    if (ticker === 'IB5M11') return bondRes(yRealL, f.dyRealL, 9.2, 115.0, f.ipcaExp, 0.0025, 'Δy_real_l');
+
+    if (ticker === 'DIVO11' || ticker === 'NDIV11') {
+      const beta = ticker === 'DIVO11' ? 0.88 : 0.86;
+      const carryDiv = ticker === 'DIVO11' ? 0.012 : 0.010;
+      const fee = 0.0050;
+      const raw = beta * f.rBvsp + carryDiv - fee;
+      const ret = clamp(raw, -0.55, 0.85);
+      return {
+        ticker, method: info.method, formula: info.formula,
+        carry_pct: carryDiv * 100,
+        effect_label: `Beta ${beta.toFixed(2)} × Ibovespa`,
+        effect_pct: beta * f.rBvsp * 100,
+        spread_pct: 0,
+        fee_pct: -fee * 100,
+        ret_pct: ret * 100,
+        clipped: Math.abs(ret - raw) > 1e-9,
+        steps: [
+          `Retorno projetado do Ibovespa: (${f.bvspT.toFixed(0)} / ${f.bvsp0.toFixed(0)}) − 1 = ${fmtS(f.rBvsp)}`,
+          `Parcela beta: ${beta.toFixed(2)} × ${fmtS(f.rBvsp)} = ${fmtS(beta * f.rBvsp)}`,
+          `Prêmio defensivo de dividendos: +${fmtP(carryDiv)}`,
+          `Taxa anual: −${fmtP(fee)} ⇒ Retorno líquido 252 DU = ${fmtP(ret)}`,
+        ],
+      };
+    }
+
+    if (ticker === 'USDB11') {
+      const raw = (1.0 + f.rFx) * (1.0 + f.usRf) - 1.0 - 0.0020;
+      const ret = clamp(raw, -0.55, 0.85);
+      return {
+        ticker, method: info.method, formula: info.formula,
+        carry_pct: f.usRf * 100,
+        effect_label: 'Variação cambial (PTAX)',
+        effect_pct: f.rFx * 100,
+        spread_pct: 0,
+        fee_pct: -0.20,
+        ret_pct: ret * 100,
+        clipped: Math.abs(ret - raw) > 1e-9,
+        steps: [
+          `Variação cambial (PTAX): (${f.ptaxT.toFixed(2)} / ${f.ptax0.toFixed(2)}) − 1 = ${fmtS(f.rFx)}`,
+          `Carrego juro curto EUA (Fed Funds): +${fmtP(f.usRf)}`,
+          `Composição em BRL: (1 + ${fmtS(f.rFx)}) × (1 + ${fmtP(f.usRf)}) − 1 = ${fmtS((1 + f.rFx) * (1 + f.usRf) - 1)}`,
+          `Taxa anual: −0,20% ⇒ Retorno líquido 252 DU = ${fmtP(ret)}`,
+        ],
+      };
+    }
+
+    // Ativos globais e alternativos em USD convertidos para BRL
+    let rUsdRaw = 0;
+    let rUsd = 0;
+    let fee = 0;
+    let loBrl = -0.55;
+    let hiBrl = 0.85;
+    let usdDesc = '';
+    if (ticker === 'WRLD11') {
+      rUsdRaw = 0.075 - 0.038 * f.dRiskGlobal;
+      rUsd = clamp(rUsdRaw, -0.35, 0.42);
+      fee = 0.0038;
+      usdDesc = `7,50% − 3,80% × (${f.dRiskGlobal.toFixed(2)}) = ${fmtS(rUsd)}`;
+    } else if (ticker === 'IVVB11') {
+      rUsdRaw = 0.080 - 0.042 * f.dRiskGlobal;
+      rUsd = clamp(rUsdRaw, -0.35, 0.45);
+      fee = 0.0023;
+      usdDesc = `8,00% − 4,20% × (${f.dRiskGlobal.toFixed(2)}) = ${fmtS(rUsd)}`;
+    } else if (ticker === 'NASD11') {
+      rUsdRaw = 0.100 - 0.062 * f.dRiskGlobal;
+      rUsd = clamp(rUsdRaw, -0.45, 0.60);
+      fee = 0.0030;
+      loBrl = -0.60;
+      hiBrl = 0.95;
+      usdDesc = `10,00% − 6,20% × (${f.dRiskGlobal.toFixed(2)}) = ${fmtS(rUsd)}`;
+    } else if (ticker === 'GOLD11') {
+      rUsdRaw = 0.055 + 0.020 * Math.max(0.0, f.dRiskGlobal) + 0.006 * (f.dIpca * 100.0);
+      rUsd = clamp(rUsdRaw, -0.25, 0.45);
+      fee = 0.0030;
+      loBrl = -0.45;
+      hiBrl = 0.85;
+      usdDesc = `5,50% + 2,00%×max(0, ${f.dRiskGlobal.toFixed(2)}) + 0,60%×(${(f.dIpca * 100).toFixed(2)}) = ${fmtS(rUsd)}`;
+    } else {
+      rUsdRaw = 0.140 - 0.110 * f.dRiskGlobal + 0.18 * f.rBvsp;
+      rUsd = clamp(rUsdRaw, -0.65, 0.95);
+      fee = 0.0130;
+      loBrl = -0.75;
+      hiBrl = 1.35;
+      usdDesc = `14,00% − 11,00%×(${f.dRiskGlobal.toFixed(2)}) + 0,18×(${fmtS(f.rBvsp)}) = ${fmtS(rUsd)}`;
+    }
+    const brlGross = (1.0 + f.rFx) * (1.0 + rUsd) - 1.0;
+    const raw = brlGross - fee;
+    const ret = clamp(raw, loBrl, hiBrl);
+    return {
+      ticker, method: info.method, formula: info.formula,
+      carry_pct: rUsd * 100,
+      effect_label: 'Câmbio (PTAX) em BRL',
+      effect_pct: (brlGross - rUsd) * 100,
+      spread_pct: 0,
+      fee_pct: -fee * 100,
+      ret_pct: ret * 100,
+      clipped: Math.abs(rUsd - rUsdRaw) > 1e-9 || Math.abs(ret - raw) > 1e-9,
+      steps: [
+        `Índice de aversão a risco global (Δrisco_global): 0,22×(${(f.dSelic * 100).toFixed(2)}) + 0,18×(${(f.dIpca * 100).toFixed(2)}) − 0,18×(${(f.rBvsp * 10).toFixed(2)}) = ${f.dRiskGlobal.toFixed(2)}`,
+        `Retorno projetado em USD: ${usdDesc}`,
+        `Variação cambial (PTAX): (${f.ptaxT.toFixed(2)} / ${f.ptax0.toFixed(2)}) − 1 = ${fmtS(f.rFx)}`,
+        `Conversão para BRL: (1 + ${fmtS(f.rFx)}) × (1 + ${fmtS(rUsd)}) − 1 = ${fmtS(brlGross)}`,
+        `Taxa anual: −${fmtP(fee)} ⇒ Retorno líquido 252 DU = ${fmtP(ret)}`,
+      ],
+    };
+  }
+
   window.BRMMPortfolioEngine = {
     extractInputs,
+    extractPricingInputs,
+    computeMacroFactors,
+    decomposeAssetScenario,
+    ASSET_FORMULA_INFO,
     computeConfig,
     computeAutoConfidence,
     calibrateConfidenceVector,

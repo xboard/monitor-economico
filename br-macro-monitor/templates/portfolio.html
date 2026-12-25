@@ -73,6 +73,7 @@
       <option value="python">Python pré-computado (SciPy HiGHS / SLSQP)</option>
     </select>
     <label class="model-toggle"><input type="checkbox" id="pf-compare-toggle" />Comparar JS × Python</label>
+    <button type="button" id="pf-assumptions-btn" class="btn-secondary" aria-expanded="false" aria-controls="pf-assumptions-panel">Premissas e cálculos por ativo (252 DU)</button>
     <button type="button" id="pf-reset-params" class="btn-secondary">Restaurar presets</button>
   </div>
   <span class="pf-engine-status" id="pf-engine-status">Inicializando motor client-side…</span>
@@ -89,6 +90,45 @@
   <div id="pf-parity-summary" class="pf-parity-summary"></div>
   <p class="page-meta" id="pf-parity-note" hidden></p>
   <div id="pf-parity-table" class="table-wrap"></div>
+</section>
+
+<section class="panel pf-assumptions-panel" id="pf-assumptions-panel" hidden aria-label="Premissas e cálculos detalhados por ativo">
+  <div class="panel-head">
+    <div class="panel-title-row">
+      <h2>Premissas &amp; Memória de Cálculo por Ativo — Horizonte 252 DU (~1 ano útil)</h2>
+      <button type="button" class="info-tip" aria-label="Sobre o horizonte de 252 dias úteis">i<span class="info-tip-box">O modelo de portfólio projeta retornos totais em <strong>252 dias úteis</strong> (padrão de mercado brasileiro equivalente a 1 ano útil), utilizando o estado inicial <code>t₀</code>, os 9 cenários macro (Regra, ML Ridge e BVAR) e as fórmulas estruturais de cada ativo em <code>project_asset_returns</code>.</span></button>
+    </div>
+    <button type="button" id="pf-assumptions-close" class="btn-secondary">Fechar</button>
+  </div>
+  <p class="page-meta" id="pf-assumptions-note">Todos os números abaixo alimentam diretamente a matriz de retornos <strong>R</strong> (Target Semi-MAD) e as views <strong>Q</strong> (Black–Litterman).</p>
+
+  <h3 class="pf-assumptions-sub">1. Estado Inicial (t₀) e Premissas Globais</h3>
+  <div id="pf-init-state-grid" class="pf-init-grid"></div>
+
+  <h3 class="pf-assumptions-sub">2. Cenários Macro (252 DU) e Choques Derivados</h3>
+  <p class="page-meta" id="pf-macro-scens-note" hidden></p>
+  <div id="pf-macro-scens-table" class="table-wrap"></div>
+
+  <h3 class="pf-assumptions-sub">3. Memória de Cálculo Passo a Passo por Ativo</h3>
+  <div class="pf-detail-controls">
+    <div class="field">
+      <label for="pf-detail-asset">Ativo (18 papéis)</label>
+      <select id="pf-detail-asset" class="select"></select>
+    </div>
+    <div class="field">
+      <label for="pf-detail-scenario">Cenário detalhado</label>
+      <select id="pf-detail-scenario" class="select"></select>
+    </div>
+  </div>
+  <div id="pf-asset-summary-grid" class="pf-init-grid"></div>
+  <div id="pf-asset-formula-box" class="pf-formula-box"></div>
+  <div id="pf-asset-scen-detail-table" class="table-wrap"></div>
+
+  <div class="panel-head" style="margin-top: 18px;">
+    <h3 class="pf-assumptions-sub" style="margin: 0;">4. Resumo das Premissas e Fórmulas — Todos os 18 Ativos</h3>
+    <button id="pf-assumptions-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <div id="pf-assumptions-all-table" class="table-wrap"></div>
 </section>
 
 <section class="kpi-grid" id="pf-kpi-grid" aria-label="Métricas comparativas das carteiras"></section>

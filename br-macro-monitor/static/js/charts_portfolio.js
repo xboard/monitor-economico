@@ -25,9 +25,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     const paritySummary = document.getElementById('pf-parity-summary');
     const parityNote = document.getElementById('pf-parity-note');
     const paritySub = document.getElementById('pf-parity-sub');
+    const assumptionsBtn = document.getElementById('pf-assumptions-btn');
+    const assumptionsClose = document.getElementById('pf-assumptions-close');
+    const assumptionsPanel = document.getElementById('pf-assumptions-panel');
+    const initStateGrid = document.getElementById('pf-init-state-grid');
+    const macroScensNote = document.getElementById('pf-macro-scens-note');
+    const detailAssetSel = document.getElementById('pf-detail-asset');
+    const detailScenSel = document.getElementById('pf-detail-scenario');
+    const assetSummaryGrid = document.getElementById('pf-asset-summary-grid');
+    const assetFormulaBox = document.getElementById('pf-asset-formula-box');
 
     const engine = window.BRMMPortfolioEngine || null;
     const jsInputs = engine ? engine.extractInputs(data) : null;
+    const pricingInputs = engine && engine.extractPricingInputs ? engine.extractPricingInputs(data) : null;
     const minCapPct = jsInputs && jsInputs.tickers.length ? Math.ceil(100 / jsInputs.tickers.length) : 6;
     if (capRange) capRange.min = String(minCapPct);
     if (capInput) capInput.min = String(minCapPct);
@@ -169,6 +179,85 @@ document.addEventListener('DOMContentLoaded', async () => {
         { key: 'd_mu', label: 'Δ μ_BL', numeric: true, render: fmtDiffPp },
       ],
     });
+
+    const fmtSignedPct = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : `${Number(v) >= 0 ? '+' : ''}${BRMM.fmtNum(v, d)}%`);
+    const fmtSignedNum = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : `${Number(v) >= 0 ? '+' : ''}${BRMM.fmtNum(v, d)}`);
+
+    const macroScensTable = BRMM.createInteractiveTable('pf-macro-scens-table', {
+      rows: [],
+      pageSize: 15,
+      columns: [
+        { key: 'label', label: 'Cenário' },
+        { key: 'prob_pct', label: 'π ativo (%)', numeric: true, render: (v) => (v > 0 ? `<strong>${BRMM.fmtPct(v, 1)}</strong>` : '—') },
+        { key: 'selic_t', label: 'Selic 252 DU', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'ipca_t', label: 'IPCA 12m', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'ptax_t', label: 'PTAX (R$)', numeric: true, render: (v) => BRMM.fmtNum(v, 2) },
+        { key: 'bvsp_t', label: 'BVSP (pts)', numeric: true, render: (v) => BRMM.fmtNum(v, 0) },
+        { key: 'dbgg_t', label: 'DBGG/PIB', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+        { key: 'r_fx_pct', label: 'r_fx', numeric: true, render: (v) => fmtSignedPct(v) },
+        { key: 'r_bvsp_pct', label: 'r_bvsp', numeric: true, render: (v) => fmtSignedPct(v) },
+        { key: 'dy_pre_pct', label: 'Δy_pré', numeric: true, render: (v) => `${fmtSignedNum(v, 2)} p.p.` },
+        { key: 'dy_real_m_pct', label: 'Δy_real (M)', numeric: true, render: (v) => `${fmtSignedNum(v, 2)} p.p.` },
+        { key: 'd_credit', label: 'Δcrédito', numeric: true, render: (v) => fmtSignedNum(v) },
+        { key: 'd_risk', label: 'Δrisco glob.', numeric: true, render: (v) => fmtSignedNum(v) },
+      ],
+    });
+
+    const assetScenDetailTable = BRMM.createInteractiveTable('pf-asset-scen-detail-table', {
+      rows: [],
+      pageSize: 15,
+      columns: [
+        { key: 'label', label: 'Cenário' },
+        { key: 'prob_pct', label: 'π ativo (%)', numeric: true, render: (v) => (v > 0 ? `<strong>${BRMM.fmtPct(v, 1)}</strong>` : '—') },
+        { key: 'carry_pct', label: 'Base / Carrego / USD', numeric: true, render: (v) => fmtSignedPct(v) },
+        { key: 'effect_label', label: 'Componente principal' },
+        { key: 'effect_pct', label: 'Impacto', numeric: true, render: (v) => fmtSignedPct(v) },
+        { key: 'spread_pct', label: 'Spread típico', numeric: true, render: (v) => (v === null || v === undefined || Math.abs(Number(v)) < 1e-6 ? '—' : fmtSignedPct(v)) },
+        { key: 'fee_pct', label: 'Taxa anual', numeric: true, render: (v) => fmtSignedPct(v) },
+        {
+          key: 'ret_pct',
+          label: 'Retorno 252 DU',
+          numeric: true,
+          render: (v, r) => {
+            const txt = BRMM.fmtPct(v, 2);
+            const clip = r && r.clipped ? ' *' : '';
+            return v < activeTauForMatrix ? `<span class="sig-err">${txt}${clip}</span>` : `<strong>${txt}${clip}</strong>`;
+          },
+        },
+      ],
+    });
+
+    const assumptionsAllTable = BRMM.createInteractiveTable('pf-assumptions-all-table', {
+      rows: [],
+      pageSize: 20,
+      exportBtnId: 'pf-assumptions-export',
+      csvName: 'portfolio_premissas_18_ativos_252du.csv',
+      columns: [
+        { key: 'ticker', label: 'Ativo' },
+        { key: 'asset_class', label: 'Classe' },
+        { key: 'method', label: 'Método de Precificação' },
+        { key: 'duration_mod', label: 'Dur. (a)', numeric: true, render: (v) => BRMM.fmtNum(v, 2) },
+        { key: 'convexity', label: 'Conv.', numeric: true, render: (v) => BRMM.fmtNum(v, 1) },
+        { key: 'annual_fee_pct', label: 'Taxa (% a.a.)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'vol_pct', label: 'Vol. (% a.a.)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'mkt_weight_pct', label: 'w_mkt (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+        { key: 'q_pct', label: 'μ Esp. / Q', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'mu_bl_pct', label: 'μ_BL Post.', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'formula', label: 'Fórmula Estrutural' },
+        { key: 'proxy_note', label: 'Proxy / Premissa' },
+      ],
+    });
+
+    if (pricingInputs && detailAssetSel) {
+      detailAssetSel.innerHTML = pricingInputs.asset_specs
+        .map((a) => `<option value="${a.ticker}">${a.ticker} — ${a.label_pt}</option>`)
+        .join('');
+    }
+    if (pricingInputs && detailScenSel) {
+      detailScenSel.innerHTML = pricingInputs.scen_order
+        .map((sc) => `<option value="${sc}"${sc === 'regra_base' ? ' selected' : ''}>${pricingInputs.scen_labels[sc] || sc}</option>`)
+        .join('');
+    }
 
     BRMM.createInteractiveTable('pf-scen-table', {
       rows: assetScenarios,
@@ -820,6 +909,157 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       renderParityPanel(jsCfg, pyCfg, isCustom);
 
+      const renderAssumptionsPanel = () => {
+        if (!assumptionsPanel || assumptionsPanel.hidden || !pricingInputs) return;
+        activeTauForMatrix = Number(cfg.target_pct ?? 0);
+        const st = pricingInputs.initial_state || {};
+        if (initStateGrid) {
+          initStateGrid.innerHTML = [
+            ['Selic₀ (meta)', BRMM.fmtPct(st.selic_0, 2)],
+            ['IPCA₀ (12m)', BRMM.fmtPct(st.ipca_0, 2)],
+            ['PTAX₀', `R$ ${BRMM.fmtNum(st.ptax_0, 2)}`],
+            ['Ibovespa₀', `${BRMM.fmtNum(st.bvsp_0, 0)} pts`],
+            ['DBGG₀ / PIB', BRMM.fmtPct(st.dbgg_0, 1)],
+            ['Fed Funds (us_rf₀)', BRMM.fmtPct((st.us_rf_0 ?? 0.04) * 100, 2)],
+            ['y_pré (curta / média / longa)', `${BRMM.fmtNum((st.y_pre_short_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_pre_mid_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_pre_long_0 ?? 0) * 100, 2)}%`],
+            ['y_real (curta / média / longa)', `${BRMM.fmtNum((st.y_real_short_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_real_mid_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_real_long_0 ?? 0) * 100, 2)}%`],
+            ['Aversão ao risco (δ)', BRMM.fmtNum(meta.delta_risk_aversion, 1)],
+            ['τ_BL (incerteza do prior)', BRMM.fmtNum(meta.tau_bl, 2)],
+            ['Covariância', covLabel],
+            ['Alvo τ ativo (Semi-MAD)', BRMM.fmtPct(cfg.target_pct, 2)],
+          ].map(([lbl, val]) => `
+            <div class="pf-parity-stat">
+              <div class="pf-parity-stat-lbl">${lbl}</div>
+              <div class="pf-parity-stat-val" style="font-size:0.86rem;">${val}</div>
+            </div>`).join('');
+        }
+
+        const activeMat = cfg.scenario_matrix || (data.scenario_matrices && data.scenario_matrices[scMode]) || buildFallbackScenarioMatrix(scMode);
+        const activeProbBySc = Object.fromEntries((activeMat.rows || []).map((r) => [r.scenario_id, Number(r.prob_pct || 0)]));
+
+        if (pricingInputs.has_full_macros && engine && engine.computeMacroFactors) {
+          if (macroScensNote) macroScensNote.hidden = true;
+          const mRows = pricingInputs.scen_order.map((sc) => {
+            const mTarget = pricingInputs.macro_scenarios[sc] || {};
+            const f = engine.computeMacroFactors(mTarget, st);
+            return {
+              label: pricingInputs.scen_labels[sc] || sc,
+              prob_pct: activeProbBySc[sc] || 0,
+              selic_t: f.selicT,
+              ipca_t: f.ipcaT,
+              ptax_t: f.ptaxT,
+              bvsp_t: f.bvspT,
+              dbgg_t: f.dbggT,
+              r_fx_pct: f.rFx * 100,
+              r_bvsp_pct: f.rBvsp * 100,
+              dy_pre_pct: f.dyPreM * 100,
+              dy_real_m_pct: f.dyRealM * 100,
+              d_credit: f.dCredit,
+              d_risk: f.dRiskGlobal,
+            };
+          });
+          macroScensTable.update(mRows);
+        } else {
+          if (macroScensNote) {
+            macroScensNote.hidden = false;
+            macroScensNote.textContent = 'O arquivo data/portfolio.json publicado ainda não contém o bloco pricing_inputs com os 9 vetores macro exatos. Execute o workflow de atualização para ver os choques derivados completos; abaixo são exibidas as fórmulas estruturais e os retornos já publicados.';
+          }
+          macroScensTable.update([]);
+        }
+
+        const allocByTk = Object.fromEntries((cfg.allocations || []).map((a) => [a.ticker, a]));
+        const scenByTk = Object.fromEntries(assetScenarios.map((a) => [a.ticker, a]));
+        const selTk = (detailAssetSel && detailAssetSel.value) || (pricingInputs.asset_specs[0] && pricingInputs.asset_specs[0].ticker) || 'LFTB11';
+        const selSc = (detailScenSel && detailScenSel.value) || 'regra_base';
+        const spec = pricingInputs.asset_specs.find((a) => a.ticker === selTk) || pricingInputs.asset_specs[0];
+        const al = allocByTk[selTk] || {};
+        const scObj = scenByTk[selTk] || {};
+
+        if (assetSummaryGrid && spec) {
+          assetSummaryGrid.innerHTML = [
+            ['Classe / Duração', `${spec.asset_class} · ${BRMM.fmtNum(spec.duration_mod, 2)} a`],
+            ['Convexidade / Taxa anual', `${BRMM.fmtNum(spec.convexity, 1)} · ${BRMM.fmtPct(spec.annual_fee_pct, 2)}`],
+            ['Vol. / Peso Equilíbrio', `${BRMM.fmtPct(al.vol_pct ?? spec.default_vol_pct, 2)} · ${BRMM.fmtPct(al.mercado_pct, 1)}`],
+            ['Pesos atuais (SM / BL / Cons.)', `${BRMM.fmtPct(al.tsmad_pct, 1)} / ${BRMM.fmtPct(al.bl_pct, 1)} / ${BRMM.fmtPct(al.consenso_pct, 1)}`],
+            ['Ret. Equilíbrio Π', BRMM.fmtPct(al.pi_pct, 2)],
+            ['View Q (μ = πᵀR)', BRMM.fmtPct(al.q_pct, 2)],
+            ['Posterior μ_BL', BRMM.fmtPct(al.mu_bl_pct, 2)],
+            ['Confiança Idzorek (c_k)', `${BRMM.fmtPct(al.conf_pct, 0)} (√Ω ${BRMM.fmtPct(al.omega_std_pct, 2)})`],
+          ].map(([lbl, val]) => `
+            <div class="pf-parity-stat">
+              <div class="pf-parity-stat-lbl">${lbl}</div>
+              <div class="pf-parity-stat-val" style="font-size:0.86rem;">${val}</div>
+            </div>`).join('');
+        }
+
+        if (assetFormulaBox && spec) {
+          let stepsHtml = '';
+          if (pricingInputs.has_full_macros && engine && engine.decomposeAssetScenario) {
+            const dec = engine.decomposeAssetScenario(selTk, pricingInputs.macro_scenarios[selSc] || {}, st);
+            const scLbl = pricingInputs.scen_labels[selSc] || selSc;
+            stepsHtml = `
+              <div style="margin-top:8px;"><strong>Substituição numérica — ${scLbl} (252 DU):</strong></div>
+              <ol class="pf-steps-list">${dec.steps.map((line) => `<li>${line}</li>`).join('')}</ol>
+            `;
+            const detailRows = pricingInputs.scen_order.map((sc) => {
+              const d = engine.decomposeAssetScenario(selTk, pricingInputs.macro_scenarios[sc] || {}, st);
+              return {
+                label: pricingInputs.scen_labels[sc] || sc,
+                prob_pct: activeProbBySc[sc] || 0,
+                carry_pct: Number(d.carry_pct.toFixed(2)),
+                effect_label: d.effect_label,
+                effect_pct: Number(d.effect_pct.toFixed(2)),
+                spread_pct: Number(d.spread_pct.toFixed(2)),
+                fee_pct: Number(d.fee_pct.toFixed(2)),
+                ret_pct: Number(d.ret_pct.toFixed(2)),
+                clipped: d.clipped,
+              };
+            });
+            assetScenDetailTable.update(detailRows);
+          } else {
+            const fallbackRows = pricingInputs.scen_order.map((sc) => ({
+              label: pricingInputs.scen_labels[sc] || sc,
+              prob_pct: activeProbBySc[sc] || 0,
+              carry_pct: null,
+              effect_label: spec.method,
+              effect_pct: null,
+              spread_pct: null,
+              fee_pct: -spec.annual_fee_pct,
+              ret_pct: scObj[sc] ?? null,
+              clipped: false,
+            }));
+            assetScenDetailTable.update(fallbackRows);
+          }
+
+          assetFormulaBox.innerHTML = `
+            <div><strong>${spec.ticker} — ${spec.label_pt}</strong> · <em>${spec.method}</em></div>
+            <code class="pf-formula-code">${spec.formula}</code>
+            <div class="page-meta" style="margin-top:6px;">${spec.proxy_note}</div>
+            ${stepsHtml}
+          `;
+        }
+
+        const allRows = pricingInputs.asset_specs.map((a) => {
+          const alRow = allocByTk[a.ticker] || {};
+          return {
+            ticker: a.ticker,
+            asset_class: a.asset_class,
+            method: a.method,
+            duration_mod: a.duration_mod,
+            convexity: a.convexity,
+            annual_fee_pct: a.annual_fee_pct,
+            vol_pct: alRow.vol_pct ?? a.default_vol_pct,
+            mkt_weight_pct: alRow.mercado_pct ?? 0,
+            q_pct: alRow.q_pct ?? null,
+            mu_bl_pct: alRow.mu_bl_pct ?? null,
+            formula: a.formula,
+            proxy_note: a.proxy_note,
+          };
+        });
+        assumptionsAllTable.update(allRows);
+      };
+      renderAssumptionsPanel();
+
       const pfs = cfg.portfolios || {};
       const kpiCards = [
         [
@@ -1064,6 +1304,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         renderActive();
       });
     }
+
+    const toggleAssumptions = (forceOpen) => {
+      if (!assumptionsPanel || !assumptionsBtn) return;
+      const open = typeof forceOpen === 'boolean' ? forceOpen : assumptionsPanel.hidden;
+      assumptionsPanel.hidden = !open;
+      assumptionsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      assumptionsBtn.classList.toggle('pf-btn-active', open);
+      if (open) {
+        renderActive();
+        if (typeof assumptionsPanel.scrollIntoView === 'function') {
+          assumptionsPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    };
+    if (assumptionsBtn) assumptionsBtn.addEventListener('click', () => toggleAssumptions());
+    if (assumptionsClose) assumptionsClose.addEventListener('click', () => toggleAssumptions(false));
+    if (detailAssetSel) detailAssetSel.addEventListener('change', renderActive);
+    if (detailScenSel) detailScenSel.addEventListener('change', renderActive);
 
     [engineSel, compareChk, btChkTsmad, btChkBl, btChkCons, btChkMkt, btChkBench]
       .filter(Boolean)
