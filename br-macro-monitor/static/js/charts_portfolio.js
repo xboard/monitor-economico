@@ -146,16 +146,39 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const pfs = cfg.portfolios || {};
       const kpiCards = [
-        ['Target Semi-MAD', pfs.tsmad],
-        ['Black–Litterman (Idzorek)', pfs.bl],
-        ['Consenso (50/50)', pfs.consenso],
-        ['Equilíbrio de Mercado', pfs.mercado],
+        [
+          'Target Semi-MAD',
+          pfs.tsmad,
+          'Carteira obtida via Programação Linear exata (HiGHS) que minimiza a média ponderada das perdas abaixo do alvo τ (<code>max(0, τ − R<sub>p</sub>)</code>) e seleciona o melhor ponto da razão <code>(E[R] − τ) / Semi-MAD</code> na fronteira eficiente.',
+          '',
+        ],
+        [
+          'Black–Litterman (Idzorek)',
+          pfs.bl,
+          'Combina o equilíbrio de mercado (<code>Π = δ·Σ·w<sub>mkt</sub></code>) com as projeções dos modelos (<strong>Q</strong>) usando a calibração diagonal de Idzorek (2004). Maximiza a utilidade média-variância posterior <code>μ<sub>BL</sub>ᵀw − (δ/2)wᵀΣ<sub>BL</sub>w</code> (<em>long-only</em>).',
+          '',
+        ],
+        [
+          'Consenso (50/50)',
+          pfs.consenso,
+          'Média simples entre as duas abordagens otimizadas: <code>w<sub>cons</sub> = 0,5 × w<sub>Semi-MAD</sub> + 0,5 × w<sub>BL</sub></code>. Equilibra a proteção de cauda do Target Semi-MAD com a ancoragem de mercado e covariância do Black–Litterman.',
+          '',
+        ],
+        [
+          'Equilíbrio de Mercado',
+          pfs.mercado,
+          'Carteira neutra de referência (<em>prior</em> <code>w<sub>mkt</sub></code>), sem incorporar visões de cenário: SELIC 18%, LFTB11 16%, B5P211 15%, IMAB11 14%, BOVA11 12%, NTNF11 10%, USD 8% e NTFB11 7%. Serve como ponto de partida do Black–Litterman e benchmark de comparação.',
+          'info-tip-right',
+        ],
       ];
-      document.getElementById('pf-kpi-grid').innerHTML = kpiCards.map(([title, st]) => {
+      document.getElementById('pf-kpi-grid').innerHTML = kpiCards.map(([title, st, info, alignCls]) => {
         if (!st) return '';
         return `
           <div class="kpi-card">
-            <div class="kpi-label">${title}</div>
+            <div class="kpi-label-row">
+              <div class="kpi-label">${title}</div>
+              <button type="button" class="info-tip ${alignCls}" aria-label="Definição de ${title}">i<span class="info-tip-box">${info}</span></button>
+            </div>
             <div class="kpi-value">${BRMM.fmtPct(st.exp_return_pct, 2)}</div>
             <div class="kpi-delta">Vol: ${BRMM.fmtPct(st.volatility_pct, 1)} · Sharpe: ${BRMM.fmtNum(st.sharpe, 2)}</div>
             <div class="kpi-delta">Semi-MAD: ${BRMM.fmtPct(st.target_semi_mad_pct, 2)} · P(≥τ): ${BRMM.fmtPct(st.prob_beat_target_pct, 0)}</div>
@@ -272,6 +295,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.addEventListener('brmm:themechange', () => {
       renderStaticCharts();
       renderActive();
+    });
+    // Suporte a toque/clique nos balões "i" (além de hover e foco por teclado)
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('.info-tip');
+      document.querySelectorAll('.info-tip.is-open').forEach((openBtn) => {
+        if (openBtn !== btn) openBtn.classList.remove('is-open');
+      });
+      if (btn) {
+        ev.preventDefault();
+        btn.classList.toggle('is-open');
+      }
     });
     renderStaticCharts();
     renderActive();

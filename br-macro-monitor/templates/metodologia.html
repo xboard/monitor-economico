@@ -282,39 +282,61 @@
 
 <section class="panel prose-panel">
   <h2>Portfólio Quantitativo (Target Semi-MAD &amp; Black–Litterman com Idzorek)</h2>
-  <p>A aba <strong>Portfólio</strong> (<code>portfolio.py</code>) traduz os cenários macroeconômicos de <strong>252 DU</strong> — os 3 cenários do modelo por <strong>Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> — em projeções de retorno total para os 8 ativos solicitados e calcula duas carteiras ótimas complementares (além do <em>Consenso 50/50</em> e da carteira de <em>Equilíbrio</em>):</p>
+  <p>A aba <strong>Portfólio</strong> (<code>portfolio.py</code>) traduz os cenários macroeconômicos de <strong>252 DU</strong> — os 3 cenários do modelo por <strong>Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> — em projeções de retorno total para os 8 ativos selecionados e calcula duas carteiras ótimas complementares, além do <em>Consenso (50/50)</em> e da carteira de <em>Equilíbrio de Mercado</em>.</p>
 
-  <h3>1. Mapeamento dos 8 ativos e proxies de retorno (252 DU)</h3>
+  <h3>1. Mapeamento dos 8 ativos, proxies e precificação (252 DU)</h3>
+  <p>Partindo do estado atual de mercado (<code>Selic<sub>0</sub></code>, <code>IPCA<sub>0</sub></code>, <code>PTAX<sub>0</sub></code>, <code>BVSP<sub>0</sub></code>, <code>DBGG<sub>0</sub></code> e taxas de venda do Tesouro Direto quando disponíveis), cada cenário macro projeta choques na curva nominal e real com impulso de prêmio fiscal (<code>ΔDBGG</code> limitado entre −5 e +6 p.p./PIB):</p>
+  <p>• <strong>Choque na curva nominal (<code>Δy<sub>pre</sub></code>):</strong> <code>0,55·ΔSelic + 0,25·ΔIPCA + 0,08 p.p. × ΔDBGG</code> (em decimal).</p>
+  <p>• <strong>Choques na curva real (<code>Δy<sub>real</sub></code>):</strong> <code>k<sub>1</sub>·(ΔSelic − 0,50·ΔIPCA) + k<sub>2</sub>·ΔDBGG</code>, com <code>(k<sub>1</sub>, k<sub>2</sub>) = (0,30; 0,05 p.p.)</code> curto, <code>(0,40; 0,08 p.p.)</code> intermediário e <code>(0,45; 0,10 p.p.)</code> longo.</p>
+  <p>• <strong>Fórmula de renda fixa (carrego + marcação a mercado):</strong> <code>(1 + inflação) × (1 + taxa<sub>0</sub>) × (1 − D·Δy + 0,5·C·Δy²) − 1 − taxa_adm</code>, com fator de marcação a mercado limitado em <code>[0,45; 1,85]</code> e retorno individual limitado em <code>[−55%; +85%]</code> (<code>[−60%; +85%]</code> para BOVA11 e <code>[−15%; +45%]</code> para LFTB11).</p>
   <div class="table-wrap">
     <table class="data-table">
       <thead>
         <tr>
           <th>Ativo</th>
           <th>Classe</th>
-          <th>Duration mod. / Convex.</th>
+          <th>Duration / Convex.</th>
+          <th>Taxa adm.</th>
           <th>Peso Equil.</th>
           <th>Regra de projeção e covariância</th>
         </tr>
       </thead>
       <tbody>
-        <tr><td><strong>LFTB11</strong></td><td>Pós-fixado</td><td class="num">0,85a / 20</td><td class="num">16%</td><td>~90% Selic média + ~10% NTN-B longa (taxa adm. 0,19%); covariância via <code>LFTB11.SA</code></td></tr>
-        <tr><td><strong>B5P211</strong></td><td>Inflação Curta</td><td class="num">2,2a / 7</td><td class="num">15%</td><td>Carrego real + IPCA + MtM (taxa adm. 0,20%); covariância via <code>B5P211.SA</code></td></tr>
-        <tr><td><strong>IMAB11</strong></td><td>Inflação Longa</td><td class="num">6,5a / 60</td><td class="num">14%</td><td>Carrego real + IPCA + MtM (taxa adm. 0,25%); covariância via <code>IMAB11.SA</code></td></tr>
-        <tr><td><strong>BOVA11</strong></td><td>Renda Variável</td><td class="num">—</td><td class="num">12%</td><td>Retorno projetado do Ibovespa menos 0,10%; covariância via <code>BOVA11.SA</code> (fallback <code>^BVSP</code>)</td></tr>
-        <tr><td><strong>SELIC</strong></td><td>Pós-fixado</td><td class="num">0,0a / 0</td><td class="num">18%</td><td>Taxa média <code>0,5×(Selic<sub>0</sub> + Selic<sub>T</sub>)</code>; sem risco de marcação a mercado</td></tr>
-        <tr><td><strong>USD</strong></td><td>Câmbio</td><td class="num">—</td><td class="num">8%</td><td>Variação cambial PTAX (sem carrego de T-Bill); covariância via <code>USDBRL=X</code></td></tr>
-        <tr><td><strong>NTNF11</strong></td><td>Prefixado</td><td class="num">4,5a / 28</td><td class="num">10%</td><td>Proxy NTN-F longa sobre curva Prefixada (taxa adm. 0,20%); covariância via <code>IRFM11.SA</code> escalado</td></tr>
-        <tr><td><strong>NTFB11</strong></td><td>Inflação Longa</td><td class="num">10,5a / 140</td><td class="num">7%</td><td>Proxy NTN-B longa (IPCA+) com maior convexidade (taxa adm. 0,25%); covariância via <code>IMAB11.SA</code> escalado</td></tr>
+        <tr><td><strong>LFTB11</strong></td><td>Pós-fixado</td><td class="num">0,85a / 20</td><td class="num">0,19%</td><td class="num">16%</td><td>~90% Selic média + ~10% NTN-B longa (dur. 8,5a / conv. 95); covariância via <code>LFTB11.SA</code></td></tr>
+        <tr><td><strong>B5P211</strong></td><td>Inflação Curta</td><td class="num">2,2a / 7</td><td class="num">0,20%</td><td class="num">15%</td><td>Carrego real curto + IPCA projetado + MtM; covariância via <code>B5P211.SA</code></td></tr>
+        <tr><td><strong>IMAB11</strong></td><td>Inflação Longa</td><td class="num">6,5a / 60</td><td class="num">0,25%</td><td class="num">14%</td><td>Carrego real intermediário + IPCA projetado + MtM; covariância via <code>IMAB11.SA</code></td></tr>
+        <tr><td><strong>BOVA11</strong></td><td>Renda Variável</td><td class="num">—</td><td class="num">0,10%</td><td class="num">12%</td><td>Retorno projetado do Ibovespa (<code>BVSP<sub>T</sub>/BVSP<sub>0</sub> − 1</code>) menos taxa; covariância via <code>BOVA11.SA</code> (fallback <code>^BVSP</code>)</td></tr>
+        <tr><td><strong>SELIC</strong></td><td>Pós-fixado</td><td class="num">0,0a / 0</td><td class="num">0,00%</td><td class="num">18%</td><td>Taxa média <code>0,5×(Selic<sub>0</sub> + Selic<sub>T</sub>)</code>; sem marcação a mercado</td></tr>
+        <tr><td><strong>USD</strong></td><td>Câmbio</td><td class="num">—</td><td class="num">0,00%</td><td class="num">8%</td><td>Variação cambial PTAX (<code>PTAX<sub>T</sub>/PTAX<sub>0</sub> − 1</code>, sem carrego de T-Bill); covariância via <code>USDBRL=X</code></td></tr>
+        <tr><td><strong>NTNF11</strong></td><td>Prefixado</td><td class="num">4,5a / 28</td><td class="num">0,20%</td><td class="num">10%</td><td>Proxy NTN-F longa sobre curva Prefixada; covariância via <code>IRFM11.SA × 1,45</code></td></tr>
+        <tr><td><strong>NTFB11</strong></td><td>Inflação Longa</td><td class="num">10,5a / 140</td><td class="num">0,25%</td><td class="num">7%</td><td>Proxy NTN-B longa (IPCA+) com maior convexidade; covariância via <code>IMAB11.SA × 1,55</code></td></tr>
       </tbody>
     </table>
   </div>
-  <p>As bandas de 80% de ML (Ridge) e BVAR geram cenários alinhados por risco econômico (<em>Estresse</em> vs. <em>Favorável</em>), compondo até <strong>9 cenários</strong> no modo <em>Combinado</em> (Regra 50%, ML 25%, BVAR 25%). A matriz de covariância anualizada usa retornos mensais (até 756 DU) com <em>shrinkage</em> estrutural e projeção espectral semidefinida positiva.</p>
 
-  <h3>2. Target Semi-MAD (Programação Linear exata)</h3>
-  <p>Penaliza exclusivamente quedas abaixo de um retorno-alvo mínimo <code>τ</code> (<em>Selic esperada</em>, <em>IPCA esperado</em> ou <em>0% nominal</em>): <code>min ∑ π<sub>s</sub> · max(0, τ − R<sub>s</sub>·w)</code>, sujeito a <code>∑ w<sub>i</sub> = 1</code> e <code>0 ≤ w<sub>i</sub> ≤ w<sub>max</sub></code> (resolvido globalmente via <code>scipy.optimize.linprog</code> / HiGHS). A fronteira eficiente escolhe o ponto de melhor razão <code>(E[R] − τ) / Semi-MAD</code>.</p>
+  <h3>2. Construção e ponderação dos cenários (até 9 cenários)</h3>
+  <p>Além dos 3 cenários do modelo por <strong>Regra</strong> (com suas probabilidades calibradas <code>p<sub>pess</sub></code>, <code>p<sub>base</sub></code> e <code>p<sub>opt</sub></code>), as bandas de 80% de <strong>ML (Ridge)</strong> e <strong>BVAR</strong> criam cenários coerentes de risco: <em>Estresse</em> (<code>upper_80</code> para IPCA, Selic, PTAX e DBGG; <code>lower_80</code> para IBC-Br e Ibovespa) e <em>Favorável</em> (inverso).</p>
+  <p>• <strong>Combinado (padrão):</strong> Regra = <strong>50%</strong> (<code>0,50·p<sub>pess</sub></code>, <code>0,50·p<sub>base</sub></code>, <code>0,50·p<sub>opt</sub></code>); ML Ridge = <strong>25%</strong> (5% Estresse, 15% Central, 5% Favorável); BVAR = <strong>25%</strong> (5% Estresse, 15% Central, 5% Favorável).</p>
+  <p>• <strong>Apenas Regra:</strong> 100% distribuído em <code>p<sub>pess</sub></code>, <code>p<sub>base</sub></code> e <code>p<sub>opt</sub></code>.</p>
+  <p>• <strong>Apenas ML + BVAR:</strong> 50% ML (10% / 30% / 10%) + 50% BVAR (10% / 30% / 10%).</p>
 
-  <h3>3. Black–Litterman com Calibração de Idzorek (2004)</h3>
-  <p>Parte dos retornos implícitos de equilíbrio <code>Π = δ·Σ·w<sub>mkt</sub></code> (<code>δ = 2,5</code>, <code>τ<sub>BL</sub> = 0,05</code>) e incorpora views absolutas <code>Q</code> (<code>P = I</code>) dos modelos. A variância diagonal da incerteza <code>Ω</code> segue exatamente Idzorek: <code>ω<sub>k</sub> = ((1 − c<sub>k</sub>) / c<sub>k</sub>) · p<sub>k</sub><sup>T</sup>(τ<sub>BL</sub>Σ)p<sub>k</sub></code>, onde <code>c<sub>k</sub> → 0</code> recupera o equilíbrio (<code>Π</code>) e <code>c<sub>k</sub> → 1</code> converge para as projeções (<code>Q</code>). No modo <em>Calibrada</em>, <code>c<sub>k</sub></code> cresce automaticamente quando Regra, ML e BVAR concordam e cai quando divergem. Os pesos finais maximizam <code>μ<sub>BL</sub><sup>T</sup>w − (δ/2)w<sup>T</sup>Σ<sub>BL</sub>w</code> (SLSQP com gradiente analítico, <em>long-only</em>).</p>
+  <h3>3. Matriz de covariância anualizada (Σ) e volatilidade</h3>
+  <p>Usa até <strong>756 DU</strong> (~3 anos) de histórico diário convertido para retornos mensais (reduzindo assincronia de fechamento entre ETFs, câmbio e juros) e anualizado (<code>×12</code>). Para evitar matrizes instáveis em amostras curtas, aplica-se <em>shrinkage</em> convexo <code>α = clip(18 / (n<sub>obs</sub> + 18); 0,15; 0,55)</code> em direção a uma matriz estrutural de volatilidades/correlações brasileiras, seguido de projeção espectral semidefinida positiva (autovalores ≥ <code>10<sup>−6</sup></code>).</p>
+
+  <h3>4. Definição exata das 4 carteiras comparadas</h3>
+  <p>• <strong>Target Semi-MAD (Programação Linear exata via HiGHS):</strong> penaliza exclusivamente quedas abaixo do retorno-alvo <code>τ</code> (<em>Selic esperada</em>, <em>IPCA esperado</em> ou <em>0% nominal</em>). Resolve <code>min ∑ π<sub>s</sub>·max(0, τ − R<sub>s</sub>·w) − ε·μ<sup>T</sup>w</code> sujeito a <code>∑ w<sub>i</sub> = 1</code> e <code>0 ≤ w<sub>i</sub> ≤ w<sub>max</sub></code> (<code>35%</code> diversificado ou <code>60%</code> flexível). Varre 14 pontos de retorno mínimo para traçar a fronteira eficiente e escolhe o portfólio que maximiza a razão <code>(E[R] − τ) / max(Semi-MAD; 0,25%)</code>.</p>
+  <p>• <strong>Black–Litterman com Calibração de Idzorek (2004):</strong> parte dos retornos implícitos de equilíbrio <code>Π = δ·Σ·w<sub>mkt</sub></code> (<code>δ = 2,5</code>, <code>τ<sub>BL</sub> = 0,05</code>, taxa livre de risco <code>r<sub>f</sub> = Selic<sub>0</sub></code>) e incorpora views absolutas <code>Q</code> (<code>P = I<sub>8</sub></code>) iguais à média ponderada dos cenários ativos. A incerteza diagonal <code>Ω</code> segue exatamente Idzorek: <code>ω<sub>k</sub> = ((1 − c<sub>k</sub>) / c<sub>k</sub>) · p<sub>k</sub><sup>T</sup>(τ<sub>BL</sub>Σ)p<sub>k</sub></code>, garantindo que <code>c<sub>k</sub> → 0</code> recupere <code>Π</code> e <code>c<sub>k</sub> → 1</code> recupere <code>Q</code>. No modo <strong>Calibrada</strong>, <code>c<sub>k</sub> = clip(c<sub>base</sub> / (1 + disp<sub>k</sub> / max(0,45·σ<sub>k</sub>; 1%)); 12%; 88%)</code>, onde <code>disp<sub>k</sub></code> é o desvio-padrão entre os centros de Regra, ML e BVAR; nos modos fixos usa-se <strong>Baixa (25%)</strong> ou <strong>Alta (85%)</strong>. Os retornos e covariância posteriores (<code>μ<sub>BL</sub></code> e <code>Σ<sub>BL</sub> = Σ + [(τ<sub>BL</sub>Σ)<sup>−1</sup> + P<sup>T</sup>Ω<sup>−1</sup>P]<sup>−1</sup></code>) alimentam o otimizador SLSQP com gradiente analítico maximizando <code>μ<sub>BL</sub><sup>T</sup>w − (δ/2)w<sup>T</sup>Σ<sub>BL</sub>w</code> (<em>long-only</em>, sujeito a <code>w<sub>max</sub></code>).</p>
+  <p>• <strong>Consenso (50/50):</strong> média simples entre as duas alocações otimizadas (<code>0,5 × w<sub>Semi-MAD</sub> + 0,5 × w<sub>BL</sub></code>), renormalizada para somar 100%, combinando proteção de cauda com ancoragem de equilíbrio e covariância.</p>
+  <p>• <strong>Equilíbrio de Mercado (<code>w<sub>mkt</sub></code>):</strong> carteira neutra fixa de referência inspirada no perfil institucional brasileiro de renda fixa: SELIC 18%, LFTB11 16%, B5P211 15%, IMAB11 14%, BOVA11 12%, NTNF11 10%, USD 8% e NTFB11 7%. Não usa projeções macro — funciona como <em>prior</em> do Black–Litterman e benchmark de comparação.</p>
+
+  <h3>5. Como são calculadas as métricas dos cartões</h3>
+  <p>• <strong>E[R] (valor principal):</strong> retorno médio ponderado pelos cenários ativos (<code>∑ π<sub>s</sub>·R<sub>s</sub>·w</code>). (O JSON também publica <code>exp_return_bl_pct</code> = <code>μ<sub>BL</sub><sup>T</sup>w</code>.)</p>
+  <p>• <strong>Volatilidade (<code>Vol</code>):</strong> desvio-padrão anualizado <code>√(w<sup>T</sup>Σw)</code>.</p>
+  <p>• <strong>Sharpe:</strong> <code>(μ<sub>BL</sub><sup>T</sup>w − r<sub>f</sub>) / Vol</code>, usando a Selic atual como taxa livre de risco.</p>
+  <p>• <strong>Semi-MAD:</strong> perda média esperada abaixo do alvo <code>τ</code> (<code>∑ π<sub>s</sub>·max(0, τ − R<sub>s</sub>·w)</code>).</p>
+  <p>• <strong>P(≥ τ):</strong> soma das probabilidades dos cenários em que o retorno da carteira iguala ou supera o alvo <code>τ</code>.</p>
+  <p>• <strong>√Ω (incert.):</strong> desvio-padrão implícito da view de cada ativo na matriz diagonal de Idzorek (quanto menor, mais confiança na projeção).</p>
+  <p><strong>Aviso legal:</strong> todos os cálculos, proxies e pesos possuem caráter estritamente educacional e analítico, não configurando recomendação individualizada de investimento.</p>
 </section>
 
 <section class="panel">
