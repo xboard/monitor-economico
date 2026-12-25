@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_scripts %}
-<script defer src="static/js/charts_cenarios.js"></script>
+<script defer src="static/js/charts_cenarios.js?v={{ asset_version }}"></script>
 {% endblock %}
 {% block content %}
 <section class="page-head">
@@ -76,7 +76,98 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><h2>Gatilhos Quantitativos de Migração & Leitura Educacional</h2></div>
+  <div class="panel-head"><h2>Gatilhos Quantitativos de Migração & Leitura Educacional (Brasil)</h2></div>
   <div id="triggers-list" class="triggers-grid"></div>
+</section>
+
+<div id="global-panorama" class="global-section-head">
+  <h2>Panorama Global, Recessão EUA (12m) &amp; Inferências para Ativos Externos</h2>
+  <p>Leitura estritamente causal da economia americana, global e de commodities — base preparatória para um futuro portfólio internacional (Ouro, Petróleo, Ações EUA, Globais e Agrárias).</p>
+</div>
+
+<section class="global-summary-grid" aria-label="Resumo global e recessão EUA">
+  <div class="kpi-card">
+    <div class="kpi-label-row">
+      <span class="kpi-label">Chance de Recessão EUA (12m)</span>
+      <button type="button" class="info-tip info-tip-left" aria-label="Metodologia de recessão EUA">i
+        <span class="info-tip-box">Combinação causal de Curva 10Y−2Y (Probit 32%), Regra de Sahm (25%), High Yield Spread (18%), Atividade EUA (15%) e Condições Globais FCI (10%), com bônus de +5 p.p. em caso de desinversão após inversão relevante nos últimos 12m.</span>
+      </button>
+    </div>
+    <div id="cen-rec-prob" class="recession-prob">—</div>
+    <div id="cen-rec-level" class="kpi-delta">Carregando…</div>
+    <p id="cen-rec-summary" class="page-meta"></p>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label-row">
+      <span class="kpi-label">Regime Macro EUA &amp; Ciclo Fed</span>
+      <button type="button" class="info-tip" aria-label="Definição do regime EUA">i
+        <span class="info-tip-box">Quadrante formado por Crescimento EUA × Inflação EUA (z-scores móveis 36m). O juro real curto ex-post é Fed Funds − Core PCE YoY.</span>
+      </button>
+    </div>
+    <div id="cen-us-regime" class="kpi-value" style="font-size:1.1rem;line-height:1.25;">—</div>
+    <div id="cen-fed-reading" class="kpi-delta">—</div>
+    <ul id="cen-global-snap-list" class="mini-list"></ul>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label-row">
+      <span class="kpi-label">Cenários Globais (12m · 100%)</span>
+      <button type="button" class="info-tip info-tip-right" aria-label="Como saem os cenários globais">i
+        <span class="info-tip-box">A probabilidade do cenário Adverso é exatamente a chance estimada de recessão nos EUA. O restante se divide entre Pouso Suave e Base conforme inflação EUA, FCI e demanda global.</span>
+      </button>
+    </div>
+    <div id="cen-global-scenarios" class="scenario-stack" style="margin-top:8px;"></div>
+  </div>
+</section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Probabilidade Histórica de Recessão EUA (12m · %)</h2>
+      <span class="panel-sub">Linhas de corte: 20% Moderado · 35% Elevado · 55% Alto</span>
+    </div>
+    <div id="chart-us-recession-hist" class="chart-box chart-sm"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Decomposição dos Drivers da Recessão EUA</h2>
+      <span class="panel-sub">Sinal individual (0–100%) e peso no índice composto</span>
+    </div>
+    <div id="chart-us-recession-drivers" class="chart-box chart-sm"></div>
+  </div>
+</section>
+
+<section class="split-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Quadrante Macro EUA (Crescimento × Inflação)</h2>
+      <span class="panel-sub">Trajetória mensal dos últimos 18 meses</span>
+    </div>
+    <div id="chart-us-regime" class="chart-box chart-sm"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Correlação Global × Brasil (retornos mensais, até 36m)</h2>
+      <span id="global-corr-sub" class="panel-sub">Diversificação entre ativos externos e domésticos</span>
+    </div>
+    <div id="chart-global-corr" class="chart-box chart-sm"></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>Inferências para Futuro Portfólio Global (Horizonte 12m / 252 DU)</h2>
+      <div class="panel-sub">Leitura educacional (não é recomendação): retorno indicativo em USD/ativo ancorado em drivers causais × volatilidade histórica.</div>
+    </div>
+    <button id="global-assets-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <div id="global-assets-table" class="table-wrap"></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Gatilhos Globais de Migração &amp; Rotação Educacional</h2></div>
+  <div id="global-triggers-list" class="triggers-grid"></div>
 </section>
 {% endblock %}

@@ -232,6 +232,15 @@
     </table>
   </div>
   <p>As séries de Zona do Euro (<code>CP0000EZ19M086NEST</code> / <code>EZU</code> / <code>EURUSD=X</code>), China (<code>CHNCPIALLMINMEI</code> / <code>FXI</code>) e cesta ampla de commodities (<code>PALLFNFINDEXM</code> / <code>DBC</code>) completam a leitura visual na aba <strong>EUA, Global, Ouro &amp; Agro</strong> em <em>Indicadores</em>.</p>
+
+  <h3>Probabilidade de Recessão nos EUA (12 meses) &amp; Cenários Globais</h3>
+  <p>O módulo <code>global_outlook.py</code> calcula de forma estritamente causal (exibida na <em>Visão Executiva</em> e em <em>Cenários</em>) a chance de recessão norte-americana nos próximos 12 meses combinando cinco sinais clássicos com renormalização dinâmica sobre os indicadores disponíveis (recorte final em <code>[3%; 85%]</code>):</p>
+  <p>• <strong>Curva 10Y−2Y — Probit (32%):</strong> <code>Φ(−0,65 − 0,72 × média_3m(T10Y2Y))</code>; aplica bônus adicional de <strong>+5 p.p.</strong> em caso de desinversão recente (mínimo de 12m &lt; −0,15 p.p. e nível atual &gt; 0).</p>
+  <p>• <strong>Regra de Sahm simplificada (25%):</strong> <code>média_3m(UNRATE) − mínima_12m_anteriores(média_3m(UNRATE))</code>, transformada por sigmoide centrada em 0,38 p.p.</p>
+  <p>• <strong>Spread High Yield EUA (18%):</strong> nível e variação em 6m de <code>BAMLH0A0HYM2</code> (sigmoide centrada em 4,80 p.p.).</p>
+  <p>• <strong>Atividade &amp; Emprego EUA (15%):</strong> <code>us_growth_score</code> invertido (sigmoide centrada em −0,35 z).</p>
+  <p>• <strong>Condições Globais FCI (10%):</strong> <code>global_fci</code> (sigmoide centrada em +0,45 z).</p>
+  <p><strong>Classificação:</strong> &lt; 20% <em>Baixo</em> · 20–35% <em>Moderado</em> · 35–55% <em>Elevado</em> · ≥ 55% <em>Alto</em>. Nos <strong>Cenários Globais (12m)</strong>, a probabilidade do cenário <em>Recessão EUA / Risk-Off</em> é igual à chance de recessão estimada, e o saldo se divide entre <em>Pouso Suave / Construtivo</em> e <em>Base / Moderação ou Aperto</em>. As inferências para <strong>Ouro (GLD)</strong>, <strong>Petróleo (BZ=F)</strong>, <strong>Ações EUA (S&amp;P 500)</strong>, <strong>Europa (EZU)</strong>, <strong>China (FXI)</strong>, <strong>Emergentes (EEM)</strong>, <strong>Agrárias (DBA)</strong> e <strong>TIPS 10Y</strong> traduzem os sinais em múltiplos da volatilidade histórica anualizada (caráter puramente educacional, preparatório para um futuro portfólio global).</p>
 </section>
 
 <section class="panel prose-panel">

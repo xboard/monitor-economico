@@ -360,4 +360,253 @@ document.addEventListener('DOMContentLoaded', async () => {
       <h3>${labels[f.target_variable] || f.target_variable}</h3>
       <ul>${(f.triggers || []).map((t) => `<li>${t}</li>`).join('')}</ul>
     </div>`).join('');
+
+  // ---- Panorama Global, Recessão EUA & Inferências para Portfólio Global ----
+  const go = data.global_outlook || {};
+  const rec = go.us_recession || {};
+  const greg = go.global_regime || {};
+  const snap = go.snapshot || {};
+  const gScens = go.global_scenarios || [];
+  const gAssets = go.asset_inferences || [];
+  const gCorr = go.correlation || { labels: [], matrix: [], n_months: 0 };
+  const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const metaEl = document.getElementById('cenarios-meta');
+  if (metaEl && rec.available && greg.label) {
+    metaEl.textContent += ` · Regime EUA: ${greg.label} · Recessão EUA 12m: ${BRMM.fmtNum(rec.prob_pct, 1)}%`;
+  }
+
+  const recProbEl = document.getElementById('cen-rec-prob');
+  const recLvlEl = document.getElementById('cen-rec-level');
+  const recSumEl = document.getElementById('cen-rec-summary');
+  if (rec.available && rec.prob_pct !== null && rec.prob_pct !== undefined) {
+    if (recProbEl) {
+      recProbEl.textContent = `${BRMM.fmtNum(rec.prob_pct, 1)}%`;
+      recProbEl.className = `recession-prob ${rec.signal_class || ''}`;
+    }
+    if (recLvlEl) {
+      recLvlEl.textContent = `Risco ${rec.risk_level || '—'}${rec.ref_month ? ` · ref. ${rec.ref_month}` : ''}${rec.weight_coverage_pct ? ` · cob. ${BRMM.fmtNum(rec.weight_coverage_pct, 0)}%` : ''}`;
+    }
+    if (recSumEl) recSumEl.textContent = rec.summary || '';
+  } else {
+    if (recProbEl) recProbEl.textContent = '—';
+    if (recLvlEl) recLvlEl.textContent = 'Aguardando coleta externa';
+    if (recSumEl) recSumEl.textContent = rec.summary || 'Execute o workflow com skip_ingest: false para coletar séries EUA/globais.';
+  }
+
+  const usRegEl = document.getElementById('cen-us-regime');
+  const fedEl = document.getElementById('cen-fed-reading');
+  const snapList = document.getElementById('cen-global-snap-list');
+  if (usRegEl) usRegEl.textContent = greg.label || 'Indefinido';
+  if (fedEl) fedEl.textContent = snap.fed_reading || '—';
+  if (snapList) {
+    const items = [
+      ['CPI / Core PCE EUA', `${BRMM.fmtNum(snap.us_cpi_yoy, 1)}% / ${BRMM.fmtNum(snap.us_core_pce_yoy, 1)}%`],
+      ['Fed Funds / Juro Real', `${BRMM.fmtNum(snap.fedfunds, 2)}% / ${BRMM.fmtNum(snap.us_real_policy, 2)} p.p.`],
+      ['TIPS 10Y / Breakeven 5Y', `${BRMM.fmtNum(snap.dfii10, 2)}% / ${BRMM.fmtNum(snap.t5yie, 2)}%`],
+      ['Curva 10Y−2Y / HY Spread', `${BRMM.fmtNum(snap.t10y2y, 2)} / ${BRMM.fmtNum(snap.hy_spread, 2)} p.p.`],
+      ['HICP Euro / CPI China', `${BRMM.fmtNum(snap.ez_hicp_yoy, 1)}% / ${BRMM.fmtNum(snap.cn_cpi_yoy, 1)}%`],
+    ];
+    snapList.innerHTML = items.map(([k, v]) => `<li><span class="kpi-label">${escHtml(k)}</span><strong>${escHtml(v)}</strong></li>`).join('');
+  }
+
+  const gScEl = document.getElementById('cen-global-scenarios');
+  if (gScEl) {
+    gScEl.innerHTML = gScens.map((sc) => {
+      const cls = sc.id === 'recessao_eua' ? 'is-rec' : sc.id === 'pouso_suave' ? 'is-soft' : '';
+      return `
+        <div>
+          <div class="scenario-head" style="font-size:0.83rem;">
+            <span>${escHtml(sc.label)}</span>
+            <span>${BRMM.fmtNum(sc.probability_pct, 1)}%</span>
+          </div>
+          <div class="global-bar-track"><div class="global-bar-fill ${cls}" style="width:${Math.min(100, Math.max(0, sc.probability_pct || 0))}%;"></div></div>
+        </div>`;
+    }).join('');
+  }
+
+  const renderGlobalCharts = () => {
+    const p = BRMM.themePalette();
+
+    // 1. Histórico Recessão EUA
+    const recHist = rec.history || [];
+    const recChart = BRMM.createChart('chart-us-recession-hist');
+    if (recChart) {
+      if (!recHist.length) {
+        document.getElementById('chart-us-recession-hist').innerHTML = '<div class="chart-error">Sem histórico externo suficiente (execute coleta com skip_ingest: false).</div>';
+      } else {
+        recChart.setOption({
+          backgroundColor: 'transparent',
+          tooltip: {
+            trigger: 'axis',
+            formatter: (params) => {
+              const i = params[0]?.dataIndex ?? 0;
+              const row = recHist[i] || {};
+              return [
+                `<strong>${escHtml(row.ref_month)}</strong>`,
+                `Prob. Recessão 12m: <strong>${BRMM.fmtNum(row.prob_pct, 1)}%</strong>`,
+                `Curva 10Y−2Y: ${BRMM.fmtNum(row.t10y2y, 2)} p.p.`,
+                `Regra de Sahm: ${BRMM.fmtNum(row.sahm, 2)} p.p.`,
+                `HY Spread: ${BRMM.fmtNum(row.hy_spread, 2)} p.p.`,
+              ].join('<br/>');
+            },
+          },
+          grid: { left: 48, right: 24, top: 24, bottom: 48 },
+          xAxis: { type: 'category', data: recHist.map((h) => h.ref_month), axisLabel: { color: p.muted } },
+          yAxis: { type: 'value', min: 0, max: 90, axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
+          dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 8 }],
+          series: [{
+            name: 'Prob. Recessão EUA (%)',
+            type: 'line',
+            smooth: true,
+            showSymbol: false,
+            data: recHist.map((h) => h.prob_pct),
+            lineStyle: { color: p.err, width: 2.2 },
+            areaStyle: { color: BRMM.hexToRgba(p.err, 0.14) },
+            markLine: {
+              silent: true,
+              symbol: 'none',
+              lineStyle: { type: 'dashed', color: p.muted, width: 1 },
+              data: [
+                { yAxis: 20, label: { formatter: '20% Mod.', color: p.muted } },
+                { yAxis: 35, label: { formatter: '35% Elev.', color: p.warn } },
+                { yAxis: 55, label: { formatter: '55% Alto', color: p.err } },
+              ],
+            },
+          }],
+        });
+      }
+    }
+
+    // 2. Decomposição dos Drivers da Recessão
+    const comps = (rec.components || []).filter((c) => c.active);
+    const drvChart = BRMM.createChart('chart-us-recession-drivers');
+    if (drvChart) {
+      if (!comps.length) {
+        document.getElementById('chart-us-recession-drivers').innerHTML = '<div class="chart-error">Drivers externos ainda não coletados.</div>';
+      } else {
+        drvChart.setOption({
+          backgroundColor: 'transparent',
+          tooltip: {
+            trigger: 'axis',
+            axisPointer: { type: 'shadow' },
+            formatter: (params) => {
+              const i = params[0]?.dataIndex ?? 0;
+              const c = comps[i] || {};
+              return `<strong>${escHtml(c.label)}</strong><br/>Sinal: <strong>${BRMM.fmtNum(c.signal_prob_pct, 1)}%</strong><br/>Valor atual: ${BRMM.fmtNum(c.raw_value, 2)} ${escHtml(c.unit)}<br/>Peso base: ${BRMM.fmtNum(c.weight_pct, 0)}%`;
+            },
+          },
+          grid: { left: 165, right: 28, top: 18, bottom: 28 },
+          xAxis: { type: 'value', min: 0, max: 100, axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
+          yAxis: { type: 'category', data: comps.map((c) => `${c.label} (${c.weight_pct}%)`), axisLabel: { color: p.muted } },
+          series: [{
+            type: 'bar',
+            barWidth: 18,
+            data: comps.map((c) => ({
+              value: c.signal_prob_pct,
+              itemStyle: { color: c.signal_prob_pct >= 55 ? p.err : c.signal_prob_pct >= 30 ? p.warn : p.ok },
+            })),
+          }],
+        });
+      }
+    }
+
+    // 3. Quadrante EUA
+    const usTraj = greg.trajectory || [];
+    const usQChart = BRMM.createChart('chart-us-regime');
+    if (usQChart) {
+      if (!usTraj.length) {
+        document.getElementById('chart-us-regime').innerHTML = '<div class="chart-error">Sem histórico suficiente dos scores EUA.</div>';
+      } else {
+        const pts = usTraj.map((r) => [r.growth_score, r.inflation_score, r.ref_month, r.regime_label]);
+        usQChart.setOption({
+          backgroundColor: 'transparent',
+          tooltip: {
+            trigger: 'item',
+            formatter: (par) => `${escHtml(par.value[2])}<br/>${escHtml(par.value[3])}<br/>Cresc. EUA: ${BRMM.fmtNum(par.value[0])} · Infl. EUA: ${BRMM.fmtNum(par.value[1])}`,
+          },
+          grid: { left: 48, right: 24, top: 24, bottom: 40 },
+          xAxis: { name: 'Crescimento EUA (z)', nameLocation: 'middle', nameGap: 24, min: -2.5, max: 2.5, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+          yAxis: { name: 'Inflação EUA (z)', min: -2.5, max: 2.5, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+          series: [{
+            type: 'line',
+            data: pts,
+            smooth: true,
+            symbolSize: (_, idx) => (idx.dataIndex === pts.length - 1 ? 13 : 6),
+            lineStyle: { color: p.primary, width: 2 },
+            itemStyle: { color: (par) => (par.dataIndex === pts.length - 1 ? p.err : p.primary) },
+            markLine: { silent: true, lineStyle: { color: p.muted, type: 'dashed' }, data: [{ xAxis: 0 }, { yAxis: 0 }] },
+          }],
+        });
+      }
+    }
+
+    // 4. Matriz de Correlação Global × Brasil
+    const corrSub = document.getElementById('global-corr-sub');
+    if (corrSub && gCorr.n_months) {
+      corrSub.textContent = `Amostra: ${gCorr.n_months} meses de retornos simultâneos`;
+    }
+    const corrChart = BRMM.createChart('chart-global-corr');
+    if (corrChart) {
+      const cLabels = gCorr.labels || [];
+      if (cLabels.length < 3) {
+        document.getElementById('chart-global-corr').innerHTML = '<div class="chart-error">Amostra insuficiente para correlação global.</div>';
+      } else {
+        const heatData = [];
+        for (let i = 0; i < cLabels.length; i += 1) {
+          for (let j = 0; j < cLabels.length; j += 1) {
+            const v = gCorr.matrix?.[i]?.[j];
+            heatData.push([j, i, v === null || v === undefined ? '-' : Number(v.toFixed(2))]);
+          }
+        }
+        corrChart.setOption({
+          backgroundColor: 'transparent',
+          tooltip: {
+            position: 'top',
+            formatter: (par) => `${escHtml(cLabels[par.value[1]])} × ${escHtml(cLabels[par.value[0]])}: <strong>${par.value[2]}</strong>`,
+          },
+          grid: { left: 96, right: 20, top: 14, bottom: 72 },
+          xAxis: { type: 'category', data: cLabels, axisLabel: { color: p.muted, rotate: 30, fontSize: 10 } },
+          yAxis: { type: 'category', data: cLabels, axisLabel: { color: p.muted, fontSize: 10 } },
+          visualMap: { min: -1, max: 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 4, itemWidth: 12, itemHeight: 110, textStyle: { color: p.muted }, inRange: { color: ['#b91c1c', '#f3f4f6', '#1e3a8a'] } },
+          series: [{
+            type: 'heatmap',
+            data: heatData,
+            label: { show: cLabels.length <= 9, fontSize: 9, color: '#111827' },
+          }],
+        });
+      }
+    }
+  };
+  renderGlobalCharts();
+  document.addEventListener('brmm:themechange', renderGlobalCharts);
+
+  BRMM.createInteractiveTable('global-assets-table', {
+    rows: gAssets,
+    pageSize: 10,
+    exportBtnId: 'global-assets-export',
+    csvName: 'inferencias_ativos_globais.csv',
+    columns: [
+      { key: 'label', label: 'Ativo / Classe' },
+      { key: 'asset_class', label: 'Categoria' },
+      { key: 'bias', label: 'Viés', render: (v, r) => `<span class="${r.bias_class || ''}">${escHtml(v)}</span>` },
+      { key: 'score', label: 'Score (−2/+2)', numeric: true, render: (v) => BRMM.fmtNum(v, 2) },
+      { key: 'ret_12m_pct', label: 'Ret. 12m Real.', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+      { key: 'vol_ann_pct', label: 'Vol. Anual.', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+      { key: 'exp_soft_pct', label: 'Pouso Suave', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+      { key: 'exp_base_pct', label: 'Base', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+      { key: 'exp_rec_pct', label: 'Recessão', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+      { key: 'exp_weighted_pct', label: 'E[R] Pond.', numeric: true, render: (v) => `<strong>${BRMM.fmtPct(v, 1)}</strong>` },
+      { key: 'drivers', label: 'Principais Drivers' },
+    ],
+  });
+
+  const gTrigEl = document.getElementById('global-triggers-list');
+  if (gTrigEl) {
+    gTrigEl.innerHTML = (go.triggers || []).map((gt) => `
+      <div class="trigger-box">
+        <h3>${escHtml(gt.title)}</h3>
+        <ul>${(gt.items || []).map((it) => `<li>${escHtml(it)}</li>`).join('')}</ul>
+      </div>`).join('');
+  }
 });

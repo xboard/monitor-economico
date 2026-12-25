@@ -50,6 +50,39 @@ document.addEventListener('DOMContentLoaded', async () => {
       }).join('');
     }
 
+    // US Recession 12m Banner
+    const rec = data.us_recession || {};
+    const greg = data.global_regime || {};
+    const recProbEl = document.getElementById('ov-rec-prob');
+    const recLvlEl = document.getElementById('ov-rec-level');
+    const recSumEl = document.getElementById('ov-rec-summary');
+    const recDrvEl = document.getElementById('ov-rec-drivers');
+    const recRegEl = document.getElementById('ov-global-regime');
+    const recSparkEl = document.getElementById('ov-rec-spark');
+    if (recRegEl) recRegEl.textContent = `Regime EUA: ${greg.label || 'Indefinido'}`;
+    if (rec.available && rec.prob_pct !== null && rec.prob_pct !== undefined) {
+      const colorHex = rec.prob_pct >= 55 ? pal.err : rec.prob_pct >= 20 ? pal.warn : pal.ok;
+      if (recProbEl) {
+        recProbEl.textContent = `${BRMM.fmtNum(rec.prob_pct, 1)}%`;
+        recProbEl.className = `recession-prob ${rec.signal_class || ''}`;
+      }
+      if (recLvlEl) recLvlEl.textContent = `Risco ${rec.risk_level || '—'}${rec.ref_month ? ` · ${rec.ref_month}` : ''}`;
+      if (recSumEl) recSumEl.textContent = rec.summary || greg.summary || '—';
+      const rm = rec.metrics || {};
+      const drvParts = [];
+      if (rm.t10y2y_pp !== null && rm.t10y2y_pp !== undefined) drvParts.push(`10Y−2Y: ${BRMM.fmtNum(rm.t10y2y_pp, 2)} p.p.`);
+      if (rm.sahm_pp !== null && rm.sahm_pp !== undefined) drvParts.push(`Sahm: ${BRMM.fmtNum(rm.sahm_pp, 2)} p.p.`);
+      if (rm.hy_spread_pp !== null && rm.hy_spread_pp !== undefined) drvParts.push(`HY: ${BRMM.fmtNum(rm.hy_spread_pp, 2)} p.p.`);
+      if (recDrvEl) recDrvEl.textContent = drvParts.join(' · ');
+      if (recSparkEl) recSparkEl.innerHTML = BRMM.renderSparklineSvg(rec.sparkline || [], colorHex);
+    } else {
+      if (recProbEl) recProbEl.textContent = '—';
+      if (recLvlEl) recLvlEl.textContent = 'Sem dados externos';
+      if (recSumEl) recSumEl.textContent = rec.summary || 'Execute a coleta (skip_ingest: false) para estimar o risco de recessão nos EUA.';
+      if (recDrvEl) recDrvEl.textContent = '';
+      if (recSparkEl) recSparkEl.innerHTML = '';
+    }
+
     // Scenario Cards (252 DU)
     const scs = data.latest_scenarios || [];
     const scNames = ['pessimista', 'base', 'otimista'];

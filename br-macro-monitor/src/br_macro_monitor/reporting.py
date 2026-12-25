@@ -23,6 +23,7 @@ from br_macro_monitor.config import (
 )
 from br_macro_monitor.db import query_df
 from br_macro_monitor.features import compute_focus_revisions
+from br_macro_monitor.global_outlook import build_global_scenarios
 from br_macro_monitor.outlook import load_latest_run
 from br_macro_monitor.portfolio import build_portfolio_analysis
 
@@ -101,6 +102,7 @@ def generate_markdown_report(
     latest_bvar: list[dict[str, Any]] | None = None,
     portfolio_data: dict[str, Any] | None = None,
     external_scores: list[dict[str, Any]] | None = None,
+    global_outlook: dict[str, Any] | None = None,
 ) -> str:
     lines: list[str] = [
         "# br-macro-monitor — Relatório Macroeconômico Consolidado",
@@ -240,6 +242,33 @@ def generate_markdown_report(
                 f"| {es['label_pt']} | {es.get('ref_month') or '—'} | "
                 f"{_format_pt_br(es.get('value'), 2)} | {es.get('reading', '—')} |"
             )
+
+    if global_outlook:
+        rec = global_outlook.get("us_recession") or {}
+        greg = global_outlook.get("global_regime") or {}
+        lines += ["", "## Recessão EUA (12m), Regime Global & Ativos Externos", ""]
+        if rec.get("available"):
+            lines.append(
+                f"**Probabilidade de recessão nos EUA (12m):** {_format_pt_br(rec.get('prob_pct'), 1)}% "
+                f"({rec.get('risk_level')}) — {rec.get('summary')}"
+            )
+        else:
+            lines.append(f"**Probabilidade de recessão nos EUA (12m):** {rec.get('summary') or 'indisponível.'}")
+        lines.append(f"**Regime macro EUA:** {greg.get('label', 'Indefinido')} — {greg.get('summary', '')}")
+        lines.append("")
+        assets = global_outlook.get("asset_inferences") or []
+        if assets:
+            lines += [
+                "| Classe / Ativo Global | Viés | Score | Ret. 12m | Vol. Anual | Pouso Suave | Base | Recessão |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+            for a in assets:
+                lines.append(
+                    f"| {a['label']} | {a['bias']} | {_format_pt_br(a['score'], 2)} | "
+                    f"{_format_pt_br(a.get('ret_12m_pct'), 1)}% | {_format_pt_br(a['vol_ann_pct'], 1)}% | "
+                    f"{_format_pt_br(a['exp_soft_pct'], 1)}% | {_format_pt_br(a['exp_base_pct'], 1)}% | "
+                    f"{_format_pt_br(a['exp_rec_pct'], 1)}% |"
+                )
 
     lines += [
         "",
@@ -626,11 +655,39 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         ],
     }
 
+    # Janela estendida de até 756 DU (~3 anos) reutilizada pelo panorama global e portfólio quantitativo
+    daily_cov_df = query_df(
+        conn,
+        """
+        SELECT * FROM (
+            SELECT * FROM macro_panel_daily ORDER BY ref_date DESC LIMIT 756
+        ) ORDER BY ref_date ASC
+        """,
+    )
+    global_outlook = build_global_scenarios(daily_cov_df, monthly_df)
+    rec = global_outlook["us_recession"]
+    rec_overview = {
+        "available": rec["available"],
+        "prob_pct": rec["prob_pct"],
+        "risk_level": rec["risk_level"],
+        "signal_class": rec["signal_class"],
+        "ref_month": rec["ref_month"],
+        "summary": rec["summary"],
+        "metrics": rec["metrics"],
+        "disinversion_bonus_pp": rec.get("disinversion_bonus_pp", 0.0),
+        "sparkline": rec.get("sparkline", []),
+    }
+
     _write_json(out_dir / "meta.json", meta)
     _write_json(out_dir / "overview.json", {
         "meta": meta,
         "kpis": kpis,
         "external_scores": external_scores,
+        "us_recession": rec_overview,
+        "global_regime": {
+            "label": global_outlook["global_regime"]["label"],
+            "summary": global_outlook["global_regime"]["summary"],
+        },
         "regime_trajectory": [
             {
                 "ref_month": r["ref_month"],
@@ -670,6 +727,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         "history_monthly": monthly[-36:],
         "history_daily": daily[-180:],
         "target_labels": TARGET_LABELS_PT,
+        "global_outlook": global_outlook,
     })
     _write_json(out_dir / "historico.json", {
         "runs": runs,
@@ -709,14 +767,6 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     })
 
     # Portfólio quantitativo (usa até 756 DU para covariância empírica mais estável)
-    daily_cov_df = query_df(
-        conn,
-        """
-        SELECT * FROM (
-            SELECT * FROM macro_panel_daily ORDER BY ref_date DESC LIMIT 756
-        ) ORDER BY ref_date ASC
-        """,
-    )
     portfolio_data = build_portfolio_analysis(
         conn=conn,
         latest_run=latest_run,
@@ -739,6 +789,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         latest_bvar,
         portfolio_data,
         external_scores,
+        global_outlook,
     )
     (out_dir / "report_latest.md").write_text(report_md, encoding="utf-8")
 
