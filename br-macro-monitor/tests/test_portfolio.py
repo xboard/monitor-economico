@@ -127,12 +127,18 @@ def test_build_portfolio_analysis_and_strict_json(tmp_path: Path) -> None:
         daily_df=pd.DataFrame(),
     )
     assert len(payload["assets"]) == 8
+    assert set(payload["scenario_matrices"].keys()) == {"combinado", "regra", "ml_bvar"}
+    assert len(payload["scenario_matrices"]["regra"]["rows"]) == 3
+    assert len(payload["scenario_matrices"]["ml_bvar"]["rows"]) == 6
+    assert len(payload["scenario_matrices"]["combinado"]["rows"]) == 9
     assert len(payload["configs"]) == 3 * 3 * 3 * 2
     for cfg in payload["configs"].values():
         allocs = cfg["allocations"]
         assert abs(sum(a["tsmad_pct"] for a in allocs) - 100.0) < 0.2
         assert abs(sum(a["bl_pct"] for a in allocs) - 100.0) < 0.2
         assert abs(sum(a["consenso_pct"] for a in allocs) - 100.0) < 0.2
+        assert len(cfg["asset_points"]) == 8
+        assert isinstance(cfg["frontier_degenerate"], bool)
 
     out_json = tmp_path / "portfolio.json"
     _write_json(out_json, payload)

@@ -74,9 +74,10 @@
         <h2>Fronteira Eficiente — Target Semi-MAD</h2>
         <button type="button" class="info-tip info-tip-right" aria-label="Sobre fronteira eficiente Semi-MAD">i<span class="info-tip-box">Cada ponto da linha tracejada minimiza o risco de ficar abaixo do alvo τ para um nível de retorno esperado (resolvido via Programação Linear exata). A carteira <strong>Target Semi-MAD</strong> destacada maximiza a razão <code>(E[R] − τ) / Semi-MAD</code>.</span></button>
       </div>
-      <span class="panel-sub">Retorno Esperado × Risco de Baixa abaixo de τ (%)</span>
+      <span class="panel-sub" id="pf-frontier-sub">Retorno Esperado × Risco de Baixa abaixo de τ (%)</span>
     </div>
     <div id="chart-pf-frontier" class="chart-box"></div>
+    <p class="page-meta" id="pf-frontier-note" hidden></p>
   </div>
 </section>
 
@@ -124,6 +125,20 @@
   </div>
   <div id="chart-pf-scenarios" class="chart-box chart-lg"></div>
   <div id="pf-scen-table" class="table-wrap"></div>
+</section>
+
+<section class="panel" id="pf-return-matrix-section">
+  <div class="panel-head">
+    <div class="panel-title-row">
+      <h2>Matriz de Retornos <em>R</em> — Etapa 2 (Cenários × 8 Ativos, % em 252 DU)</h2>
+      <button type="button" class="info-tip" aria-label="Sobre a matriz de retornos da etapa 2">i<span class="info-tip-box">Exibe exatamente a matriz <strong>R<sub>s,i</sub></strong> usada pelo Target Semi-MAD (linhas = cenários ativos para a fonte selecionada; colunas = os 8 ativos) com as probabilidades <strong>π<sub>s</sub></strong> e a linha final <strong>μ = πᵀR</strong>. Valores em vermelho ficam <strong>abaixo do alvo τ</strong> e geram a penalidade <code>d<sub>s</sub> = τ − R<sub>s,i</sub></code>.</span></button>
+    </div>
+    <button id="pf-ret-matrix-export" class="btn-secondary" type="button">Exportar CSV</button>
+  </div>
+  <p class="page-meta" id="pf-rmat-sub">Estado inicial da Etapa 2 e cenários ativos conforme os seletores acima.</p>
+  <div id="chart-pf-ret-matrix" class="chart-box chart-lg"></div>
+  <div id="pf-ret-matrix-table" class="table-wrap"></div>
+  <p class="page-meta">Células destacadas em <span class="sig-err">vermelho</span> representam retornos abaixo do alvo mínimo <strong>τ</strong> selecionado (geram <em>shortfall</em> no Target Semi-MAD). A última linha (<code>μ = πᵀR</code>) é o retorno esperado usado na otimização e como view <strong>Q</strong> no Black–Litterman.</p>
 </section>
 
 <section class="panel" id="pf-backtest-section">

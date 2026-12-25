@@ -91,6 +91,34 @@ document.addEventListener('DOMContentLoaded', async () => {
       ],
     });
 
+    const fmtMatrixCell = (tauPct) => (v, r) => {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
+      const txt = BRMM.fmtPct(v, 2);
+      if (r && r.is_expected) return `<strong>${txt}</strong>`;
+      return v < tauPct ? `<span class="sig-err">${txt}</span>` : txt;
+    };
+    let activeTauForMatrix = 0;
+    const retMatrixTickers = (data.assets || []).map((a) => a.ticker);
+    const fallbackTickers = ['LFTB11', 'B5P211', 'IMAB11', 'BOVA11', 'SELIC', 'USD', 'NTNF11', 'NTFB11'];
+    const matrixTickers = retMatrixTickers.length ? retMatrixTickers : fallbackTickers;
+    const retMatrixTable = BRMM.createInteractiveTable('pf-ret-matrix-table', {
+      rows: [],
+      pageSize: 15,
+      exportBtnId: 'pf-ret-matrix-export',
+      csvName: 'portfolio_matriz_retornos_etapa2.csv',
+      columns: [
+        { key: 'label', label: 'Cenário', render: (v, r) => (r && r.is_expected ? `<strong>${v}</strong>` : v) },
+        { key: 'source', label: 'Fonte' },
+        { key: 'prob_pct', label: 'Prob. π (%)', numeric: true, render: (v, r) => (r && r.is_expected ? `<strong>${BRMM.fmtPct(v, 1)}</strong>` : BRMM.fmtPct(v, 1)) },
+        ...matrixTickers.map((tk) => ({
+          key: tk,
+          label: tk,
+          numeric: true,
+          render: (v, r) => fmtMatrixCell(activeTauForMatrix)(v, r),
+        })),
+      ],
+    });
+
     const btBenchLabel = btData.benchmark_label || 'CDI/SELIC';
     const btSummaryTable = BRMM.createInteractiveTable('pf-bt-summary-table', {
       rows: [],
@@ -231,6 +259,129 @@ document.addEventListener('DOMContentLoaded', async () => {
         vol_ann_pct: Number(volAnn.toFixed(2)),
         sharpe,
       };
+    };
+
+    const buildFallbackScenarioMatrix = (mode) => {
+      const rp = meta.regra_probs || { pessimista: 24, base: 55, otimista: 21 };
+      const pSum = (rp.pessimista || 0) + (rp.base || 0) + (rp.otimista || 0) || 100;
+      const pP = (rp.pessimista || 24) / pSum;
+      const pB = (rp.base || 55) / pSum;
+      const pO = (rp.otimista || 21) / pSum;
+      const defs = [
+        ['regra_pess', 'Regra — Pessimista', 'Regra', mode === 'regra' ? pP : (mode === 'combinado' ? 0.5 * pP : 0)],
+        ['regra_base', 'Regra — Base', 'Regra', mode === 'regra' ? pB : (mode === 'combinado' ? 0.5 * pB : 0)],
+        ['regra_opt', 'Regra — Otimista', 'Regra', mode === 'regra' ? pO : (mode === 'combinado' ? 0.5 * pO : 0)],
+        ['ml_pess', 'ML Ridge — Estresse (IC 80%)', 'ML (Ridge)', mode === 'ml_bvar' ? 0.10 : (mode === 'combinado' ? 0.05 : 0)],
+        ['ml_mid', 'ML Ridge — Central', 'ML (Ridge)', mode === 'ml_bvar' ? 0.30 : (mode === 'combinado' ? 0.15 : 0)],
+        ['ml_opt', 'ML Ridge — Favorável (IC 80%)', 'ML (Ridge)', mode === 'ml_bvar' ? 0.10 : (mode === 'combinado' ? 0.05 : 0)],
+        ['bvar_pess', 'BVAR — Estresse (IC 80%)', 'BVAR (Minnesota)', mode === 'ml_bvar' ? 0.10 : (mode === 'combinado' ? 0.05 : 0)],
+        ['bvar_mid', 'BVAR — Central', 'BVAR (Minnesota)', mode === 'ml_bvar' ? 0.30 : (mode === 'combinado' ? 0.15 : 0)],
+        ['bvar_opt', 'BVAR — Favorável (IC 80%)', 'BVAR (Minnesota)', mode === 'ml_bvar' ? 0.10 : (mode === 'combinado' ? 0.05 : 0)],
+      ].filter((d) => d[3] > 0);
+      const byTk = Object.fromEntries(assetScenarios.map((a) => [a.ticker, a]));
+      const expected = {};
+      matrixTickers.forEach((tk) => {
+        expected[tk] = Number(defs.reduce((acc, [id, , , w]) => acc + w * ((byTk[tk] && byTk[tk][id]) || 0), 0).toFixed(2));
+      });
+      return {
+        tickers: matrixTickers,
+        rows: defs.map(([id, label, source, w]) => ({
+          scenario_id: id,
+          label,
+          source,
+          prob_pct: Number((w * 100).toFixed(2)),
+          returns_pct: Object.fromEntries(matrixTickers.map((tk) => [tk, (byTk[tk] && byTk[tk][id]) ?? null])),
+        })),
+        expected_pct: expected,
+      };
+    };
+
+    const renderReturnMatrix = (cfg) => {
+      const p = BRMM.themePalette();
+      const c = pfColors();
+      const mode = scSel.value;
+      const mat = (data.scenario_matrices && data.scenario_matrices[mode]) || buildFallbackScenarioMatrix(mode);
+      const rows = mat.rows || [];
+      const tickers = mat.tickers || matrixTickers;
+      activeTauForMatrix = Number(cfg.target_pct ?? 0);
+
+      const stateParts = [
+        `Fonte: ${mode}`,
+        `Alvo τ = ${BRMM.fmtPct(activeTauForMatrix, 2)}`,
+        `Selic₀ = ${BRMM.fmtPct(meta.selic_0_pct, 2)}`,
+        `IPCA₀ = ${BRMM.fmtPct(meta.ipca_0_pct, 2)}`,
+        `PTAX₀ = R$ ${BRMM.fmtNum(meta.ptax_0, 2)}`,
+        `BVSP₀ = ${BRMM.fmtNum(meta.bvsp_0, 0)}`,
+      ];
+      if (meta.dbgg_0_pct !== undefined) stateParts.push(`DBGG₀ = ${BRMM.fmtPct(meta.dbgg_0_pct, 1)}`);
+      if (meta.y_pre_long_0_pct !== undefined) stateParts.push(`y_pré = ${BRMM.fmtPct(meta.y_pre_long_0_pct, 2)}`);
+      if (meta.y_real_short_0_pct !== undefined) stateParts.push(`y_real curta = ${BRMM.fmtPct(meta.y_real_short_0_pct, 2)}`);
+      if (meta.y_real_long_0_pct !== undefined) stateParts.push(`y_real longa = ${BRMM.fmtPct(meta.y_real_long_0_pct, 2)}`);
+      const subEl = document.getElementById('pf-rmat-sub');
+      if (subEl) subEl.textContent = `Premissas iniciais da Etapa 2 · ${stateParts.join(' · ')}`;
+
+      const tableRows = rows.map((r) => ({
+        label: r.label,
+        source: r.source,
+        prob_pct: r.prob_pct,
+        is_expected: false,
+        ...Object.fromEntries(tickers.map((tk) => [tk, r.returns_pct ? r.returns_pct[tk] : null])),
+      }));
+      tableRows.push({
+        label: 'μ = πᵀR (Retorno Esperado)',
+        source: 'Média pond.',
+        prob_pct: 100.0,
+        is_expected: true,
+        ...Object.fromEntries(tickers.map((tk) => [tk, mat.expected_pct ? mat.expected_pct[tk] : null])),
+      });
+      retMatrixTable.update(tableRows);
+
+      const yLabels = [...rows.map((r) => `${r.label} (${BRMM.fmtPct(r.prob_pct, 0)})`), 'μ = πᵀR'].reverse();
+      const heatRows = [...rows, { label: 'μ = πᵀR', returns_pct: mat.expected_pct || {} }].reverse();
+      const heatData = [];
+      let minVal = 0;
+      let maxVal = 20;
+      let first = true;
+      heatRows.forEach((row, yi) => {
+        tickers.forEach((tk, xi) => {
+          const val = row.returns_pct ? Number(row.returns_pct[tk]) : NaN;
+          if (!Number.isNaN(val)) {
+            heatData.push([xi, yi, val]);
+            if (first) { minVal = val; maxVal = val; first = false; }
+            else {
+              if (val < minVal) minVal = val;
+              if (val > maxVal) maxVal = val;
+            }
+          }
+        });
+      });
+      const vSpan = Math.max(2, maxVal - minVal);
+      BRMM.createChart('chart-pf-ret-matrix')?.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          position: 'top',
+          formatter: (par) => {
+            const val = par.value[2];
+            const flag = val < activeTauForMatrix ? ' <span class="sig-err">(abaixo de τ)</span>' : '';
+            return `${yLabels[par.value[1]]}<br/><strong>${tickers[par.value[0]]}</strong>: <strong>${BRMM.fmtPct(val, 2)}</strong>${flag}`;
+          },
+        },
+        grid: { left: 215, right: 20, top: 18, bottom: 44 },
+        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, fontWeight: 600 } },
+        yAxis: { type: 'category', data: yLabels, axisLabel: { color: p.muted, fontSize: 11 } },
+        visualMap: {
+          min: minVal - vSpan * 0.05,
+          max: maxVal + vSpan * 0.05,
+          show: false,
+          inRange: { color: [c.red, p.grid, c.tsmad] },
+        },
+        series: [{
+          type: 'heatmap',
+          data: heatData,
+          label: { show: true, formatter: (par) => `${BRMM.fmtNum(par.value[2], 1)}%`, fontSize: 10.5, color: p.text },
+          itemStyle: { borderColor: p.dark ? '#0b1120' : '#ffffff', borderWidth: 1.5 },
+        }],
+      });
     };
 
     const renderBacktest = (cfg) => {
@@ -534,29 +685,81 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       // 3. Fronteira Eficiente Target Semi-MAD
       const frontierPts = (cfg.frontier || []).map((pt) => [pt.tsmad_pct, pt.exp_return_pct]);
+      const uniquePts = new Set(frontierPts.map((pt) => `${pt[0]}|${pt[1]}`));
+      const isDegenerate = Boolean(cfg.frontier_degenerate) || uniquePts.size <= 1;
+      const assetPts = (cfg.asset_points || []).map((ap) => ({
+        name: ap.ticker,
+        value: [ap.tsmad_pct, ap.exp_return_pct],
+      }));
+      const borderCol = p.dark ? '#0b1120' : '#ffffff';
       const markers = [
-        { name: 'Target Semi-MAD', value: [pfs.tsmad.target_semi_mad_pct, pfs.tsmad.exp_return_pct], itemStyle: { color: c.tsmad } },
-        { name: 'BL (Idzorek)', value: [pfs.bl.target_semi_mad_pct, pfs.bl.exp_return_pct], itemStyle: { color: c.bl } },
-        { name: 'Consenso', value: [pfs.consenso.target_semi_mad_pct, pfs.consenso.exp_return_pct], itemStyle: { color: c.consenso } },
-        { name: 'Equilíbrio', value: [pfs.mercado.target_semi_mad_pct, pfs.mercado.exp_return_pct], itemStyle: { color: c.mercado } },
+        { name: 'Equilíbrio', value: [pfs.mercado.target_semi_mad_pct, pfs.mercado.exp_return_pct], symbol: 'rect', symbolSize: 12, itemStyle: { color: c.mercado, borderColor: borderCol, borderWidth: 1.5 } },
+        { name: 'Consenso', value: [pfs.consenso.target_semi_mad_pct, pfs.consenso.exp_return_pct], symbol: 'triangle', symbolSize: 14, itemStyle: { color: c.consenso, borderColor: borderCol, borderWidth: 1.5 } },
+        { name: 'BL (Idzorek)', value: [pfs.bl.target_semi_mad_pct, pfs.bl.exp_return_pct], symbol: 'diamond', symbolSize: 16, itemStyle: { color: c.bl, borderColor: borderCol, borderWidth: 1.5 } },
+        { name: 'Target Semi-MAD', value: [pfs.tsmad.target_semi_mad_pct, pfs.tsmad.exp_return_pct], symbol: 'circle', symbolSize: 11, itemStyle: { color: c.tsmad, borderColor: borderCol, borderWidth: 1.5 } },
       ];
+      const frontierSub = document.getElementById('pf-frontier-sub');
+      const frontierNote = document.getElementById('pf-frontier-note');
+      if (frontierSub) {
+        frontierSub.textContent = isDegenerate
+          ? `Ponto único dominante (τ = ${BRMM.fmtPct(cfg.target_pct, 2)} · Semi-MAD mínimo = ${BRMM.fmtPct(frontierPts[0]?.[0] ?? 0, 2)})`
+          : 'Retorno Esperado × Risco de Baixa abaixo de τ (%)';
+      }
+      if (frontierNote) {
+        frontierNote.hidden = !isDegenerate;
+        frontierNote.textContent = isDegenerate
+          ? `Com τ = ${BRMM.fmtPct(cfg.target_pct, 2)} e teto ${BRMM.fmtPct(cfg.w_max_pct, 0)}%, a carteira de maior retorno esperado já atinge o menor Target Semi-MAD possível (${BRMM.fmtPct(frontierPts[0]?.[0] ?? 0, 2)}), colapsando a fronteira eficiente em um único ponto dominante. Mude o alvo τ para "Bater Selic/CDI esperada" ou observe os ativos individuais (pontos cinza) abaixo para ver o risco-retorno de cada papel.`
+          : '';
+      }
       BRMM.createChart('chart-pf-frontier')?.setOption({
         backgroundColor: 'transparent',
         tooltip: {
           trigger: 'item',
           formatter: (par) => {
             if (!par.value) return '';
-            const lbl = par.seriesName === 'Carteiras' ? par.data.name : 'Fronteira';
+            const lbl = par.seriesName === 'Carteiras' || par.seriesName === 'Ativos individuais' ? par.data.name : 'Fronteira';
             return `<strong>${lbl}</strong><br/>Semi-MAD: ${BRMM.fmtPct(par.value[0], 2)}<br/>E[R]: ${BRMM.fmtPct(par.value[1], 2)}`;
           },
         },
         legend: { top: 0, textStyle: { color: p.muted } },
-        grid: { left: 56, right: 24, top: 44, bottom: 44 },
-        xAxis: { name: 'Target Semi-MAD (%)', nameLocation: 'middle', nameGap: 26, type: 'value', axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+        grid: { left: 56, right: 28, top: 44, bottom: 44 },
+        xAxis: {
+          name: 'Target Semi-MAD (%)',
+          nameLocation: 'middle',
+          nameGap: 26,
+          type: 'value',
+          min: (v) => (v.min <= 0.05 ? -0.15 : Math.max(0, Number((v.min - 0.15).toFixed(2)))),
+          axisLabel: { color: p.muted, formatter: (v) => (v < 0 ? '' : `${BRMM.fmtNum(v, 1)}`) },
+          splitLine: { lineStyle: { color: p.grid } },
+        },
         yAxis: { name: 'E[R] (%)', type: 'value', scale: true, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
         series: [
-          { name: 'Fronteira Semi-MAD', type: 'line', smooth: true, data: frontierPts, lineStyle: { color: c.tsmad, width: 2, type: 'dashed' }, itemStyle: { color: c.tsmad }, symbolSize: 5 },
-          { name: 'Carteiras', type: 'scatter', data: markers, symbolSize: 13 },
+          {
+            name: 'Fronteira Semi-MAD',
+            type: 'line',
+            smooth: true,
+            data: frontierPts,
+            lineStyle: { color: c.tsmad, width: 2, type: 'dashed' },
+            itemStyle: { color: c.tsmad },
+            symbolSize: isDegenerate ? 9 : 5,
+            z: 2,
+          },
+          {
+            name: 'Ativos individuais',
+            type: 'scatter',
+            data: assetPts,
+            symbol: 'circle',
+            symbolSize: 7,
+            itemStyle: { color: BRMM.hexToRgba(p.muted, 0.55) },
+            label: { show: true, position: 'right', formatter: (par) => par.data.name, color: p.muted, fontSize: 10 },
+            z: 3,
+          },
+          {
+            name: 'Carteiras',
+            type: 'scatter',
+            data: markers,
+            z: 5,
+          },
         ],
       });
 
@@ -584,6 +787,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }],
       });
 
+      renderReturnMatrix(cfg);
       renderBacktest(cfg);
     };
 

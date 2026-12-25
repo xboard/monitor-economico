@@ -184,6 +184,30 @@ CONF_MODE_LABELS: dict[ConfidenceMode, str] = {
     "alta": "Alta (~85% · forte peso às projeções)",
 }
 
+SCENARIO_LABELS_PT: dict[str, str] = {
+    "regra_pess": "Regra — Pessimista",
+    "regra_base": "Regra — Base",
+    "regra_opt": "Regra — Otimista",
+    "ml_pess": "ML Ridge — Estresse (IC 80%)",
+    "ml_mid": "ML Ridge — Central",
+    "ml_opt": "ML Ridge — Favorável (IC 80%)",
+    "bvar_pess": "BVAR — Estresse (IC 80%)",
+    "bvar_mid": "BVAR — Central",
+    "bvar_opt": "BVAR — Favorável (IC 80%)",
+}
+
+SCENARIO_SOURCE_PT: dict[str, str] = {
+    "regra_pess": "Regra",
+    "regra_base": "Regra",
+    "regra_opt": "Regra",
+    "ml_pess": "ML (Ridge)",
+    "ml_mid": "ML (Ridge)",
+    "ml_opt": "ML (Ridge)",
+    "bvar_pess": "BVAR (Minnesota)",
+    "bvar_mid": "BVAR (Minnesota)",
+    "bvar_opt": "BVAR (Minnesota)",
+}
+
 
 def _safe_float(val: Any, default: float) -> float:
     try:
@@ -973,6 +997,7 @@ def build_portfolio_analysis(
 
     # Pré-computa todas as combinações de controles (100% client-side instantâneo no GitHub Pages)
     configs: dict[str, Any] = {}
+    scenario_matrices: dict[str, Any] = {}
     sc_modes: tuple[ScenarioMode, ...] = ("combinado", "regra", "ml_bvar")
     tgt_modes: tuple[TargetMode, ...] = ("selic", "ipca", "nominal_0")
     conf_modes: tuple[ConfidenceMode, ...] = ("calibrada", "baixa", "alta")
@@ -986,6 +1011,26 @@ def build_portfolio_analysis(
         p_vec = p_vec / np.sum(p_vec)
 
         q_views = p_vec @ r_mat
+        scenario_matrices[sm] = {
+            "tickers": list(ASSET_TICKERS),
+            "rows": [
+                {
+                    "scenario_id": sc,
+                    "label": SCENARIO_LABELS_PT.get(sc, sc),
+                    "source": SCENARIO_SOURCE_PT.get(sc, sc),
+                    "prob_pct": round(float(p_vec[idx]) * 100.0, 2),
+                    "returns_pct": {
+                        tk: round(float(r_mat[idx, j]) * 100.0, 2)
+                        for j, tk in enumerate(ASSET_TICKERS)
+                    },
+                }
+                for idx, sc in enumerate(active_scens)
+            ],
+            "expected_pct": {
+                tk: round(float(q_views[j]) * 100.0, 2)
+                for j, tk in enumerate(ASSET_TICKERS)
+            },
+        }
         # Dispersão entre os centros de cada fonte de modelo calibra a confiança de Idzorek
         if sm == "regra":
             model_centers = np.array(
@@ -1019,9 +1064,19 @@ def build_portfolio_analysis(
 
         for tm in tgt_modes:
             tau_val = target_values[tm]
+            asset_points = [
+                {
+                    "ticker": spec.ticker,
+                    "exp_return_pct": round(float(q_views[i]) * 100.0, 2),
+                    "tsmad_pct": round(float(p_vec @ np.maximum(0.0, tau_val - r_mat[:, i])) * 100.0, 2),
+                }
+                for i, spec in enumerate(PORTFOLIO_ASSETS)
+            ]
             for cp in cap_modes:
                 w_max = CAP_VALUES[cp]
                 w_tsmad, frontier = _build_tsmad_frontier_and_best(r_mat, p_vec, tau_val, w_max=w_max)
+                unique_pts = {(pt["tsmad_pct"], pt["exp_return_pct"]) for pt in frontier}
+                frontier_degenerate = len(unique_pts) <= 1
 
                 for cm in conf_modes:
                     bl = solve_black_litterman_idzorek(
@@ -1051,6 +1106,8 @@ def build_portfolio_analysis(
                         "w_max_pct": round(w_max * 100.0, 0),
                         "avg_confidence_pct": round(float(np.mean(bl["confidences"])) * 100.0, 1),
                         "frontier": frontier,
+                        "frontier_degenerate": frontier_degenerate,
+                        "asset_points": asset_points,
                         "portfolios": {
                             "tsmad": stats_tsmad,
                             "bl": stats_bl,
@@ -1091,8 +1148,10 @@ def build_portfolio_analysis(
             "ipca_0_pct": round(cur["ipca_0"], 2),
             "ptax_0": round(cur["ptax_0"], 2),
             "bvsp_0": round(cur["bvsp_0"], 0),
+            "dbgg_0_pct": round(cur["dbgg_0"], 2),
             "y_pre_long_0_pct": round(cur["y_pre_long_0"] * 100.0, 2),
             "y_real_short_0_pct": round(cur["y_real_short_0"] * 100.0, 2),
+            "y_real_mid_0_pct": round(cur["y_real_mid_0"] * 100.0, 2),
             "y_real_long_0_pct": round(cur["y_real_long_0"] * 100.0, 2),
             "delta_risk_aversion": RISK_AVERSION_DELTA,
             "tau_bl": BL_TAU,
@@ -1124,6 +1183,7 @@ def build_portfolio_analysis(
             for i, a in enumerate(PORTFOLIO_ASSETS)
         ],
         "asset_scenarios": asset_scenarios_table,
+        "scenario_matrices": scenario_matrices,
         "correlation": {"tickers": list(ASSET_TICKERS), "matrix": corr_matrix},
         "backtest_6m": build_six_month_backtest_data(daily_df),
         "configs": configs,
