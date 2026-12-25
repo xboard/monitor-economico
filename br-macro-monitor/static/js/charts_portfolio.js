@@ -11,6 +11,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     const confSel = document.getElementById('pf-conf-mode');
     const capSel = document.getElementById('pf-cap-mode');
 
+    const tauRange = document.getElementById('pf-tau-range');
+    const tauInput = document.getElementById('pf-tau-input');
+    const confRange = document.getElementById('pf-conf-range');
+    const confInput = document.getElementById('pf-conf-input');
+    const capRange = document.getElementById('pf-cap-range');
+    const capInput = document.getElementById('pf-cap-input');
+    const engineSel = document.getElementById('pf-engine-mode');
+    const compareChk = document.getElementById('pf-compare-toggle');
+    const resetBtn = document.getElementById('pf-reset-params');
+    const engineStatusEl = document.getElementById('pf-engine-status');
+    const parityPanel = document.getElementById('pf-parity-panel');
+    const paritySummary = document.getElementById('pf-parity-summary');
+    const parityNote = document.getElementById('pf-parity-note');
+    const paritySub = document.getElementById('pf-parity-sub');
+
+    const engine = window.BRMMPortfolioEngine || null;
+    const jsInputs = engine ? engine.extractInputs(data) : null;
+    const minCapPct = jsInputs && jsInputs.tickers.length ? Math.ceil(100 / jsInputs.tickers.length) : 6;
+    if (capRange) capRange.min = String(minCapPct);
+    if (capInput) capInput.min = String(minCapPct);
+
     const btChkTsmad = document.getElementById('bt-show-tsmad');
     const btChkBl = document.getElementById('bt-show-bl');
     const btChkCons = document.getElementById('bt-show-consenso');
@@ -19,13 +40,74 @@ document.addEventListener('DOMContentLoaded', async () => {
     const hasBacktestField = Object.prototype.hasOwnProperty.call(data || {}, 'backtest_6m');
     const btData = data.backtest_6m || { available: false };
 
-    const fillSelect = (el, items) => {
-      el.innerHTML = (items || []).map((it) => `<option value="${it.id}">${it.label}</option>`).join('');
+    const fillSelect = (el, items, allowCustom = false) => {
+      if (!el) return;
+      const list = (items || []).slice();
+      if (allowCustom && !list.some((it) => it.id === 'custom')) {
+        list.push({ id: 'custom', label: 'Personalizado (valor livre)' });
+      }
+      el.innerHTML = list.map((it) => `<option value="${it.id}">${it.label}</option>`).join('');
     };
-    fillSelect(scSel, opts.scenario_modes);
-    fillSelect(tgtSel, opts.target_modes);
-    fillSelect(confSel, opts.confidence_modes);
-    fillSelect(capSel, opts.cap_modes);
+    fillSelect(scSel, opts.scenario_modes, false);
+    fillSelect(tgtSel, opts.target_modes, Boolean(jsInputs));
+    fillSelect(confSel, opts.confidence_modes, Boolean(jsInputs));
+    fillSelect(capSel, opts.cap_modes, Boolean(jsInputs));
+
+    if (!jsInputs && engineSel) {
+      engineSel.value = 'python';
+    }
+
+    const clampNum = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
+
+    const presetTargetPct = (mode) => {
+      if (jsInputs && jsInputs.target_values && jsInputs.target_values[mode] !== undefined) {
+        return Number((jsInputs.target_values[mode] * 100).toFixed(2));
+      }
+      if (mode === 'nominal_0') return 0;
+      if (mode === 'ipca') return Number((meta.ipca_0_pct ?? 4.5).toFixed(2));
+      return Number((meta.selic_0_pct ?? meta.risk_free_pct ?? 12.0).toFixed(2));
+    };
+
+    const presetCapPct = (mode) => {
+      if (jsInputs && jsInputs.cap_values && jsInputs.cap_values[mode] !== undefined) {
+        return Math.round(jsInputs.cap_values[mode] * 100);
+      }
+      return mode === 'flexivel' ? 60 : 35;
+    };
+
+    const presetConfPct = (mode) => {
+      if (mode === 'baixa') return 25;
+      if (mode === 'alta') return 85;
+      if (jsInputs && engine) {
+        const auto = engine.computeAutoConfidence(
+          jsInputs.ret_matrix,
+          jsInputs.scen_order,
+          scSel.value,
+          jsInputs.regra_probs,
+          jsInputs.vols,
+        );
+        const avg = auto.reduce((s, x) => s + x, 0) / auto.length;
+        return Number((avg * 100).toFixed(1));
+      }
+      const pyCfg = configs[`${scSel.value}|${tgtSel.value}|calibrada|${capSel.value}`];
+      return pyCfg ? Number(pyCfg.avg_confidence_pct) : 50;
+    };
+
+    const syncInputPair = (rangeEl, numEl, val) => {
+      if (numEl) numEl.value = String(val);
+      if (rangeEl) {
+        const rMin = Number(rangeEl.min);
+        const rMax = Number(rangeEl.max);
+        rangeEl.value = String(clampNum(Number(val), rMin, rMax));
+      }
+    };
+
+    const syncControlsFromPresets = () => {
+      if (tgtSel.value !== 'custom') syncInputPair(tauRange, tauInput, presetTargetPct(tgtSel.value));
+      if (capSel.value !== 'custom') syncInputPair(capRange, capInput, presetCapPct(capSel.value));
+      if (confSel.value !== 'custom') syncInputPair(confRange, confInput, presetConfPct(confSel.value));
+    };
+    syncControlsFromPresets();
 
     const covLabel = meta.cov_method === 'empirica_shrinkage'
       ? `Empírica + shrinkage (${meta.cov_obs_months || 0} meses)`
@@ -67,6 +149,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         { key: 'omega_std_pct', label: '√Ω (incert.)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'vol_pct', label: 'Vol. Anual', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
         { key: 'proxy_note', label: 'Proxy / Premissa' },
+      ],
+    });
+
+    const fmtDiffPp = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)}`);
+    const parityTable = BRMM.createInteractiveTable('pf-parity-table', {
+      rows: [],
+      pageSize: 20,
+      columns: [
+        { key: 'ticker', label: 'Ativo' },
+        { key: 'tsmad_js', label: 'Semi-MAD JS (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'tsmad_py', label: 'Semi-MAD PY (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'd_tsmad', label: 'Δ Semi-MAD', numeric: true, render: fmtDiffPp },
+        { key: 'bl_js', label: 'BL JS (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'bl_py', label: 'BL PY (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'd_bl', label: 'Δ BL', numeric: true, render: fmtDiffPp },
+        { key: 'mu_js', label: 'μ_BL JS (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'mu_py', label: 'μ_BL PY (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'd_mu', label: 'Δ μ_BL', numeric: true, render: fmtDiffPp },
       ],
     });
 
@@ -304,7 +404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const p = BRMM.themePalette();
       const c = pfColors();
       const mode = scSel.value;
-      const mat = (data.scenario_matrices && data.scenario_matrices[mode]) || buildFallbackScenarioMatrix(mode);
+      const mat = cfg.scenario_matrix || (data.scenario_matrices && data.scenario_matrices[mode]) || buildFallbackScenarioMatrix(mode);
       const rows = mat.rows || [];
       const tickers = mat.tickers || matrixTickers;
       activeTauForMatrix = Number(cfg.target_pct ?? 0);
@@ -582,16 +682,143 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     };
 
+    const computeParityStats = (jsCfg, pyCfg) => {
+      if (!jsCfg || !pyCfg) return null;
+      const pyByTk = Object.fromEntries((pyCfg.allocations || []).map((a) => [a.ticker, a]));
+      let maxDTsmad = 0;
+      let maxDBl = 0;
+      let maxDMu = 0;
+      const rows = (jsCfg.allocations || []).map((a) => {
+        const b = pyByTk[a.ticker] || {};
+        const dTsmad = Number((a.tsmad_pct - (b.tsmad_pct ?? 0)).toFixed(2));
+        const dBl = Number((a.bl_pct - (b.bl_pct ?? 0)).toFixed(2));
+        const dMu = Number((a.mu_bl_pct - (b.mu_bl_pct ?? 0)).toFixed(2));
+        if (Math.abs(dTsmad) > maxDTsmad) maxDTsmad = Math.abs(dTsmad);
+        if (Math.abs(dBl) > maxDBl) maxDBl = Math.abs(dBl);
+        if (Math.abs(dMu) > maxDMu) maxDMu = Math.abs(dMu);
+        return {
+          ticker: a.ticker,
+          tsmad_js: a.tsmad_pct,
+          tsmad_py: b.tsmad_pct ?? 0,
+          d_tsmad: dTsmad,
+          bl_js: a.bl_pct,
+          bl_py: b.bl_pct ?? 0,
+          d_bl: dBl,
+          mu_js: a.mu_bl_pct,
+          mu_py: b.mu_bl_pct ?? 0,
+          d_mu: dMu,
+        };
+      });
+      return {
+        maxDTsmad: Number(maxDTsmad.toFixed(2)),
+        maxDBl: Number(maxDBl.toFixed(2)),
+        maxDMu: Number(maxDMu.toFixed(2)),
+        maxOverall: Number(Math.max(maxDTsmad, maxDBl, maxDMu).toFixed(2)),
+        rows,
+      };
+    };
+
+    const renderParityPanel = (jsCfg, pyCfg, isCustom) => {
+      if (!parityPanel) return;
+      const show = Boolean(compareChk && compareChk.checked);
+      parityPanel.hidden = !show;
+      if (!show) return;
+
+      if (!jsCfg || !pyCfg) {
+        if (paritySummary) paritySummary.innerHTML = '';
+        if (parityNote) {
+          parityNote.hidden = false;
+          parityNote.textContent = isCustom
+            ? 'Os parâmetros atuais são personalizados (fora da grade pré-computada em Python). Restaure os presets para comparar lado a lado JS × Python.'
+            : 'Dados comparativos indisponíveis para esta combinação.';
+        }
+        if (paritySub) paritySub.textContent = isCustom ? 'Parâmetro livre — apenas motor JS' : 'Sem referência Python';
+        parityTable.update([]);
+        return;
+      }
+
+      const parity = computeParityStats(jsCfg, pyCfg);
+      if (parityNote) {
+        parityNote.hidden = parity.maxDTsmad <= 0.15;
+        parityNote.textContent = parity.maxDTsmad > 0.15
+          ? 'Nota: no Target Semi-MAD (LP), dois vértices distintos podem produzir o mesmo risco/retorno ótimo em cenários degenerados — compare também E[R] e Semi-MAD nos cartões acima.'
+          : '';
+      }
+      if (paritySub) {
+        paritySub.textContent = `Preset: ${scSel.value} | ${tgtSel.value} | ${confSel.value} | ${capSel.value} · JS ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms`;
+      }
+      if (paritySummary) {
+        paritySummary.innerHTML = [
+          ['Δ máx. Semi-MAD', `${BRMM.fmtNum(parity.maxDTsmad, 2)} p.p.`],
+          ['Δ máx. Black–Litterman', `${BRMM.fmtNum(parity.maxDBl, 2)} p.p.`],
+          ['Δ máx. μ_BL', `${BRMM.fmtNum(parity.maxDMu, 2)} p.p.`],
+          ['Tempo de execução (JS)', `${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms`],
+        ].map(([lbl, val]) => `
+          <div class="pf-parity-stat">
+            <div class="pf-parity-stat-lbl">${lbl}</div>
+            <div class="pf-parity-stat-val">${val}</div>
+          </div>`).join('');
+      }
+      parityTable.update(parity.rows);
+    };
+
     const renderActive = () => {
       const p = BRMM.themePalette();
       const c = pfColors();
-      const key = `${scSel.value}|${tgtSel.value}|${confSel.value}|${capSel.value}`;
-      const cfg = configs[key];
+      const scMode = scSel.value;
+      const tmMode = tgtSel.value;
+      const cmMode = confSel.value;
+      const cpMode = capSel.value;
+      const isCustom = tmMode === 'custom' || cmMode === 'custom' || cpMode === 'custom';
+      const key = `${scMode}|${tmMode}|${cmMode}|${cpMode}`;
+      const pyCfg = isCustom ? null : (configs[key] || null);
+
+      const tauPct = Number.isFinite(Number(tauInput?.value)) ? clampNum(Number(tauInput.value), -20, 40) : presetTargetPct(tmMode);
+      const capPct = Number.isFinite(Number(capInput?.value)) ? clampNum(Number(capInput.value), minCapPct, 100) : presetCapPct(cpMode);
+      const confPct = Number.isFinite(Number(confInput?.value)) ? clampNum(Number(confInput.value), 1, 99) : presetConfPct(cmMode);
+
+      const preferJs = !engineSel || engineSel.value === 'js';
+      let jsCfg = null;
+      if (jsInputs && engine && (preferJs || isCustom || (compareChk && compareChk.checked) || pyCfg)) {
+        jsCfg = engine.computeConfig(jsInputs, {
+          scenarioMode: scMode,
+          targetTau: tauPct / 100.0,
+          wMax: capPct / 100.0,
+          confMode: cmMode,
+          confAvg: cmMode === 'custom' ? confPct / 100.0 : null,
+        });
+      }
+
+      let cfg = null;
+      let usedEngine = 'python';
+      if ((preferJs || isCustom || !pyCfg) && jsCfg) {
+        cfg = jsCfg;
+        usedEngine = 'js';
+      } else if (pyCfg) {
+        cfg = pyCfg;
+        usedEngine = 'python';
+      }
+
       if (!cfg) {
         const btMeta = document.getElementById('pf-bt-meta');
         if (btMeta) btMeta.textContent = 'Configuração não encontrada';
         return;
       }
+
+      if (engineStatusEl) {
+        if (usedEngine === 'js') {
+          const srcTag = jsInputs && jsInputs.source === 'reconstructed' ? ' (insumos reconstruídos de legado)' : '';
+          if (pyCfg && jsCfg) {
+            const parity = computeParityStats(jsCfg, pyCfg);
+            engineStatusEl.textContent = `JS dinâmico${srcTag} · ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms · Δ máx. BL vs PY: ${BRMM.fmtNum(parity.maxDBl, 2)} p.p. · Semi-MAD: ${BRMM.fmtNum(parity.maxDTsmad, 2)} p.p.`;
+          } else {
+            engineStatusEl.textContent = `JS dinâmico (personalizado)${srcTag} · ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms · τ=${BRMM.fmtNum(cfg.target_pct, 2)}% · w_max=${BRMM.fmtNum(cfg.w_max_pct, 0)}% · conf=${BRMM.fmtNum(cfg.avg_confidence_pct, 1)}%`;
+          }
+        } else {
+          engineStatusEl.textContent = `Python pré-computado (SciPy HiGHS / SLSQP) · preset ${key}`;
+        }
+      }
+      renderParityPanel(jsCfg, pyCfg, isCustom);
 
       const pfs = cfg.portfolios || {};
       const kpiCards = [
@@ -795,7 +1022,50 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderBacktest(cfg);
     };
 
-    [scSel, tgtSel, confSel, capSel, btChkTsmad, btChkBl, btChkCons, btChkMkt, btChkBench]
+    const bindRangeAndInput = (rangeEl, numEl, selEl, lo, hi, decimals) => {
+      if (!rangeEl || !numEl) return;
+      const applyValue = (rawVal, rewriteNumInput) => {
+        if (rawVal === '' || rawVal === '-') return;
+        const num = Number(rawVal);
+        if (!Number.isFinite(num)) return;
+        if (!rewriteNumInput && (num < lo || num > hi)) return;
+        const clamped = Number(clampNum(num, lo, hi).toFixed(decimals));
+        if (rewriteNumInput) {
+          syncInputPair(rangeEl, numEl, clamped);
+        } else {
+          rangeEl.value = String(clampNum(clamped, Number(rangeEl.min), Number(rangeEl.max)));
+        }
+        if (selEl && jsInputs) selEl.value = 'custom';
+        renderActive();
+      };
+      rangeEl.addEventListener('input', (ev) => applyValue(ev.target.value, true));
+      numEl.addEventListener('input', (ev) => applyValue(ev.target.value, false));
+      numEl.addEventListener('change', (ev) => applyValue(ev.target.value, true));
+    };
+
+    bindRangeAndInput(tauRange, tauInput, tgtSel, -20, 40, 2);
+    bindRangeAndInput(confRange, confInput, confSel, 1, 99, 1);
+    bindRangeAndInput(capRange, capInput, capSel, minCapPct, 100, 0);
+
+    [scSel, tgtSel, confSel, capSel].filter(Boolean).forEach((el) => {
+      el.addEventListener('change', () => {
+        syncControlsFromPresets();
+        renderActive();
+      });
+    });
+
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        if (scSel) scSel.value = 'combinado';
+        if (tgtSel) tgtSel.value = 'selic';
+        if (confSel) confSel.value = 'calibrada';
+        if (capSel) capSel.value = 'diversificado';
+        syncControlsFromPresets();
+        renderActive();
+      });
+    }
+
+    [engineSel, compareChk, btChkTsmad, btChkBl, btChkCons, btChkMkt, btChkBench]
       .filter(Boolean)
       .forEach((el) => el.addEventListener('change', renderActive));
     document.addEventListener('brmm:themechange', () => {

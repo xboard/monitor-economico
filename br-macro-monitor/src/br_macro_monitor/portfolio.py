@@ -1484,5 +1484,23 @@ def build_portfolio_analysis(
         "scenario_matrices": scenario_matrices,
         "correlation": {"tickers": list(ASSET_TICKERS), "matrix": corr_matrix},
         "backtest_6m": build_six_month_backtest_data(daily_df),
+        "inputs": {
+            "tickers": list(ASSET_TICKERS),
+            "w_mkt": [round(float(v), 8) for v in w_mkt.tolist()],
+            "cov": [[round(float(cov[i, j]), 10) for j in range(N_ASSETS)] for i in range(N_ASSETS)],
+            "risk_free": round(float(risk_free), 8),
+            "delta": RISK_AVERSION_DELTA,
+            "tau_bl": BL_TAU,
+            "scen_order": list(scen_order),
+            "scen_labels": dict(SCENARIO_LABELS_PT),
+            "scen_sources": dict(SCENARIO_SOURCE_PT),
+            "ret_matrix": [
+                [round(float(full_ret_matrix[i, j]), 8) for j in range(N_ASSETS)]
+                for i in range(len(scen_order))
+            ],
+            "regra_probs": {k: round(float(v), 8) for k, v in reg_probs.items()},
+            "target_values": {k: round(float(v), 8) for k, v in target_values.items()},
+            "cap_values": {k: round(float(v), 8) for k, v in CAP_VALUES.items()},
+        },
         "configs": configs,
     }

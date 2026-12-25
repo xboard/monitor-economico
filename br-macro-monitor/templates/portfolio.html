@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block page_scripts %}
+<script defer src="static/js/portfolio_engine.js?v={{ asset_version }}"></script>
 <script defer src="static/js/charts_portfolio.js?v={{ asset_version }}"></script>
 {% endblock %}
 {% block content %}
@@ -9,35 +10,85 @@
   <p class="page-meta" id="portfolio-meta">Carregando cenários, retornos esperados e matriz de covariância…</p>
 </section>
 
-<section class="toolbar-panel" aria-label="Parâmetros de otimização">
+<section class="toolbar-panel pf-param-grid" aria-label="Parâmetros de otimização">
   <div class="field">
     <div class="field-label-row">
       <label for="pf-scenario-mode">Fonte dos cenários / views</label>
       <button type="button" class="info-tip info-tip-left" aria-label="Sobre fonte dos cenários">i<span class="info-tip-box">Define quais projeções de 252 DU entram no cálculo: <strong>Combinado</strong> usa 50% nos 3 cenários Regra, 25% no ML Ridge e 25% no BVAR; <strong>Apenas Regra</strong> usa só Pessimista/Base/Otimista; <strong>Apenas ML + BVAR</strong> divide 50%/50% entre os modelos estatísticos.</span></button>
     </div>
     <select id="pf-scenario-mode" class="select"></select>
+    <div class="pf-param-inline" aria-hidden="true">
+      <span class="panel-sub">Cálculo dinâmico no navegador (JS puro)</span>
+    </div>
   </div>
   <div class="field">
     <div class="field-label-row">
       <label for="pf-target-mode">Alvo mínimo τ (Target Semi-MAD)</label>
-      <button type="button" class="info-tip" aria-label="Sobre alvo mínimo tau">i<span class="info-tip-box">Retorno mínimo aceitável usado pelo Target Semi-MAD para medir risco de baixa: apenas cenários em que a carteira rende menos que τ geram penalidade (<code>max(0, τ − R<sub>p</sub>)</code>). Opções: Selic esperada, IPCA esperado ou 0% nominal.</span></button>
+      <button type="button" class="info-tip" aria-label="Sobre alvo mínimo tau">i<span class="info-tip-box">Retorno mínimo aceitável usado pelo Target Semi-MAD para medir risco de baixa: apenas cenários em que a carteira rende menos que τ geram penalidade (<code>max(0, τ − R<sub>p</sub>)</code>). Escolha um preset ou digite qualquer valor em <strong>% a.a.</strong> para recalcular instantaneamente em JS.</span></button>
     </div>
     <select id="pf-target-mode" class="select"></select>
+    <div class="pf-param-inline">
+      <input type="range" id="pf-tau-range" class="pf-range" min="-5" max="25" step="0.25" value="12" aria-label="Ajustar alvo mínimo τ (%)" />
+      <span class="pf-num-wrap">
+        <input type="number" id="pf-tau-input" class="input pf-num-input" min="-20" max="40" step="0.25" value="12" aria-label="Valor exato do alvo mínimo τ (%)" />
+        <span class="pf-num-unit">%</span>
+      </span>
+    </div>
   </div>
   <div class="field">
     <div class="field-label-row">
-      <label for="pf-conf-mode">Confiança Idzorek (Black–Litterman)</label>
-      <button type="button" class="info-tip" aria-label="Sobre confiança de Idzorek">i<span class="info-tip-box">Controla quanto o Black–Litterman confia nas projeções (views <strong>Q</strong>) frente ao equilíbrio de mercado (<strong>Π</strong>). <strong>Calibrada</strong> aumenta a confiança quando Regra, ML e BVAR concordam e reduz quando divergem; <strong>Baixa</strong> fixa ~25%; <strong>Alta</strong> fixa ~85%.</span></button>
+      <label for="pf-conf-mode">Confiança média Idzorek (BL)</label>
+      <button type="button" class="info-tip" aria-label="Sobre confiança de Idzorek">i<span class="info-tip-box">Controla quanto o Black–Litterman confia nas projeções (views <strong>Q</strong>) frente ao equilíbrio de mercado (<strong>Π</strong>). Em modo personalizado, a confiança relativa por ativo (acordo entre modelos) é preservada e escalada para atingir exatamente a média informada.</span></button>
     </div>
     <select id="pf-conf-mode" class="select"></select>
+    <div class="pf-param-inline">
+      <input type="range" id="pf-conf-range" class="pf-range" min="1" max="99" step="1" value="50" aria-label="Ajustar confiança média Idzorek (%)" />
+      <span class="pf-num-wrap">
+        <input type="number" id="pf-conf-input" class="input pf-num-input" min="1" max="99" step="1" value="50" aria-label="Valor exato da confiança média Idzorek (%)" />
+        <span class="pf-num-unit">%</span>
+      </span>
+    </div>
   </div>
   <div class="field">
     <div class="field-label-row">
       <label for="pf-cap-mode">Teto máximo por ativo (w<sub>max</sub>)</label>
-      <button type="button" class="info-tip info-tip-right" aria-label="Sobre teto por ativo">i<span class="info-tip-box">Limite superior de alocação individual em cada ativo (sem venda a descoberto, <code>0% ≤ w<sub>i</sub> ≤ w<sub>max</sub></code>). <strong>Diversificado</strong> limita em 35% para evitar concentração; <strong>Flexível</strong> permite até 60%.</span></button>
+      <button type="button" class="info-tip info-tip-right" aria-label="Sobre teto por ativo">i<span class="info-tip-box">Limite superior de alocação individual em cada ativo (sem venda a descoberto, <code>0% ≤ w<sub>i</sub> ≤ w<sub>max</sub></code>). Com 18 ativos, o mínimo factível é <strong>6%</strong>. Ajuste o controle deslizante ou digite o percentual exato.</span></button>
     </div>
     <select id="pf-cap-mode" class="select"></select>
+    <div class="pf-param-inline">
+      <input type="range" id="pf-cap-range" class="pf-range" min="6" max="100" step="1" value="35" aria-label="Ajustar teto máximo por ativo (%)" />
+      <span class="pf-num-wrap">
+        <input type="number" id="pf-cap-input" class="input pf-num-input" min="6" max="100" step="1" value="35" aria-label="Valor exato do teto máximo por ativo (%)" />
+        <span class="pf-num-unit">%</span>
+      </span>
+    </div>
   </div>
+</section>
+
+<section class="pf-engine-bar" id="pf-engine-bar" aria-label="Motor de otimização e comparação">
+  <div class="pf-engine-controls">
+    <label for="pf-engine-mode" class="model-bar-label">Motor:</label>
+    <select id="pf-engine-mode" class="select pf-engine-select" aria-label="Selecionar motor de cálculo">
+      <option value="js" selected>JavaScript client-side (dinâmico)</option>
+      <option value="python">Python pré-computado (SciPy HiGHS / SLSQP)</option>
+    </select>
+    <label class="model-toggle"><input type="checkbox" id="pf-compare-toggle" />Comparar JS × Python</label>
+    <button type="button" id="pf-reset-params" class="btn-secondary">Restaurar presets</button>
+  </div>
+  <span class="pf-engine-status" id="pf-engine-status">Inicializando motor client-side…</span>
+</section>
+
+<section class="panel pf-parity-panel" id="pf-parity-panel" hidden>
+  <div class="panel-head">
+    <div class="panel-title-row">
+      <h2>Comparativo de Paridade: JavaScript (Client-Side) × Python (SciPy)</h2>
+      <button type="button" class="info-tip" aria-label="Sobre o comparativo JS vs Python">i<span class="info-tip-box">Compara lado a lado o otimizador 100% client-side em JS (Two-Phase Simplex + FISTA no <em>capped simplex</em>) com a solução pré-computada em Python (SciPy HiGHS + SLSQP). Pequenas diferenças de 0,01–0,05 p.p. são esperadas por arredondamento; diferenças maiores no Semi-MAD podem ocorrer quando há múltiplos ótimos equivalentes na LP.</span></button>
+    </div>
+    <span class="panel-sub" id="pf-parity-sub">Comparando pesos e μ<sub>BL</sub> para o preset selecionado</span>
+  </div>
+  <div id="pf-parity-summary" class="pf-parity-summary"></div>
+  <p class="page-meta" id="pf-parity-note" hidden></p>
+  <div id="pf-parity-table" class="table-wrap"></div>
 </section>
 
 <section class="kpi-grid" id="pf-kpi-grid" aria-label="Métricas comparativas das carteiras"></section>
