@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{ page_title }} · br-macro-monitor</title>
   <meta name="description" content="Boletim macroeconômico quantitativo brasileiro com dados BCB, Focus, Tesouro Direto, FRED e yfinance." />
-  <link rel="stylesheet" href="static/css/styles.css" />
+  <link rel="stylesheet" href="static/css/styles.css?v={{ asset_version }}" />
   <script>
     (function () {
       var saved = localStorage.getItem('brmm_theme');
@@ -15,7 +15,7 @@
     })();
   </script>
   <script defer src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
-  <script defer src="static/js/common.js"></script>
+  <script defer src="static/js/common.js?v={{ asset_version }}"></script>
   {% block page_scripts %}{% endblock %}
 </head>
 <body>

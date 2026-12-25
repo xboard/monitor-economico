@@ -16,6 +16,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btChkCons = document.getElementById('bt-show-consenso');
     const btChkMkt = document.getElementById('bt-show-mercado');
     const btChkBench = document.getElementById('bt-show-bench');
+    const hasBacktestField = Object.prototype.hasOwnProperty.call(data || {}, 'backtest_6m');
     const btData = data.backtest_6m || { available: false };
 
     const fillSelect = (el, items) => {
@@ -97,16 +98,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       columns: [
         { key: 'name', label: 'Carteira' },
         { key: 'cum_pct', label: 'Ret. 6m', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
-        { key: 'excess_pp', label: `vs. ${btBenchLabel} (p.p.)`, numeric: true, render: (v) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)}`) },
-        { key: 'pct_bench', label: `% do ${btBenchLabel}`, numeric: true, render: (v) => (v === null ? '—' : BRMM.fmtPct(v, 1)) },
+        { key: 'excess_pp', label: `vs. ${btBenchLabel} (p.p.)`, numeric: true, render: (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)}`) },
+        { key: 'pct_bench', label: `% do ${btBenchLabel}`, numeric: true, render: (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : BRMM.fmtPct(v, 1)) },
         { key: 'max_m_pct', label: 'Máx. Mensal', numeric: true, render: (v, r) => `${BRMM.fmtPct(v, 2)}${r.max_m_lbl ? ` (${r.max_m_lbl})` : ''}` },
         { key: 'min_m_pct', label: 'Mín. Mensal', numeric: true, render: (v, r) => `${BRMM.fmtPct(v, 2)}${r.min_m_lbl ? ` (${r.min_m_lbl})` : ''}` },
         { key: 'max_dd_pct', label: 'Maior Drawdown', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'vol_ann_pct', label: 'Vol. Anual', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
-        { key: 'sharpe', label: 'Sharpe', numeric: true, render: (v) => (v === null ? '—' : BRMM.fmtNum(v, 2)) },
+        { key: 'sharpe', label: 'Sharpe', numeric: true, render: (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : BRMM.fmtNum(v, 2)) },
       ],
     });
 
+    const fmtDeltaPp = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)} p.p.`);
     const btMonthlyTable = BRMM.createInteractiveTable('pf-bt-monthly-table', {
       rows: [],
       pageSize: 10,
@@ -119,9 +121,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         { key: 'consenso_pct', label: 'Consenso', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'mercado_pct', label: 'Equilíbrio', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'bench_pct', label: btBenchLabel, numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
-        { key: 'ex_tsmad_pp', label: 'Δ Semi-MAD', numeric: true, render: (v) => `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)} p.p.` },
-        { key: 'ex_bl_pp', label: 'Δ BL', numeric: true, render: (v) => `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)} p.p.` },
-        { key: 'ex_cons_pp', label: 'Δ Consenso', numeric: true, render: (v) => `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)} p.p.` },
+        { key: 'ex_tsmad_pp', label: 'Δ Semi-MAD', numeric: true, render: fmtDeltaPp },
+        { key: 'ex_bl_pp', label: 'Δ BL', numeric: true, render: fmtDeltaPp },
+        { key: 'ex_cons_pp', label: 'Δ Consenso', numeric: true, render: fmtDeltaPp },
       ],
     });
 
@@ -234,23 +236,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     const renderBacktest = (cfg) => {
       const unavail = document.getElementById('pf-bt-unavailable');
       const content = document.getElementById('pf-bt-content');
-      if (!btData || !btData.available) {
-        unavail.hidden = false;
-        content.hidden = true;
-        unavail.textContent = btData?.reason || 'Dados insuficientes para backtest de 6 meses.';
-        document.getElementById('pf-bt-meta').textContent = 'Indisponível';
-        return;
-      }
-      unavail.hidden = true;
-      content.hidden = false;
-      document.getElementById('pf-bt-meta').textContent =
-        `Janela: ${btData.start_date} a ${btData.end_date} (${btData.trading_days} pregões) · Benchmark: ${btBenchLabel}`;
-      document.getElementById('pf-bt-curve-sub').textContent =
-        `Base 100 em ${btData.start_date} · rebalanceamento mensal`;
+      const btMeta = document.getElementById('pf-bt-meta');
+      if (!unavail || !content || !btMeta) return;
+      try {
+        if (!btData || !btData.available || !(btData.dates || []).length) {
+          unavail.hidden = false;
+          content.hidden = true;
+          unavail.textContent = !hasBacktestField
+            ? 'O arquivo data/portfolio.json publicado ainda não contém os dados do backtest de 6 meses (backtest_6m). Execute o workflow de atualização (pode marcar skip_ingest: true) e recarregue com Ctrl+Shift+R.'
+            : (btData?.reason || 'Dados insuficientes para backtest de 6 meses.');
+          btMeta.textContent = 'Indisponível';
+          return;
+        }
+        unavail.hidden = true;
+        content.hidden = false;
+        btMeta.textContent =
+          `Janela: ${btData.start_date} a ${btData.end_date} (${btData.trading_days} pregões) · Benchmark: ${btBenchLabel}`;
+        document.getElementById('pf-bt-curve-sub').textContent =
+          `Base 100 em ${btData.start_date} · rebalanceamento mensal`;
 
-      const srcEntries = Object.entries(btData.asset_sources || {});
-      document.getElementById('pf-bt-sources').textContent =
-        `Séries utilizadas no backtest: ${srcEntries.map(([tk, s]) => `${tk}: ${s}`).join(' · ')}.`;
+        const srcEntries = Object.entries(btData.asset_sources || {});
+        document.getElementById('pf-bt-sources').textContent =
+          `Séries utilizadas no backtest: ${srcEntries.map(([tk, s]) => `${tk}: ${s}`).join(' · ')}.`;
 
       const allocs = cfg.allocations || [];
       const wMap = (field) => {
@@ -294,8 +301,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const eqSeries = [];
       const mSeries = [];
       const ddSeries = [];
-      const addPf = (chk, name, sim, color, dashed = false) => {
-        if (!chk.checked) return;
+        const addPf = (chk, name, sim, color, dashed = false) => {
+          if (chk && !chk.checked) return;
         eqSeries.push({
           name,
           type: 'line',
@@ -349,15 +356,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         series: mSeries,
       });
 
-      BRMM.createChart('chart-pf-bt-dd')?.setOption({
-        backgroundColor: 'transparent',
-        tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 2) },
-        legend: { top: 0, textStyle: { color: p.muted } },
-        grid: { left: 52, right: 16, top: 44, bottom: 36 },
-        xAxis: { type: 'category', data: dates, axisLabel: { color: p.muted } },
-        yAxis: { type: 'value', max: 0, axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
-        series: ddSeries,
-      });
+        BRMM.createChart('chart-pf-bt-dd')?.setOption({
+          backgroundColor: 'transparent',
+          tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 2) },
+          legend: { top: 0, textStyle: { color: p.muted } },
+          grid: { left: 52, right: 16, top: 44, bottom: 36 },
+          xAxis: { type: 'category', data: dates, axisLabel: { color: p.muted } },
+          yAxis: { type: 'value', max: 0, axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
+          series: ddSeries,
+        });
+      } catch (btErr) {
+        unavail.hidden = false;
+        content.hidden = true;
+        unavail.textContent = `Erro ao renderizar backtest de 6 meses: ${btErr.message}`;
+        btMeta.textContent = 'Erro';
+      }
     };
 
     const renderStaticCharts = () => {
@@ -419,7 +432,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       const c = pfColors();
       const key = `${scSel.value}|${tgtSel.value}|${confSel.value}|${capSel.value}`;
       const cfg = configs[key];
-      if (!cfg) return;
+      if (!cfg) {
+        const btMeta = document.getElementById('pf-bt-meta');
+        if (btMeta) btMeta.textContent = 'Configuração não encontrada';
+        return;
+      }
 
       const pfs = cfg.portfolios || {};
       const kpiCards = [
@@ -570,14 +587,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderBacktest(cfg);
     };
 
-    [scSel, tgtSel, confSel, capSel, btChkTsmad, btChkBl, btChkCons, btChkMkt, btChkBench].forEach((el) => el.addEventListener('change', renderActive));
+    [scSel, tgtSel, confSel, capSel, btChkTsmad, btChkBl, btChkCons, btChkMkt, btChkBench]
+      .filter(Boolean)
+      .forEach((el) => el.addEventListener('change', renderActive));
     document.addEventListener('brmm:themechange', () => {
       renderStaticCharts();
       renderActive();
     });
     // Suporte a toque/clique nos balões "i" (além de hover e foco por teclado)
     document.addEventListener('click', (ev) => {
-      const btn = ev.target.closest('.info-tip');
+      const btn = ev.target && ev.target.closest ? ev.target.closest('.info-tip') : null;
       document.querySelectorAll('.info-tip.is-open').forEach((openBtn) => {
         if (openBtn !== btn) openBtn.classList.remove('is-open');
       });
