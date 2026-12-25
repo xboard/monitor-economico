@@ -104,6 +104,111 @@ document.addEventListener('DOMContentLoaded', async () => {
       data: vals,
     }));
     BRMM.createChart('chart-base100')?.setOption(lineOpt(b100.dates, bSeries));
+
+    // ---- Aba EUA, Global, Ouro & Agro ----
+    const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const extGrid = document.getElementById('ext-scores-grid');
+    const extScores = data.external_scores || [];
+    if (extGrid) {
+      const riskUpIds = new Set(['us_inflation_score', 'gold_demand_score']);
+      extGrid.innerHTML = extScores.map((s, idx) => {
+        const align = idx === 0 ? 'info-tip-left' : idx === extScores.length - 1 ? 'info-tip-right' : '';
+        const isRiskUp = riskUpIds.has(s.id);
+        const cls = s.value === null || s.value === undefined ? ''
+          : s.value >= 0.6 ? (isRiskUp ? 'sig-warn' : 'sig-ok')
+          : s.value <= -0.6 ? (isRiskUp ? 'sig-ok' : 'sig-err')
+          : '';
+        return `
+          <div class="kpi-card">
+            <div class="kpi-label-row">
+              <div class="kpi-label">${escHtml(s.label_pt)}</div>
+              <button type="button" class="info-tip ${align}" aria-label="Explicação ${escHtml(s.label_pt)}">i
+                <span class="info-tip-box">${escHtml(s.tooltip_pt)}</span>
+              </button>
+            </div>
+            <div class="kpi-value ${cls}">${BRMM.fmtNum(s.value, 2)}</div>
+            <div class="kpi-delta">${escHtml(s.reading)}${s.ref_month ? ` · ${escHtml(s.ref_month)}` : ''}</div>
+            ${BRMM.renderSparklineSvg(s.sparkline || [], p.primary)}
+          </div>`;
+      }).join('') || '<p class="page-meta">Execute a coleta (skip_ingest: false) para popular as séries externas.</p>';
+    }
+
+    const dualAxisOpt = (xData, series, leftName, rightName) => ({
+      ...lineOpt(xData, series),
+      grid: { left: 52, right: 52, top: 38, bottom: 52 },
+      yAxis: [
+        { type: 'value', name: leftName, scale: true, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+        { type: 'value', name: rightName, scale: true, axisLabel: { color: p.muted }, splitLine: { show: false } },
+      ],
+    });
+
+    BRMM.createChart('chart-us-inflation')?.setOption(lineOpt(months, [
+      { name: 'CPI EUA YoY (%)', type: 'line', data: monthly.map((r) => r.us_cpi_yoy), showSymbol: false, lineStyle: { color: p.err, width: 2 } },
+      { name: 'Core PCE YoY (%)', type: 'line', data: monthly.map((r) => r.us_core_pce_yoy), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'Breakeven 5Y (%)', type: 'line', data: monthly.map((r) => r.t5yie), showSymbol: false, lineStyle: { color: p.warn, width: 1.6, type: 'dashed' } },
+      { name: 'TIPS Real 10Y (%)', type: 'line', data: monthly.map((r) => r.dfii10), showSymbol: false, lineStyle: { color: p.ok, width: 1.6 } },
+    ]));
+
+    BRMM.createChart('chart-us-activity')?.setOption(dualAxisOpt(months, [
+      { name: 'Prod. Industrial YoY (%)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.us_indpro_yoy), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'Varejo ex-Auto YoY (%)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.us_retail_yoy), showSymbol: false, lineStyle: { color: p.ok, width: 1.6 } },
+      { name: 'Desemprego (%)', type: 'line', yAxisIndex: 1, data: monthly.map((r) => r.us_unrate), showSymbol: false, lineStyle: { color: p.err, width: 1.6, type: 'dashed' } },
+    ], 'YoY %', '%'));
+
+    BRMM.createChart('chart-global-macro')?.setOption(dualAxisOpt(months, [
+      { name: 'HICP Zona do Euro YoY (%)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.ez_hicp_yoy), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'CPI China YoY (%)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.cn_cpi_yoy), showSymbol: false, lineStyle: { color: p.warn, width: 1.8 } },
+      { name: 'High Yield Spread (p.p.)', type: 'line', yAxisIndex: 1, data: monthly.map((r) => r.hy_spread), showSymbol: false, lineStyle: { color: p.err, width: 1.5, type: 'dashed' } },
+    ], 'YoY %', 'p.p.'));
+
+    BRMM.createChart('chart-copper-gold')?.setOption(dualAxisOpt(dates, [
+      { name: 'Cobre/Ouro (×100)', type: 'line', yAxisIndex: 0, data: daily.map((r) => r.copper_gold_ratio), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'Ouro/Prata', type: 'line', yAxisIndex: 1, data: daily.map((r) => r.gold_silver_ratio), showSymbol: false, lineStyle: { color: p.warn, width: 1.8 } },
+    ], 'Cu/Au', 'Au/Ag'));
+
+    BRMM.createChart('chart-gold-drivers')?.setOption(dualAxisOpt(dates, [
+      { name: 'Ouro Futuros (US$/oz)', type: 'line', yAxisIndex: 0, data: daily.map((r) => r.gold_fut), showSymbol: false, lineStyle: { color: p.warn, width: 2 } },
+      { name: 'GLD (US$)', type: 'line', yAxisIndex: 0, data: daily.map((r) => r.gld), showSymbol: false, lineStyle: { color: p.neutral, width: 1.4, type: 'dotted' } },
+      { name: 'TIPS Real 10Y (%)', type: 'line', yAxisIndex: 1, data: daily.map((r) => r.dfii10), showSymbol: false, lineStyle: { color: p.primary, width: 1.7 } },
+    ], 'US$', '%'));
+
+    BRMM.createChart('chart-comm-indices')?.setOption(lineOpt(months, [
+      { name: 'Commodities Total FMI YoY (%)', type: 'line', data: monthly.map((r) => r.imf_comm_all_yoy), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'Cobre FMI YoY (%)', type: 'line', data: monthly.map((r) => r.imf_copper_yoy), showSymbol: false, lineStyle: { color: p.warn, width: 1.6 } },
+      { name: 'Minério Ferro FMI YoY (%)', type: 'line', data: monthly.map((r) => r.imf_iron_ore_yoy), showSymbol: false, lineStyle: { color: p.err, width: 1.6 } },
+      { name: 'Alimentos/Agro FMI YoY (%)', type: 'line', data: monthly.map((r) => r.imf_food_yoy), showSymbol: false, lineStyle: { color: p.ok, width: 1.8 } },
+    ]));
+
+    const extLabelMap = {
+      gold_fut: 'Ouro',
+      silver_fut: 'Prata',
+      copper_fut: 'Cobre',
+      dbc: 'DBC (Amplo)',
+      dba: 'DBA (Agro)',
+      soy_fut: 'Soja',
+      corn_fut: 'Milho',
+      coffee_fut: 'Café',
+      sugar_fut: 'Açúcar',
+      fxi: 'FXI (China)',
+      ezu: 'EZU (Euro)',
+      eem: 'EEM (EM)',
+    };
+    const eb100 = data.externo_base100 || { dates: [], series: {} };
+    const ebSeries = Object.entries(eb100.series || {}).map(([name, vals]) => ({
+      name: extLabelMap[name] || name.toUpperCase(),
+      type: 'line',
+      showSymbol: false,
+      data: vals,
+    }));
+    BRMM.createChart('chart-agri-futures')?.setOption(lineOpt(eb100.dates, ebSeries));
+
+    BRMM.createChart('chart-ext-scores')?.setOption(lineOpt(months, [
+      { name: 'Crescimento EUA', type: 'line', data: monthly.map((r) => r.us_growth_score), showSymbol: false, lineStyle: { width: 1.8 } },
+      { name: 'Inflação EUA', type: 'line', data: monthly.map((r) => r.us_inflation_score), showSymbol: false, lineStyle: { width: 1.8 } },
+      { name: 'Demanda Global', type: 'line', data: monthly.map((r) => r.global_demand_score), showSymbol: false, lineStyle: { width: 2 } },
+      { name: 'Demanda Ouro', type: 'line', data: monthly.map((r) => r.gold_demand_score), showSymbol: false, lineStyle: { width: 1.8, type: 'dashed' } },
+      { name: 'Demanda Agrária', type: 'line', data: monthly.map((r) => r.agri_demand_score), showSymbol: false, lineStyle: { width: 1.8 } },
+    ]));
   };
 
   renderAll();

@@ -29,6 +29,7 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "real_rate_ex_ante",
         "focus_ipca_y1",
         "ptax_yoy",
+        "agri_demand_score",
     ),
     "selic_meta": (
         "selic_focus_gap",
@@ -44,6 +45,8 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "dtwexbgs_yoy",
         "dgs10",
         "fiscal_pressure",
+        "global_demand_score",
+        "gold_demand_score",
     ),
     "ibcbr_sa": (
         "ibcbr_yoy",
@@ -51,6 +54,8 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "real_rate_ex_ante",
         "focus_pib_y0",
         "global_fci",
+        "global_demand_score",
+        "agri_demand_score",
     ),
     "dbgg_pib": (
         "dbgg_delta_12m",
@@ -64,6 +69,8 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "global_fci",
         "dgs10",
         "ibcbr_yoy",
+        "global_demand_score",
+        "us_inflation_score",
     ),
 }
 

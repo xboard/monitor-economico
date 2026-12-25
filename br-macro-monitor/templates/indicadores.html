@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_scripts %}
-<script defer src="static/js/charts_indicadores.js"></script>
+<script defer src="static/js/charts_indicadores.js?v={{ asset_version }}"></script>
 {% endblock %}
 {% block content %}
 <section class="page-head">
@@ -14,6 +14,7 @@
   <button class="tab-btn" data-tab="juros" type="button">Juros & Curva</button>
   <button class="tab-btn" data-tab="atividade" type="button">Atividade, Fiscal & Externo</button>
   <button class="tab-btn" data-tab="global" type="button">Global & Ativos</button>
+  <button class="tab-btn" data-tab="externo" type="button">EUA, Global, Ouro & Agro</button>
 </div>
 
 <section id="tab-inflacao" class="tab-panel active">
@@ -89,6 +90,68 @@
   <div class="panel">
     <div class="panel-head"><h2>Desempenho Comparativo de Ativos & ETFs (Base 100 · últimos 252 DU)</h2></div>
     <div id="chart-base100" class="chart-box"></div>
+  </div>
+</section>
+
+<section id="tab-externo" class="tab-panel">
+  <div class="ext-scores-section">
+    <div class="ext-scores-head">
+      <div class="panel-title-row">
+        <h2>Scores Externos Compostos (z-score móvel 36m)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como são calculados os scores externos">i
+          <span class="info-tip-box">Média de z-scores estritamente causais (janela móvel de 36 meses, sem look-ahead, recortados em [−3, +3]). Valores positivos indicam pressão/demanda acima da média recente.</span>
+        </button>
+      </div>
+      <span class="panel-sub">Alimentam probabilidades e âncoras dos cenários brasileiros e modelos de ML</span>
+    </div>
+    <div id="ext-scores-grid" class="kpi-grid-5"></div>
+  </div>
+
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head"><h2>Inflação & Juro Real EUA (CPI, Core PCE, Breakeven 5Y & TIPS 10Y)</h2></div>
+      <div id="chart-us-inflation" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Atividade & Emprego EUA (Prod. Industrial, Varejo & Desemprego)</h2></div>
+      <div id="chart-us-activity" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head"><h2>Zona do Euro, China & Crédito (HICP, CPI China & High Yield)</h2></div>
+      <div id="chart-global-macro" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Rácios de Metais (Cobre/Ouro ×100 & Ouro/Prata)</h2></div>
+      <div id="chart-copper-gold" class="chart-box chart-sm"></div>
+      <details class="how-to-read">
+        <summary>Como ler este gráfico</summary>
+        <p>Alta da razão Cobre/Ouro costuma sinalizar aceleração industrial e apetite por risco; alta da razão Ouro/Prata tende a refletir busca defensiva e estresse financeiro.</p>
+      </details>
+    </div>
+  </div>
+
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head"><h2>Ouro & Drivers Reais (Ouro Futuros, GLD vs. TIPS Real 10Y)</h2></div>
+      <div id="chart-gold-drivers" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Índices de Commodities FMI (Total, Cobre, Minério & Alimentos)</h2></div>
+      <div id="chart-comm-indices" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h2>Commodities Agrárias, Metais & Regiões (Base 100 · últimos 252 DU)</h2></div>
+    <div id="chart-agri-futures" class="chart-box"></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h2>Evolução Histórica dos 5 Scores Externos (z-score)</h2></div>
+    <div id="chart-ext-scores" class="chart-box"></div>
   </div>
 </section>
 {% endblock %}

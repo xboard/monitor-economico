@@ -105,16 +105,38 @@ FOCUS_ENDPOINTS: tuple[FocusEndpointSpec, ...] = (
 )
 
 FRED_SERIES: tuple[FredSeriesSpec, ...] = (
+    # EUA — Curva, política monetária e risco
     FredSeriesSpec("DGS10", "Treasury 10Y (EUA)", "% a.a.", "Rendimento dos títulos do Tesouro dos EUA de 10 anos"),
     FredSeriesSpec("DGS2", "Treasury 2Y (EUA)", "% a.a.", "Rendimento dos títulos do Tesouro dos EUA de 2 anos"),
     FredSeriesSpec("T10Y2Y", "Spread 10Y - 2Y (EUA)", "p.p.", "Inclinação da curva soberana norte-americana"),
+    FredSeriesSpec("DFII10", "Treasury Real 10Y / TIPS (EUA)", "% a.a.", "Juro real de 10 anos nos EUA (principal driver do Ouro)"),
+    FredSeriesSpec("T5YIE", "Breakeven Inflação 5Y (EUA)", "% a.a.", "Expectativa implícita de inflação de 5 anos nos EUA"),
+    FredSeriesSpec("T10YIE", "Breakeven Inflação 10Y (EUA)", "% a.a.", "Expectativa implícita de inflação de 10 anos nos EUA"),
     FredSeriesSpec("FEDFUNDS", "Fed Funds Rate", "% a.a.", "Taxa básica efetiva do Federal Reserve"),
+    FredSeriesSpec("BAMLH0A0HYM2", "Spread High Yield (EUA)", "p.p.", "Prêmio de risco de crédito corporativo high yield EUA (ICE BofA)"),
     FredSeriesSpec("VIXCLS", "VIX", "pts", "Volatilidade implícita de 30 dias do S&P 500"),
     FredSeriesSpec("DTWEXBGS", "Dólar Global (Broad)", "Índice", "Índice amplo do dólar americano ponderado pelo comércio"),
+    # EUA — Inflação, atividade e emprego
+    FredSeriesSpec("CPIAUCSL", "CPI Total (EUA)", "Índice", "Índice de preços ao consumidor EUA (base YoY)"),
+    FredSeriesSpec("CPILFESL", "Core CPI (EUA)", "Índice", "Núcleo do CPI EUA ex-alimentos e energia (base YoY)"),
+    FredSeriesSpec("PCEPILFE", "Core PCE (EUA)", "Índice", "Medida preferida de inflação subjacente do Federal Reserve"),
+    FredSeriesSpec("INDPRO", "Produção Industrial (EUA)", "Índice", "Índice de produção industrial dos EUA (dessaz.)"),
+    FredSeriesSpec("RSXFS", "Vendas no Varejo ex-Auto (EUA)", "US$ mi", "Consumo nominal no varejo norte-americano ex-veículos"),
+    FredSeriesSpec("PAYEMS", "Payroll Não Agrícola (EUA)", "mil", "Empregos não agrícolas totais nos EUA (variação m/m = criação de vagas)"),
+    FredSeriesSpec("UNRATE", "Taxa de Desemprego (EUA)", "%", "Taxa de desemprego civil norte-americana"),
+    # Global — Zona do Euro & China
+    FredSeriesSpec("CP0000EZ19M086NEST", "HICP Zona do Euro", "Índice", "Índice harmonizado de preços ao consumidor da Zona do Euro"),
+    FredSeriesSpec("CHNCPIALLMINMEI", "CPI China", "Índice", "Índice de preços ao consumidor da China (OCDE)"),
+    # Commodities globais (FMI) — Energia, industriais e alimentos/agrícolas
     FredSeriesSpec("DCOILBRENTEU", "Petróleo Brent", "US$/bbl", "Preço spot do barril Brent"),
+    FredSeriesSpec("PALLFNFINDEXM", "Índice Global Commodities (FMI)", "Índice", "Índice global de todas as commodities primárias do FMI (2016=100)"),
+    FredSeriesSpec("PCOPPUSDM", "Cobre Global (FMI)", "US$/t", "Preço médio mensal do cobre (termômetro industrial global/China)"),
+    FredSeriesSpec("PIORECRUSDM", "Minério de Ferro (FMI)", "US$/t", "Preço médio mensal do minério de ferro (China e exportações BR)"),
+    FredSeriesSpec("PFOODINDEXM", "Índice Alimentos / Agrícolas (FMI)", "Índice", "Índice global de commodities alimentícias/agrárias do FMI (2016=100)"),
 )
 
 MARKET_TICKERS: tuple[MarketTickerSpec, ...] = (
+    # Brasil
     MarketTickerSpec("^BVSP", "Ibovespa", "Renda Variável BR", "BRL"),
     MarketTickerSpec("USDBRL=X", "USD/BRL Spot", "Câmbio", "BRL"),
     MarketTickerSpec("BOVA11.SA", "BOVA11", "ETF Ibovespa", "BRL"),
@@ -124,8 +146,25 @@ MARKET_TICKERS: tuple[MarketTickerSpec, ...] = (
     MarketTickerSpec("B5P211.SA", "B5P211", "ETF IMA-B 5+", "BRL"),
     MarketTickerSpec("IRFM11.SA", "IRFM11", "ETF Prefixados", "BRL"),
     MarketTickerSpec("LFTB11.SA", "LFTB11", "ETF Tesouro Selic", "BRL"),
+    # Global / Regiões
     MarketTickerSpec("^GSPC", "S&P 500", "Renda Variável EUA", "USD"),
-    MarketTickerSpec("BZ=F", "Brent Futuros", "Commodities", "USD"),
+    MarketTickerSpec("EURUSD=X", "EUR/USD", "Câmbio Global", "USD"),
+    MarketTickerSpec("FXI", "ETF China (FXI)", "Renda Variável Global", "USD"),
+    MarketTickerSpec("EZU", "ETF Zona do Euro (EZU)", "Renda Variável Global", "USD"),
+    MarketTickerSpec("EEM", "ETF Emergentes (EEM)", "Renda Variável Global", "USD"),
+    # Ouro & Metais
+    MarketTickerSpec("GC=F", "Ouro Futuros", "Ouro & Metais", "USD"),
+    MarketTickerSpec("GLD", "ETF Ouro (GLD)", "Ouro & Metais", "USD"),
+    MarketTickerSpec("SI=F", "Prata Futuros", "Ouro & Metais", "USD"),
+    MarketTickerSpec("HG=F", "Cobre Futuros", "Commodities Industriais", "USD"),
+    # Energia, Cesta Ampla & Agrícolas
+    MarketTickerSpec("BZ=F", "Brent Futuros", "Commodities Energia", "USD"),
+    MarketTickerSpec("DBC", "ETF Commodities Amplas (DBC)", "Commodities", "USD"),
+    MarketTickerSpec("DBA", "ETF Commodities Agrárias (DBA)", "Commodities Agrárias", "USD"),
+    MarketTickerSpec("ZS=F", "Soja Futuros", "Commodities Agrárias", "USD"),
+    MarketTickerSpec("ZC=F", "Milho Futuros", "Commodities Agrárias", "USD"),
+    MarketTickerSpec("KC=F", "Café Futuros", "Commodities Agrárias", "USD"),
+    MarketTickerSpec("SB=F", "Açúcar Futuros", "Commodities Agrárias", "USD"),
 )
 
 TARGET_VARIABLES: tuple[str, ...] = (

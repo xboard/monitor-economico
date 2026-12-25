@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from br_macro_monitor.db import db_session, init_db, upsert_raw_sgs
+from br_macro_monitor.db import db_session, init_db, upsert_raw_fred, upsert_raw_market, upsert_raw_sgs
 from br_macro_monitor.features import build_macro_panels, classify_regime
 
 
@@ -29,6 +29,50 @@ def test_no_lookahead_in_macro_panels(tmp_path: Path) -> None:
         assert not monthly_cut.empty
         assert monthly_cut["ipca_12m"].max() == 4.5
         assert monthly_cut["selic_meta"].max() == 10.75
+
+
+def test_external_scores_causal_no_lookahead(tmp_path: Path) -> None:
+    db_path = tmp_path / "ext_features.db"
+    with db_session(db_path) as conn:
+        init_db(conn)
+        dates = pd.date_range("2022-01-31", "2024-12-31", freq="ME")
+        fred_rows = []
+        mkt_rows = []
+        for i, dt in enumerate(dates):
+            iso = dt.date().isoformat()
+            shock = 50.0 if i >= 30 else 0.0
+            fred_rows.extend([
+                ("CPIAUCSL", iso, 280.0 + i * 0.6 + shock, iso),
+                ("PCEPILFE", iso, 118.0 + i * 0.2 + shock * 0.4, iso),
+                ("INDPRO", iso, 100.0 + i * 0.15, iso),
+                ("RSXFS", iso, 600000.0 + i * 1500.0, iso),
+                ("PAYEMS", iso, 150000.0 + i * 180.0, iso),
+                ("UNRATE", iso, 3.8 + (i % 3) * 0.1, iso),
+                ("DFII10", iso, 1.5 - i * 0.01, iso),
+                ("T5YIE", iso, 2.3 + (i % 4) * 0.05, iso),
+                ("BAMLH0A0HYM2", iso, 3.5 + (i % 5) * 0.1, iso),
+                ("PCOPPUSDM", iso, 8500.0 + i * 35.0, iso),
+                ("PFOODINDEXM", iso, 120.0 + i * 0.8 + shock, iso),
+            ])
+            mkt_rows.extend([
+                ("GC=F", iso, 1900.0 + i * 15.0, 1900.0 + i * 15.0, 1000.0, iso),
+                ("GLD", iso, 175.0 + i * 1.4, 175.0 + i * 1.4, 1000.0, iso),
+                ("SI=F", iso, 23.0 + i * 0.15, 23.0 + i * 0.15, 1000.0, iso),
+                ("HG=F", iso, 3.8 + i * 0.02, 3.8 + i * 0.02, 1000.0, iso),
+                ("DBA", iso, 20.0 + i * 0.12 + shock * 0.2, 20.0 + i * 0.12 + shock * 0.2, 1000.0, iso),
+            ])
+        upsert_raw_fred(conn, fred_rows)
+        upsert_raw_market(conn, mkt_rows)
+        conn.commit()
+
+        daily_cut, monthly_cut = build_macro_panels(conn, as_of_date="2024-06-30")
+        assert not daily_cut.empty and not monthly_cut.empty
+        assert daily_cut["gold_silver_ratio"].notna().any()
+        assert daily_cut["copper_gold_ratio"].notna().any()
+        for col in ("us_growth_score", "us_inflation_score", "global_demand_score", "gold_demand_score", "agri_demand_score"):
+            assert col in monthly_cut.columns
+            assert monthly_cut[col].notna().any()
+        assert monthly_cut["us_cpi"].max() < 310.0  # choque após 2024-06-30 não vazou
 
 
 def test_classify_regime_quadrants() -> None:

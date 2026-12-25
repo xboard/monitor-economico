@@ -100,6 +100,7 @@ def generate_markdown_report(
     latest_ml: list[dict[str, Any]] | None = None,
     latest_bvar: list[dict[str, Any]] | None = None,
     portfolio_data: dict[str, Any] | None = None,
+    external_scores: list[dict[str, Any]] | None = None,
 ) -> str:
     lines: list[str] = [
         "# br-macro-monitor — Relatório Macroeconômico Consolidado",
@@ -227,6 +228,18 @@ def generate_markdown_report(
             )
     else:
         lines.append("Otimização de portfólio indisponível.")
+
+    if external_scores:
+        lines += ["", "## Ambiente Externo, Ouro & Commodities (Scores z-score 36m)", ""]
+        lines += [
+            "| Score | Referência | Valor (z) | Leitura |",
+            "| --- | --- | ---: | --- |",
+        ]
+        for es in external_scores:
+            lines.append(
+                f"| {es['label_pt']} | {es.get('ref_month') or '—'} | "
+                f"{_format_pt_br(es.get('value'), 2)} | {es.get('reading', '—')} |"
+            )
 
     lines += [
         "",
@@ -539,12 +552,13 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     summary_30s = build_summary_30s(latest_run, kpis, latest_scenarios)
 
     # Série normalizada base 100 para ativos de referência (últimos 252 DU)
-    asset_cols = ["bvsp", "bova11", "smal11", "ivvb11", "imab11", "b5p211", "irfm11", "lftb11", "sp500"]
-    asset_base100: dict[str, Any] = {"dates": [], "series": {}}
-    if not daily_df.empty:
+    def _build_base100(cols: list[str]) -> dict[str, Any]:
+        out: dict[str, Any] = {"dates": [], "series": {}}
+        if daily_df.empty:
+            return out
         tail_d = daily_df.tail(252).copy()
-        asset_base100["dates"] = tail_d["ref_date"].tolist()
-        for c in asset_cols:
+        out["dates"] = tail_d["ref_date"].tolist()
+        for c in cols:
             if c in tail_d.columns:
                 col_series = pd.to_numeric(tail_d[c], errors="coerce")
                 first_valid = col_series.first_valid_index()
@@ -552,7 +566,52 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
                     base_val = float(col_series.loc[first_valid])
                     if base_val > 0:
                         norm = (col_series / base_val * 100.0).round(2)
-                        asset_base100["series"][c] = [None if pd.isna(v) else float(v) for v in norm.tolist()]
+                        out["series"][c] = [None if pd.isna(v) else float(v) for v in norm.tolist()]
+        return out
+
+    asset_base100 = _build_base100(["bvsp", "bova11", "smal11", "ivvb11", "imab11", "b5p211", "irfm11", "lftb11", "sp500"])
+    externo_base100 = _build_base100([
+        "gold_fut", "silver_fut", "copper_fut", "dbc", "dba",
+        "soy_fut", "corn_fut", "coffee_fut", "sugar_fut", "fxi", "ezu", "eem",
+    ])
+
+    # Síntese dos 5 scores externos compostos para Visão Executiva e relatório
+    ext_score_specs = [
+        ("us_growth_score", "Crescimento EUA", "Composto z-score (36m): Produção Industrial YoY, Varejo YoY, Payroll m/m e Desemprego invertido."),
+        ("us_inflation_score", "Inflação EUA", "Composto z-score (36m): Core PCE YoY, Core CPI YoY, CPI Total YoY e Breakeven 5Y (TIPS)."),
+        ("global_demand_score", "Demanda Global", "Composto z-score (36m): Cobre FMI/futuros YoY, Minério de Ferro FMI YoY, razão Cobre/Ouro, China (FXI) e Emergentes (EEM)."),
+        ("gold_demand_score", "Demanda por Ouro", "Composto z-score (36m): juro real TIPS 10Y invertido, Dólar global invertido, Breakeven 5Y, VIX, spread High Yield, Ouro/Prata e GLD YoY."),
+        ("agri_demand_score", "Demanda Agrária", "Composto z-score (36m): Índice Alimentos FMI YoY, ETF DBA YoY, Soja, Milho, Café e Açúcar futuros YoY."),
+    ]
+    external_scores: list[dict[str, Any]] = []
+    for col_id, label_pt, tip_pt in ext_score_specs:
+        val: float | None = None
+        ref_m: str | None = None
+        spark: list[float] = []
+        if not monthly_df.empty and col_id in monthly_df.columns:
+            s_ext = pd.to_numeric(monthly_df[col_id], errors="coerce").dropna()
+            if not s_ext.empty:
+                last_idx = s_ext.index[-1]
+                val = round(float(s_ext.iloc[-1]), 3)
+                ref_m = str(monthly_df.loc[last_idx, "ref_month"])
+                spark = [round(float(v), 3) for v in s_ext.tail(18).tolist()]
+        if val is None:
+            reading = "sem dados"
+        elif val >= 0.6:
+            reading = "acima da média"
+        elif val <= -0.6:
+            reading = "abaixo da média"
+        else:
+            reading = "neutro"
+        external_scores.append({
+            "id": col_id,
+            "label_pt": label_pt,
+            "tooltip_pt": tip_pt,
+            "ref_month": ref_m,
+            "value": val,
+            "reading": reading,
+            "sparkline": spark,
+        })
 
     # Grava arquivos JSON otimizados
     meta = {
@@ -571,6 +630,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     _write_json(out_dir / "overview.json", {
         "meta": meta,
         "kpis": kpis,
+        "external_scores": external_scores,
         "regime_trajectory": [
             {
                 "ref_month": r["ref_month"],
@@ -590,6 +650,8 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         "daily": daily,
         "tesouro_curves": tesouro_curves,
         "asset_base100": asset_base100,
+        "externo_base100": externo_base100,
+        "external_scores": external_scores,
     })
     _write_json(out_dir / "focus.json", {
         "annual": focus_annual,
@@ -676,6 +738,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         latest_ml,
         latest_bvar,
         portfolio_data,
+        external_scores,
     )
     (out_dir / "report_latest.md").write_text(report_md, encoding="utf-8")
 

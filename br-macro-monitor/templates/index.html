@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_scripts %}
-<script defer src="static/js/charts_overview.js"></script>
+<script defer src="static/js/charts_overview.js?v={{ asset_version }}"></script>
 {% endblock %}
 {% block content %}
 <section class="page-head">
@@ -21,6 +21,19 @@
 </section>
 
 <section class="kpi-grid" id="kpi-grid" aria-label="Indicadores principais"></section>
+
+<section class="ext-scores-section" id="ext-scores-band" aria-label="Ambiente externo e commodities">
+  <div class="ext-scores-head">
+    <div class="panel-title-row">
+      <h2>Pulso Externo, Ouro & Commodities (z-score 36m)</h2>
+      <button type="button" class="info-tip info-tip-left" aria-label="Como ler os scores externos">i
+        <span class="info-tip-box">Cinco índices compostos estritamente causais (média de z-scores em 36 meses) que sintetizam ciclo EUA, demanda global, apetite defensivo por ouro e pressão agrária. Entram nas probabilidades dos cenários de 252 DU e nos modelos de ML.</span>
+      </button>
+    </div>
+    <a class="panel-sub" href="indicadores.html">Ver aba completa →</a>
+  </div>
+  <div class="kpi-grid-5" id="ext-scores-band-grid"></div>
+</section>
 
 <section class="split-grid">
   <div class="panel">

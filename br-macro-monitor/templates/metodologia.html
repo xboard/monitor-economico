@@ -101,7 +101,7 @@
   <p>O bloco <strong>Cenários Calibrados (252 DU)</strong> da <em>Visão Executiva</em> resume o <strong>modelo por Regra</strong> para o horizonte de 12 meses úteis (<code>horizon_du = 252</code>), exibindo os 3 cenários (<em>Pessimista</em>, <em>Base</em> e <em>Otimista</em>) e as projeções de <strong>IPCA 12m</strong>, <strong>Selic Meta</strong>, <strong>Câmbio PTAX</strong> e <strong>Ibovespa</strong>. As demais variáveis (IBC-Br e DBGG/PIB) seguem exatamente a mesma lógica e aparecem na página <em>Cenários</em>.</p>
 
   <h3>1. Índice de risco composto (<code>risk_index</code>)</h3>
-  <p>As probabilidades partem de cinco sinais causais (sem <em>look-ahead</em>, usando dados até <code>as_of_date</code>) combinados em uma soma ponderada:</p>
+  <p>As probabilidades partem de nove sinais causais (5 domésticos/globais + 4 externos compostos, sem <em>look-ahead</em>, usando dados até <code>as_of_date</code>) combinados em uma soma ponderada:</p>
   <div class="table-wrap">
     <table class="data-table">
       <thead>
@@ -114,51 +114,124 @@
       </thead>
       <tbody>
         <tr>
-          <td><strong>Inflação</strong> (<code>inflation_score</code>)</td>
+          <td><strong>Inflação BR</strong> (<code>inflation_score</code>)</td>
           <td><code>0,55 × ((IPCA_12m − 3,0) / 1,5) + 0,45 × zscore_36m(Δ3m IPCA)</code></td>
-          <td>+0,35</td>
+          <td>+0,32</td>
           <td>[−2,0; +2,0]</td>
         </tr>
         <tr>
-          <td><strong>Crescimento</strong> (<code>growth_score</code>)</td>
+          <td><strong>Crescimento BR</strong> (<code>growth_score</code>)</td>
           <td><code>zscore_36m</code> do IBC-Br (QoQ anualizado ou YoY)</td>
-          <td>−0,25</td>
+          <td>−0,22</td>
           <td>[−2,0; +2,0]</td>
         </tr>
         <tr>
           <td><strong>Fiscal</strong> (<code>fiscal_pressure / 3</code>)</td>
           <td>Variação em 12m da DBGG/PIB (p.p./PIB) dividida por 3</td>
-          <td>+0,20</td>
+          <td>+0,18</td>
           <td>[−1,5; +2,0]</td>
         </tr>
         <tr>
           <td><strong>Condições globais</strong> (<code>global_fci</code>)</td>
-          <td>Média dos z-scores (252 DU) de DGS10, VIX, DTWEXBGS e −T10Y2Y</td>
-          <td>+0,20</td>
+          <td>Média dos z-scores (252 DU) de DGS10, VIX, DTWEXBGS, −T10Y2Y e Spread High Yield (<code>BAMLH0A0HYM2</code>)</td>
+          <td>+0,16</td>
           <td>[−2,0; +2,0]</td>
         </tr>
         <tr>
           <td><strong>Divergência Focus</strong> (<code>focus_div_ipca</code>)</td>
           <td>Top 5 IPCA (ano corrente) − Mediana Focus IPCA (ano corrente)</td>
-          <td>+0,15</td>
+          <td>+0,12</td>
           <td>[−1,0; +1,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Inflação EUA</strong> (<code>us_inflation_score</code>)</td>
+          <td>Média z-score 36m de Core PCE, Core CPI, CPI Total (YoY) e Breakeven 5Y</td>
+          <td>+0,10</td>
+          <td>[−2,0; +2,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Demanda Ouro</strong> (<code>gold_demand_score</code>)</td>
+          <td>Média z-score 36m de −TIPS 10Y, −DXY, Breakeven 5Y, VIX, HY Spread, Ouro/Prata e GLD YoY</td>
+          <td>+0,08</td>
+          <td>[−2,0; +2,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Demanda Global</strong> (<code>global_demand_score</code>)</td>
+          <td>Média z-score 36m de Cobre FMI/futuros YoY, Minério FMI YoY, Cobre/Ouro, FXI YoY e EEM YoY</td>
+          <td>−0,12</td>
+          <td>[−2,0; +2,0]</td>
+        </tr>
+        <tr>
+          <td><strong>Demanda Agrária</strong> (<code>agri_demand_score</code>)</td>
+          <td>Média z-score 36m de Alimentos FMI YoY, DBA YoY, Soja, Milho, Café e Açúcar futuros YoY</td>
+          <td>−0,08</td>
+          <td>[−2,0; +2,0]</td>
         </tr>
       </tbody>
     </table>
   </div>
-  <p><code>risk_index = 0,35·inflação − 0,25·crescimento + 0,20·(fiscal / 3) + 0,20·global_fci + 0,15·divergência_Focus</code>. Quanto maior o índice, mais inclinado para o cenário adverso; quanto mais negativo, mais construtivo.</p>
+  <p><code>risk_index = 0,32·inflação − 0,22·crescimento + 0,18·(fiscal/3) + 0,16·global_fci + 0,12·div_Focus + 0,10·infl_EUA + 0,08·ouro − 0,12·dem_global − 0,08·agro</code>. Quanto maior o índice, mais inclinado para o cenário adverso; quanto mais negativo, mais construtivo (termos de troca favoráveis via demanda global e agrária reduzem o risco agregado brasileiro).</p>
 
   <h3>2. Probabilidades calibradas (soma exata = 100%)</h3>
   <p>• <strong>Pessimista:</strong> <code>clip(0,24 + 0,10 × risk_index; 0,12; 0,48)</code> (entre 12% e 48%).</p>
   <p>• <strong>Otimista:</strong> <code>clip(0,21 − 0,08 × risk_index; 0,10; 0,42)</code> (entre 10% e 42%).</p>
   <p>• <strong>Base:</strong> <code>1 − P(Pessimista) − P(Otimista)</code> — com todos os sinais neutros (<code>risk_index = 0</code>), o ponto de partida é <strong>24% Pessimista, 55% Base e 21% Otimista</strong>. Os arredondamentos fecham exatamente em 100%.</p>
 
-  <h3>3. Como saem os números de cada cenário</h3>
-  <p>O cenário <strong>Base</strong> usa a projeção de 252 DU descrita na seção anterior (peso de 72% no Focus para IPCA, Selic e PTAX; deriva/tendência limitada para IBC-Br, DBGG/PIB e Ibovespa). A partir dele, aplicam-se deslocamentos proporcionais à volatilidade do horizonte (<code>vol_h</code>, que mistura histórico recente e dispersão do Focus quando disponível):</p>
+  <h3>3. Como saem os números de cada cenário (e ajustes externos)</h3>
+  <p>O cenário <strong>Base</strong> parte da projeção ancorada no Focus/tendência e recebe pequenos ajustes externos escalados pelo horizonte (<code>scale = h / 252</code>):</p>
+  <p>• <strong>IPCA 12m:</strong> <code>+0,18 × clip(agri_demand_score; −2; 2) × scale</code> p.p. (repasse de alimentos/commodities agrárias).</p>
+  <p>• <strong>Câmbio PTAX:</strong> <code>PTAX<sub>0</sub> × (−0,015·clip(global + 0,5·agro; −2,5; 2,5) + 0,012·clip(ouro; −2; 2)) × scale</code> (termos de troca vs. aversão a risco).</p>
+  <p>• <strong>IBC-Br:</strong> <code>IBC<sub>0</sub> × 0,006·clip(global + 0,5·agro; −2,5; 2,5) × scale</code>.</p>
+  <p>• <strong>Ibovespa:</strong> incorpora <code>+0,03·global + 0,015·agro − 0,015·ouro</code> na deriva anual (recortada em <code>[−10%; +18%]</code>).</p>
+  <p>A partir da projeção Base, aplicam-se deslocamentos proporcionais à volatilidade do horizonte (<code>vol_h</code>, que mistura histórico recente e dispersão do Focus quando disponível):</p>
   <p>• <strong>Pessimista:</strong> <code>Base + sinal × (0,95 × vol_h)</code></p>
   <p>• <strong>Otimista:</strong> <code>Base − sinal × (0,85 × vol_h)</code></p>
   <p>O <code>sinal</code> define a direção adversa de cada indicador: <strong>+1</strong> quando valores maiores são piores (<em>IPCA, Selic, PTAX e DBGG/PIB</em>) e <strong>−1</strong> quando valores menores são piores (<em>IBC-Br e Ibovespa</em>). A assimetria (<code>0,95</code> vs. <code>0,85</code>) reflete caudas adversas ligeiramente mais pesadas em choques macroeconômicos. Ao final, aplicam-se pisos mínimos de sanidade (IPCA ≥ 0,5% no Base/Otimista e ≥ 0,8% no Pessimista; Selic ≥ 2,0%; demais ≥ 0,1).</p>
   <p><strong>Escopo dos modelos:</strong> apenas o modelo por Regra atribui probabilidades a cenários. As previsões comparativas de <strong>ML (Ridge)</strong> e <strong>BVAR (Minnesota Prior)</strong> ficam lado a lado nas páginas <em>Cenários</em> e <em>Histórico &amp; Previsto×Real</em>.</p>
+</section>
+
+<section class="panel prose-panel">
+  <h2>Indicadores Externos: EUA, Global, Ouro &amp; Commodities Agrárias</h2>
+  <p>O painel amplia a coleta gratuita via <strong>FRED</strong> (24 séries) e <strong>yfinance</strong> (25 ativos) para monitorar o ciclo norte-americano, a demanda global (Zona do Euro, China, emergentes e metais industriais), os fundamentos reais do <strong>Ouro</strong> e a dinâmica das <strong>commodities agrárias</strong>. Todas as transformações (YoY, MoM, rácios e z-scores móveis de 36 meses) são estritamente causais (<code>ffill</code> controlado, sem <code>bfill</code>).</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Score Composto</th>
+          <th>Componentes (z-score móvel 36m, clip [−3, +3])</th>
+          <th>Leitura</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Crescimento EUA</strong> (<code>us_growth_score</code>)</td>
+          <td><code>INDPRO</code> YoY, <code>RSXFS</code> (Varejo ex-Auto) YoY, <code>PAYEMS</code> m/m, <code>−UNRATE</code></td>
+          <td>Positivo = atividade e mercado de trabalho EUA acima da média recente</td>
+        </tr>
+        <tr>
+          <td><strong>Inflação EUA</strong> (<code>us_inflation_score</code>)</td>
+          <td><code>PCEPILFE</code> (Core PCE) YoY, <code>CPILFESL</code> (Core CPI) YoY, <code>CPIAUCSL</code> YoY, <code>T5YIE</code> (Breakeven 5Y)</td>
+          <td>Positivo = maior pressão inflacionária EUA e juros globais potencialmente mais altos</td>
+        </tr>
+        <tr>
+          <td><strong>Demanda Global</strong> (<code>global_demand_score</code>)</td>
+          <td><code>PCOPPUSDM</code> (Cobre FMI, fallback <code>HG=F</code>) YoY, <code>PIORECRUSDM</code> (Minério FMI) YoY, razão <code>Cobre/Ouro</code>, <code>FXI</code> (China) YoY, <code>EEM</code> YoY</td>
+          <td>Positivo = ciclo industrial global e termos de troca favoráveis a exportadores</td>
+        </tr>
+        <tr>
+          <td><strong>Demanda por Ouro</strong> (<code>gold_demand_score</code>)</td>
+          <td><code>−DFII10</code> (TIPS real 10Y invertido), <code>−DTWEXBGS</code> (Dólar global invertido), <code>T5YIE</code>, <code>VIXCLS</code>, <code>BAMLH0A0HYM2</code> (High Yield), razão <code>Ouro/Prata</code>, <code>GLD</code> YoY</td>
+          <td>Positivo = ambiente propício à proteção em ouro / aversão a risco defensiva</td>
+        </tr>
+        <tr>
+          <td><strong>Demanda Agrária</strong> (<code>agri_demand_score</code>)</td>
+          <td><code>PFOODINDEXM</code> (Alimentos FMI) YoY, <code>DBA</code> YoY, <code>ZS=F</code> (Soja), <code>ZC=F</code> (Milho), <code>KC=F</code> (Café) e <code>SB=F</code> (Açúcar) YoY</td>
+          <td>Positivo = alta agrária (favorável à balança comercial BR, mas com potencial repasse ao IPCA)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>As séries de Zona do Euro (<code>CP0000EZ19M086NEST</code> / <code>EZU</code> / <code>EURUSD=X</code>), China (<code>CHNCPIALLMINMEI</code> / <code>FXI</code>) e cesta ampla de commodities (<code>PALLFNFINDEXM</code> / <code>DBC</code>) completam a leitura visual na aba <strong>EUA, Global, Ouro &amp; Agro</strong> em <em>Indicadores</em>.</p>
 </section>
 
 <section class="panel prose-panel">
@@ -179,9 +252,9 @@
       <tbody>
         <tr>
           <td><strong>IPCA 12m</strong> (<code>ipca_12m</code>)</td>
-          <td class="num">6</td>
-          <td><code>ipca_accel_3m</code>, <code>cores_mean</code>, <code>ipca_difusao</code>, <code>real_rate_ex_ante</code>, <code>focus_ipca_y1</code>, <code>ptax_yoy</code></td>
-          <td>Aceleração trimestral, média dos núcleos, difusão, juro real ex-ante, expectativa t+1 e repasse cambial 12m</td>
+          <td class="num">7</td>
+          <td><code>ipca_accel_3m</code>, <code>cores_mean</code>, <code>ipca_difusao</code>, <code>real_rate_ex_ante</code>, <code>focus_ipca_y1</code>, <code>ptax_yoy</code>, <code>agri_demand_score</code></td>
+          <td>Aceleração trimestral, média dos núcleos, difusão, juro real ex-ante, expectativa t+1, repasse cambial 12m e pressão agrária</td>
         </tr>
         <tr>
           <td><strong>Selic Meta</strong> (<code>selic_meta</code>)</td>
@@ -191,15 +264,15 @@
         </tr>
         <tr>
           <td><strong>Câmbio PTAX</strong> (<code>ptax_venda</code>)</td>
-          <td class="num">5</td>
-          <td><code>ptax_delta_3m_pct</code>, <code>real_rate_ex_ante</code>, <code>dtwexbgs_yoy</code>, <code>dgs10</code>, <code>fiscal_pressure</code></td>
-          <td>Momentum cambial 3m, diferencial de juro real, dólar global 12m, Treasury 10a e variação fiscal 12m</td>
+          <td class="num">7</td>
+          <td><code>ptax_delta_3m_pct</code>, <code>real_rate_ex_ante</code>, <code>dtwexbgs_yoy</code>, <code>dgs10</code>, <code>fiscal_pressure</code>, <code>global_demand_score</code>, <code>gold_demand_score</code></td>
+          <td>Momentum cambial 3m, diferencial de juro real, dólar global 12m, Treasury 10a, fiscal 12m, demanda global (termos de troca) e demanda defensiva por ouro</td>
         </tr>
         <tr>
           <td><strong>IBC-Br</strong> (<code>ibcbr_sa</code>)</td>
-          <td class="num">5</td>
-          <td><code>ibcbr_yoy</code>, <code>ibcbr_qoq_ann</code>, <code>real_rate_ex_ante</code>, <code>focus_pib_y0</code>, <code>global_fci</code></td>
-          <td>Dinâmica de atividade (YoY e QoQ anualizado), aperto monetário, expectativa Focus de PIB e condições globais</td>
+          <td class="num">7</td>
+          <td><code>ibcbr_yoy</code>, <code>ibcbr_qoq_ann</code>, <code>real_rate_ex_ante</code>, <code>focus_pib_y0</code>, <code>global_fci</code>, <code>global_demand_score</code>, <code>agri_demand_score</code></td>
+          <td>Dinâmica de atividade (YoY e QoQ anualizado), aperto monetário, expectativa Focus de PIB, condições globais, ciclo industrial global e agro</td>
         </tr>
         <tr>
           <td><strong>DBGG / PIB</strong> (<code>dbgg_pib</code>)</td>
@@ -209,9 +282,9 @@
         </tr>
         <tr>
           <td><strong>Ibovespa</strong> (<code>bvsp</code>)</td>
-          <td class="num">5</td>
-          <td><code>bvsp_yoy</code>, <code>real_rate_ex_ante</code>, <code>global_fci</code>, <code>dgs10</code>, <code>ibcbr_yoy</code></td>
-          <td>Momentum 12m da bolsa, juro real ex-ante, aperto financeiro global, Treasury 10a e atividade doméstica</td>
+          <td class="num">7</td>
+          <td><code>bvsp_yoy</code>, <code>real_rate_ex_ante</code>, <code>global_fci</code>, <code>dgs10</code>, <code>ibcbr_yoy</code>, <code>global_demand_score</code>, <code>us_inflation_score</code></td>
+          <td>Momentum 12m da bolsa, juro real ex-ante, aperto financeiro global, Treasury 10a, atividade doméstica, demanda global e inflação EUA</td>
         </tr>
       </tbody>
     </table>
@@ -271,6 +344,7 @@
   <p>• <strong>Minnesota Prior (Bañbura, Giannone &amp; Reichlin, 2010):</strong> encolhe os coeficientes das defasagens em direção a zero (equivalente a passeio aleatório em nível), penalizando mais fortemente defasagens longas (decaimento <code>1/lag</code>) e variáveis com menor histórico.</p>
   <p>• <strong>Calibração fora da amostra (<code>λ</code>):</strong> o hiperparâmetro de <em>tightness</em> é selecionado na grade <code>[0,05; 0,1; 0,2; 0,5; 1,0]</code> via CV expansiva purgada em horizonte de 3 meses.</p>
   <p>• <strong>Bandas de 80% e 95% via simulação posterior:</strong> 300 sorteios determinísticos da distribuição Normal–Inverse-Wishart propagam tanto a incerteza dos parâmetros quanto a covariância dos choques <code>Σ</code> mês a mês, gerando a mediana, as bandas P10–P90 (80%) / P2,5–P97,5 (95%) e as trajetórias intermediárias (21, 63, 126, 189 e 252 DU) do <em>Fan Chart</em>.</p>
+  <p>• <strong>Por que o BVAR permanece com 6 variáveis core:</strong> em sistemas autorregressivos vetoriais, adicionar 5 novos blocos multiplicaria os parâmetros por <code>N² × L</code> (~3× mais coeficientes para a mesma amostra de ~100–130 meses), degradando a estabilidade econométrica. Os sinais externos entram, portanto, via <em>Cenários Calibrados</em> e <em>ML Ridge</em> (onde a regularização L2 controla a variância).</p>
   <p><strong>Convenção fixa de cores em todos os gráficos:</strong>
     <span class="swatch swatch-realized"></span> Realizado ·
     <span class="swatch swatch-regra"></span> Regra (Base + Focus) ·

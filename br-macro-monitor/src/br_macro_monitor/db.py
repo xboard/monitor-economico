@@ -115,7 +115,27 @@ CREATE TABLE IF NOT EXISTS macro_panel_daily (
     tesouro_ipca_short REAL,
     tesouro_ipca_long REAL,
     curve_slope_pre REAL,
-    global_fci REAL
+    global_fci REAL,
+    dfii10 REAL,
+    t5yie REAL,
+    t10yie REAL,
+    hy_spread REAL,
+    eurusd REAL,
+    fxi REAL,
+    ezu REAL,
+    eem REAL,
+    gold_fut REAL,
+    gld REAL,
+    silver_fut REAL,
+    copper_fut REAL,
+    dbc REAL,
+    dba REAL,
+    soy_fut REAL,
+    corn_fut REAL,
+    coffee_fut REAL,
+    sugar_fut REAL,
+    gold_silver_ratio REAL,
+    copper_gold_ratio REAL
 );
 
 CREATE TABLE IF NOT EXISTS macro_panel_monthly (
@@ -165,7 +185,59 @@ CREATE TABLE IF NOT EXISTS macro_panel_monthly (
     regime_label TEXT,
     regime_growth_score REAL,
     regime_inflation_score REAL,
-    fiscal_pressure REAL
+    fiscal_pressure REAL,
+    dfii10 REAL,
+    t5yie REAL,
+    t10yie REAL,
+    hy_spread REAL,
+    us_cpi REAL,
+    us_core_cpi REAL,
+    us_core_pce REAL,
+    us_indpro REAL,
+    us_retail REAL,
+    us_payems REAL,
+    us_unrate REAL,
+    ez_hicp REAL,
+    cn_cpi REAL,
+    imf_comm_all REAL,
+    imf_copper REAL,
+    imf_iron_ore REAL,
+    imf_food REAL,
+    gold_fut REAL,
+    gld REAL,
+    silver_fut REAL,
+    copper_fut REAL,
+    dbc REAL,
+    dba REAL,
+    soy_fut REAL,
+    corn_fut REAL,
+    coffee_fut REAL,
+    sugar_fut REAL,
+    fxi REAL,
+    ezu REAL,
+    eem REAL,
+    gold_silver_ratio REAL,
+    copper_gold_ratio REAL,
+    us_cpi_yoy REAL,
+    us_core_cpi_yoy REAL,
+    us_core_pce_yoy REAL,
+    us_indpro_yoy REAL,
+    us_retail_yoy REAL,
+    us_payems_mom REAL,
+    ez_hicp_yoy REAL,
+    cn_cpi_yoy REAL,
+    imf_comm_all_yoy REAL,
+    imf_copper_yoy REAL,
+    imf_iron_ore_yoy REAL,
+    imf_food_yoy REAL,
+    gold_yoy REAL,
+    dba_yoy REAL,
+    dbc_yoy REAL,
+    us_growth_score REAL,
+    us_inflation_score REAL,
+    global_demand_score REAL,
+    gold_demand_score REAL,
+    agri_demand_score REAL
 );
 
 CREATE TABLE IF NOT EXISTS indicators_summary (
@@ -485,13 +557,46 @@ def db_session(db_path: Path, *, wal: bool = True) -> Iterator[sqlite3.Connectio
         conn.close()
 
 
+DAILY_MIGRATION_COLS: tuple[str, ...] = (
+    "dfii10", "t5yie", "t10yie", "hy_spread", "eurusd", "fxi", "ezu", "eem",
+    "gold_fut", "gld", "silver_fut", "copper_fut", "dbc", "dba",
+    "soy_fut", "corn_fut", "coffee_fut", "sugar_fut",
+    "gold_silver_ratio", "copper_gold_ratio",
+)
+
+MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
+    "dfii10", "t5yie", "t10yie", "hy_spread",
+    "us_cpi", "us_core_cpi", "us_core_pce", "us_indpro", "us_retail", "us_payems", "us_unrate",
+    "ez_hicp", "cn_cpi", "imf_comm_all", "imf_copper", "imf_iron_ore", "imf_food",
+    "gold_fut", "gld", "silver_fut", "copper_fut", "dbc", "dba",
+    "soy_fut", "corn_fut", "coffee_fut", "sugar_fut", "fxi", "ezu", "eem",
+    "gold_silver_ratio", "copper_gold_ratio",
+    "us_cpi_yoy", "us_core_cpi_yoy", "us_core_pce_yoy", "us_indpro_yoy", "us_retail_yoy",
+    "us_payems_mom", "ez_hicp_yoy", "cn_cpi_yoy",
+    "imf_comm_all_yoy", "imf_copper_yoy", "imf_iron_ore_yoy", "imf_food_yoy",
+    "gold_yoy", "dba_yoy", "dbc_yoy",
+    "us_growth_score", "us_inflation_score", "global_demand_score",
+    "gold_demand_score", "agri_demand_score",
+)
+
+
+def _ensure_real_columns(conn: sqlite3.Connection, table_name: str, columns: tuple[str, ...]) -> None:
+    """Migração idempotente: adiciona colunas ausentes em bancos SQLite legados."""
+    existing = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+    for col in columns:
+        if col not in existing:
+            conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col} REAL")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
-    """Cria tabelas/índices idempotentes e registra versão do schema."""
+    """Cria tabelas/índices idempotentes, migra colunas novas e registra versão do schema."""
     conn.executescript(SCHEMA_SQL)
+    _ensure_real_columns(conn, "macro_panel_daily", DAILY_MIGRATION_COLS)
+    _ensure_real_columns(conn, "macro_panel_monthly", MONTHLY_MIGRATION_COLS)
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '1', ?)
+        VALUES ('schema_version', '2', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),

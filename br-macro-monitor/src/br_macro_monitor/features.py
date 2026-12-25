@@ -227,6 +227,20 @@ def build_macro_panels(
         "lftb11": "LFTB11.SA",
         "sp500": "^GSPC",
         "brent_fut": "BZ=F",
+        "eurusd": "EURUSD=X",
+        "fxi": "FXI",
+        "ezu": "EZU",
+        "eem": "EEM",
+        "gold_fut": "GC=F",
+        "gld": "GLD",
+        "silver_fut": "SI=F",
+        "copper_fut": "HG=F",
+        "dbc": "DBC",
+        "dba": "DBA",
+        "soy_fut": "ZS=F",
+        "corn_fut": "ZC=F",
+        "coffee_fut": "KC=F",
+        "sugar_fut": "SB=F",
     }
     for col, tk in mkt_map.items():
         _assign_ffill(col, mkt_piv, tk, limit=10)
@@ -239,9 +253,25 @@ def build_macro_panels(
         "vix": "VIXCLS",
         "dtwexbgs": "DTWEXBGS",
         "brent_spot": "DCOILBRENTEU",
+        "dfii10": "DFII10",
+        "t5yie": "T5YIE",
+        "t10yie": "T10YIE",
+        "hy_spread": "BAMLH0A0HYM2",
     }
     for col, sid in fred_map.items():
         _assign_ffill(col, fred_piv, sid, limit=25)
+
+    # Rácios relativos de metais (termômetros causais de apetite por risco e ciclo industrial)
+    daily["gold_silver_ratio"] = np.where(
+        daily["silver_fut"] > 0,
+        daily["gold_fut"] / daily["silver_fut"],
+        np.nan,
+    )
+    daily["copper_gold_ratio"] = np.where(
+        daily["gold_fut"] > 0,
+        (daily["copper_fut"] * 100.0) / daily["gold_fut"],
+        np.nan,
+    )
 
     # Focus diário
     f_ipca_12m = _extract_focus_12m_daily(conn, as_of_date=as_of_date)
@@ -302,7 +332,8 @@ def build_macro_panels(
     z_vix = _safe_zscore(daily["vix"], window=252, min_periods=40)
     z_dxy = _safe_zscore(daily["dtwexbgs"], window=252, min_periods=40)
     z_slope = _safe_zscore(-daily["t10y2y"], window=252, min_periods=40)  # inversão = aperto
-    fci_frame = pd.concat([z_dgs10, z_vix, z_dxy, z_slope], axis=1)
+    z_hy = _safe_zscore(daily["hy_spread"], window=252, min_periods=40)
+    fci_frame = pd.concat([z_dgs10, z_vix, z_dxy, z_slope, z_hy], axis=1)
     daily["global_fci"] = fci_frame.mean(axis=1, skipna=True)
 
     # ---- Painel Mensal ----
@@ -375,6 +406,114 @@ def build_macro_panels(
         labels.append(lbl)
     m_daily["regime_label"] = labels
 
+    # Séries mensais FRED: EUA (inflação/atividade/emprego), Zona do Euro, China e Commodities (FMI)
+    fred_monthly_map = {
+        "us_cpi": "CPIAUCSL",
+        "us_core_cpi": "CPILFESL",
+        "us_core_pce": "PCEPILFE",
+        "us_indpro": "INDPRO",
+        "us_retail": "RSXFS",
+        "us_payems": "PAYEMS",
+        "us_unrate": "UNRATE",
+        "ez_hicp": "CP0000EZ19M086NEST",
+        "cn_cpi": "CHNCPIALLMINMEI",
+        "imf_comm_all": "PALLFNFINDEXM",
+        "imf_copper": "PCOPPUSDM",
+        "imf_iron_ore": "PIORECRUSDM",
+        "imf_food": "PFOODINDEXM",
+    }
+    if not fred_piv.empty:
+        fred_m = fred_piv.resample("ME").last()
+        for col, sid in fred_monthly_map.items():
+            if sid in fred_m.columns:
+                m_daily[col] = fred_m[sid].reindex(m_daily.index).ffill(limit=2)
+            else:
+                m_daily[col] = np.nan
+    else:
+        for col in fred_monthly_map:
+            m_daily[col] = np.nan
+
+    # Variações YoY/MoM estritamente causais para leitura de inflação, atividade e commodities
+    def _yoy_pct(series: pd.Series) -> pd.Series:
+        return series.pct_change(12, fill_method=None) * 100.0
+
+    m_daily["us_cpi_yoy"] = _yoy_pct(m_daily["us_cpi"])
+    m_daily["us_core_cpi_yoy"] = _yoy_pct(m_daily["us_core_cpi"])
+    m_daily["us_core_pce_yoy"] = _yoy_pct(m_daily["us_core_pce"])
+    m_daily["us_indpro_yoy"] = _yoy_pct(m_daily["us_indpro"])
+    m_daily["us_retail_yoy"] = _yoy_pct(m_daily["us_retail"])
+    m_daily["us_payems_mom"] = m_daily["us_payems"].diff(1)
+    m_daily["ez_hicp_yoy"] = _yoy_pct(m_daily["ez_hicp"])
+    m_daily["cn_cpi_yoy"] = _yoy_pct(m_daily["cn_cpi"])
+    m_daily["imf_comm_all_yoy"] = _yoy_pct(m_daily["imf_comm_all"])
+    m_daily["imf_copper_yoy"] = _yoy_pct(m_daily["imf_copper"])
+    m_daily["imf_iron_ore_yoy"] = _yoy_pct(m_daily["imf_iron_ore"])
+    m_daily["imf_food_yoy"] = _yoy_pct(m_daily["imf_food"])
+    m_daily["gold_yoy"] = _yoy_pct(m_daily["gold_fut"])
+    m_daily["dba_yoy"] = _yoy_pct(m_daily["dba"])
+    m_daily["dbc_yoy"] = _yoy_pct(m_daily["dbc"])
+
+    def _ext_z(series: pd.Series) -> pd.Series:
+        return _safe_zscore(series, window=36, min_periods=6).clip(-3.0, 3.0)
+
+    # 5 scores externos compostos estritamente causais (z-score médio móvel 36m, recorte [-3, +3])
+    m_daily["us_growth_score"] = pd.concat(
+        [
+            _ext_z(m_daily["us_indpro_yoy"]),
+            _ext_z(m_daily["us_retail_yoy"]),
+            _ext_z(m_daily["us_payems_mom"]),
+            _ext_z(-m_daily["us_unrate"]),
+        ],
+        axis=1,
+    ).mean(axis=1, skipna=True)
+
+    m_daily["us_inflation_score"] = pd.concat(
+        [
+            _ext_z(m_daily["us_core_pce_yoy"]),
+            _ext_z(m_daily["us_core_cpi_yoy"]),
+            _ext_z(m_daily["us_cpi_yoy"]),
+            _ext_z(m_daily["t5yie"]),
+        ],
+        axis=1,
+    ).mean(axis=1, skipna=True)
+
+    copper_sig = m_daily["imf_copper_yoy"].combine_first(_yoy_pct(m_daily["copper_fut"]))
+    m_daily["global_demand_score"] = pd.concat(
+        [
+            _ext_z(copper_sig),
+            _ext_z(m_daily["imf_iron_ore_yoy"]),
+            _ext_z(m_daily["copper_gold_ratio"]),
+            _ext_z(_yoy_pct(m_daily["fxi"])),
+            _ext_z(_yoy_pct(m_daily["eem"])),
+        ],
+        axis=1,
+    ).mean(axis=1, skipna=True)
+
+    m_daily["gold_demand_score"] = pd.concat(
+        [
+            _ext_z(-m_daily["dfii10"]),
+            _ext_z(-m_daily["dtwexbgs"]),
+            _ext_z(m_daily["t5yie"]),
+            _ext_z(m_daily["vix"]),
+            _ext_z(m_daily["hy_spread"]),
+            _ext_z(m_daily["gold_silver_ratio"]),
+            _ext_z(_yoy_pct(m_daily["gld"])),
+        ],
+        axis=1,
+    ).mean(axis=1, skipna=True)
+
+    m_daily["agri_demand_score"] = pd.concat(
+        [
+            _ext_z(m_daily["imf_food_yoy"]),
+            _ext_z(m_daily["dba_yoy"]),
+            _ext_z(_yoy_pct(m_daily["soy_fut"])),
+            _ext_z(_yoy_pct(m_daily["corn_fut"])),
+            _ext_z(_yoy_pct(m_daily["coffee_fut"])),
+            _ext_z(_yoy_pct(m_daily["sugar_fut"])),
+        ],
+        axis=1,
+    ).mean(axis=1, skipna=True)
+
     # Prepara DataFrames para gravação SQLite
     daily_out = daily.reset_index()
     daily_out["ref_date"] = daily_out["ref_dt"].dt.date.astype(str)
@@ -385,6 +524,10 @@ def build_macro_panels(
         "focus_ipca_12m", "focus_selic_12m", "real_rate_ex_ante",
         "tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long",
         "curve_slope_pre", "global_fci",
+        "dfii10", "t5yie", "t10yie", "hy_spread", "eurusd", "fxi", "ezu", "eem",
+        "gold_fut", "gld", "silver_fut", "copper_fut", "dbc", "dba",
+        "soy_fut", "corn_fut", "coffee_fut", "sugar_fut",
+        "gold_silver_ratio", "copper_gold_ratio",
     ]
     daily_out = daily_out[daily_cols]
 
@@ -401,6 +544,18 @@ def build_macro_panels(
         "focus_top5_selic_y0", "focus_div_ipca", "focus_div_selic", "dgs10", "t10y2y", "vix",
         "dtwexbgs", "brent_spot", "global_fci", "bvsp", "regime_label", "regime_growth_score",
         "regime_inflation_score", "fiscal_pressure",
+        "dfii10", "t5yie", "t10yie", "hy_spread",
+        "us_cpi", "us_core_cpi", "us_core_pce", "us_indpro", "us_retail", "us_payems", "us_unrate",
+        "ez_hicp", "cn_cpi", "imf_comm_all", "imf_copper", "imf_iron_ore", "imf_food",
+        "gold_fut", "gld", "silver_fut", "copper_fut", "dbc", "dba",
+        "soy_fut", "corn_fut", "coffee_fut", "sugar_fut", "fxi", "ezu", "eem",
+        "gold_silver_ratio", "copper_gold_ratio",
+        "us_cpi_yoy", "us_core_cpi_yoy", "us_core_pce_yoy", "us_indpro_yoy", "us_retail_yoy",
+        "us_payems_mom", "ez_hicp_yoy", "cn_cpi_yoy",
+        "imf_comm_all_yoy", "imf_copper_yoy", "imf_iron_ore_yoy", "imf_food_yoy",
+        "gold_yoy", "dba_yoy", "dbc_yoy",
+        "us_growth_score", "us_inflation_score", "global_demand_score",
+        "gold_demand_score", "agri_demand_score",
     ]
     monthly_out = monthly_out[monthly_cols]
 
@@ -417,13 +572,19 @@ def _pct_rank(series: pd.Series, current: float, window: int) -> float | None:
 def _semantic_signal(indicator_id: str, current: float, delta_3m: float | None, z_score: float | None) -> str:
     if z_score is None:
         return "neutro"
-    if indicator_id in {"ipca_12m", "cores_mean_12m_est", "ipca_difusao", "dbgg_pib", "vix", "dgs10", "ptax_venda"}:
+    if indicator_id in {
+        "ipca_12m", "cores_mean_12m_est", "ipca_difusao", "dbgg_pib", "vix", "dgs10", "ptax_venda",
+        "us_cpi_yoy", "us_core_pce_yoy", "hy_spread", "us_unrate", "us_inflation_score", "gold_demand_score",
+    }:
         if z_score >= 1.0 or (delta_3m is not None and delta_3m > 0.6 and indicator_id in {"ipca_12m", "dbgg_pib"}):
             return "alerta"
         if z_score <= -0.5:
             return "favoravel"
         return "atencao" if z_score > 0.35 else "neutro"
-    if indicator_id in {"ibcbr_sa", "bvsp", "balanca_12m"}:
+    if indicator_id in {
+        "ibcbr_sa", "bvsp", "balanca_12m", "us_growth_score", "global_demand_score", "agri_demand_score",
+        "imf_copper_yoy", "imf_iron_ore_yoy",
+    }:
         if z_score >= 0.5:
             return "favoravel"
         if z_score <= -0.8:
@@ -452,8 +613,29 @@ def compute_indicators_summary(monthly_df: pd.DataFrame) -> pd.DataFrame:
         ("balanca_12m", "Balança Comercial 12m", "Externo", "US$ mi"),
         ("bvsp", "Ibovespa", "Mercado", "pts"),
         ("dgs10", "Treasury 10Y (EUA)", "Global", "% a.a."),
+        ("dfii10", "TIPS Real 10Y (EUA)", "EUA", "% a.a."),
+        ("t5yie", "Breakeven 5Y (EUA)", "EUA", "% a.a."),
+        ("hy_spread", "Spread High Yield (EUA)", "EUA", "p.p."),
+        ("us_cpi_yoy", "CPI EUA (YoY)", "EUA", "%"),
+        ("us_core_pce_yoy", "Core PCE EUA (YoY)", "EUA", "%"),
+        ("us_indpro_yoy", "Prod. Industrial EUA (YoY)", "EUA", "%"),
+        ("us_unrate", "Desemprego EUA", "EUA", "%"),
+        ("ez_hicp_yoy", "HICP Zona do Euro (YoY)", "Global", "%"),
+        ("cn_cpi_yoy", "CPI China (YoY)", "Global", "%"),
         ("vix", "VIX", "Global", "pts"),
         ("global_fci", "Condições Globais (FCI)", "Global", "z-score"),
+        ("gold_fut", "Ouro Futuros", "Ouro & Commodities", "US$/oz"),
+        ("copper_gold_ratio", "Razão Cobre/Ouro", "Ouro & Commodities", "×100"),
+        ("imf_comm_all_yoy", "Commodities FMI (YoY)", "Ouro & Commodities", "%"),
+        ("imf_copper_yoy", "Cobre FMI (YoY)", "Ouro & Commodities", "%"),
+        ("imf_iron_ore_yoy", "Minério de Ferro FMI (YoY)", "Ouro & Commodities", "%"),
+        ("imf_food_yoy", "Alimentos/Agro FMI (YoY)", "Ouro & Commodities", "%"),
+        ("dba_yoy", "ETF Agrárias DBA (YoY)", "Ouro & Commodities", "%"),
+        ("us_growth_score", "Score Crescimento EUA", "Scores Externos", "z-score"),
+        ("us_inflation_score", "Score Inflação EUA", "Scores Externos", "z-score"),
+        ("global_demand_score", "Score Demanda Global", "Scores Externos", "z-score"),
+        ("gold_demand_score", "Score Demanda Ouro", "Scores Externos", "z-score"),
+        ("agri_demand_score", "Score Demanda Agrária", "Scores Externos", "z-score"),
     ]
 
     work = monthly_df.copy().sort_values("ref_month")

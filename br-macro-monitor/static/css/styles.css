@@ -141,6 +141,37 @@ html, body {
   gap: 12px;
   margin-bottom: 20px;
 }
+.kpi-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.ext-scores-section {
+  margin-bottom: 20px;
+}
+.ext-scores-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ext-scores-head h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+@media (max-width: 1120px) {
+  .kpi-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .kpi-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .kpi-grid-5 { grid-template-columns: 1fr; }
+}
 .kpi-card {
   background: var(--surface);
   border: 1px solid var(--border);

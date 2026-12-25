@@ -130,14 +130,22 @@ def _calibrate_probabilities(
     fiscal_pressure: float,
     global_fci: float,
     focus_div_ipca: float,
+    us_inflation_score: float = 0.0,
+    global_demand_score: float = 0.0,
+    gold_demand_score: float = 0.0,
+    agri_demand_score: float = 0.0,
 ) -> dict[str, float]:
     """Calibra probabilidades transparentes que somam exatamente 100%."""
     risk_index = (
-        0.35 * np.clip(inflation_score, -2.0, 2.0)
-        - 0.25 * np.clip(growth_score, -2.0, 2.0)
-        + 0.20 * np.clip(fiscal_pressure / 3.0, -1.5, 2.0)
-        + 0.20 * np.clip(global_fci, -2.0, 2.0)
-        + 0.15 * np.clip(focus_div_ipca, -1.0, 1.0)
+        0.32 * np.clip(inflation_score, -2.0, 2.0)
+        - 0.22 * np.clip(growth_score, -2.0, 2.0)
+        + 0.18 * np.clip(fiscal_pressure / 3.0, -1.5, 2.0)
+        + 0.16 * np.clip(global_fci, -2.0, 2.0)
+        + 0.12 * np.clip(focus_div_ipca, -1.0, 1.0)
+        + 0.10 * np.clip(us_inflation_score, -2.0, 2.0)
+        + 0.08 * np.clip(gold_demand_score, -2.0, 2.0)
+        - 0.12 * np.clip(global_demand_score, -2.0, 2.0)
+        - 0.08 * np.clip(agri_demand_score, -2.0, 2.0)
     )
     # Base ancorada em 55%; inclinação para pessimista ou otimista conforme índice de risco
     p_pess = float(np.clip(0.24 + 0.10 * risk_index, 0.12, 0.48))
@@ -300,14 +308,53 @@ def generate_outlook(
         return None
 
     last_m = monthly_df.sort_values("ref_month").iloc[-1]
-    growth_score = float(last_m["regime_growth_score"]) if pd.notna(last_m["regime_growth_score"]) else 0.0
-    inflation_score = float(last_m["regime_inflation_score"]) if pd.notna(last_m["regime_inflation_score"]) else 0.0
-    fiscal_pressure = float(last_m["fiscal_pressure"]) if pd.notna(last_m["fiscal_pressure"]) else 0.0
-    global_fci = float(last_m["global_fci"]) if pd.notna(last_m["global_fci"]) else 0.0
-    focus_div_ipca = float(last_m["focus_div_ipca"]) if pd.notna(last_m["focus_div_ipca"]) else 0.0
+
+    def _m_val(col: str) -> float:
+        return float(last_m[col]) if col in last_m.index and pd.notna(last_m[col]) else 0.0
+
+    growth_score = _m_val("regime_growth_score")
+    inflation_score = _m_val("regime_inflation_score")
+    fiscal_pressure = _m_val("fiscal_pressure")
+    global_fci = _m_val("global_fci")
+    focus_div_ipca = _m_val("focus_div_ipca")
+    us_growth_score = _m_val("us_growth_score")
+    us_inflation_score = _m_val("us_inflation_score")
+    global_demand_score = _m_val("global_demand_score")
+    gold_demand_score = _m_val("gold_demand_score")
+    agri_demand_score = _m_val("agri_demand_score")
 
     regime_label, regime_summary = classify_regime(growth_score, inflation_score, fiscal_pressure, global_fci)
-    probs = _calibrate_probabilities(growth_score, inflation_score, fiscal_pressure, global_fci, focus_div_ipca)
+    ext_notes: list[str] = []
+    if us_inflation_score >= 0.6:
+        ext_notes.append("inflação EUA pressionada")
+    elif us_inflation_score <= -0.6:
+        ext_notes.append("desinflação nos EUA")
+    if us_growth_score <= -0.6:
+        ext_notes.append("desaceleração industrial EUA")
+    if global_demand_score >= 0.6:
+        ext_notes.append("demanda global/commodities aquecida")
+    elif global_demand_score <= -0.6:
+        ext_notes.append("demanda global fraca")
+    if gold_demand_score >= 0.6:
+        ext_notes.append("busca defensiva elevada (ouro)")
+    if agri_demand_score >= 0.6:
+        ext_notes.append("alta nas commodities agrárias")
+    elif agri_demand_score <= -0.6:
+        ext_notes.append("alívio nas commodities agrárias")
+    if ext_notes:
+        regime_summary = f"{regime_summary} Sinais externos: {', '.join(ext_notes)}."
+
+    probs = _calibrate_probabilities(
+        growth_score,
+        inflation_score,
+        fiscal_pressure,
+        global_fci,
+        focus_div_ipca,
+        us_inflation_score=us_inflation_score,
+        global_demand_score=global_demand_score,
+        gold_demand_score=gold_demand_score,
+        agri_demand_score=agri_demand_score,
+    )
     horizons = (settings.horizon_du_short, settings.horizon_du_macro)
 
     scenario_rows: list[tuple[Any, ...]] = []
@@ -330,7 +377,14 @@ def generate_outlook(
                 yoy = (cur / float(hist.iloc[-12]) - 1.0) if float(hist.iloc[-12]) > 0 else 0.015
                 recent_slope_1y = cur * float(np.clip(yoy * 0.5, -0.04, 0.05))
             elif var == "bvsp":
-                recent_slope_1y = cur * float(np.clip(0.06 - 0.04 * global_fci + 0.02 * growth_score, -0.08, 0.16))
+                ext_eq = (
+                    0.03 * global_demand_score
+                    + 0.015 * agri_demand_score
+                    - 0.015 * gold_demand_score
+                )
+                recent_slope_1y = cur * float(
+                    np.clip(0.06 - 0.04 * global_fci + 0.02 * growth_score + ext_eq, -0.10, 0.18)
+                )
             elif var == "dbgg_pib":
                 recent_slope_1y = float(np.clip(float(hist.iloc[-1] - hist.iloc[-12]) * 0.65, -2.5, 4.5))
 
@@ -354,6 +408,18 @@ def generate_outlook(
                 base_val = (1.0 - weight_focus) * model_anchor + weight_focus * f_med
             else:
                 base_val = cur + recent_slope_1y * scale
+
+            # Ajustes externos limitados (repasses de commodities agrárias, termos de troca e demanda defensiva)
+            if var == "ipca_12m":
+                base_val += 0.18 * float(np.clip(agri_demand_score, -2.0, 2.0)) * scale
+            elif var == "ptax_venda":
+                fx_adj = (
+                    -0.015 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5))
+                    + 0.012 * float(np.clip(gold_demand_score, -2.0, 2.0))
+                )
+                base_val += cur * fx_adj * scale
+            elif var == "ibcbr_sa":
+                base_val += cur * 0.006 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5)) * scale
 
             # Spreads dos cenários Pessimista e Otimista
             pess_val = base_val + sign_pess * (0.95 * vol_h)

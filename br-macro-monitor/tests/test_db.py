@@ -45,3 +45,29 @@ def test_finalize_sqlite_checkpoint_and_integrity(tmp_path: Path) -> None:
     assert result.lower() == "ok"
     assert not (tmp_path / "compact.db-wal").exists()
     assert not (tmp_path / "compact.db-shm").exists()
+
+
+def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    with db_session(db_path) as conn:
+        conn.execute("CREATE TABLE macro_panel_daily (ref_date TEXT PRIMARY KEY, selic_meta REAL)")
+        conn.execute("CREATE TABLE macro_panel_monthly (ref_month TEXT PRIMARY KEY, ref_date TEXT NOT NULL)")
+        conn.execute("INSERT INTO macro_panel_daily (ref_date, selic_meta) VALUES ('2025-01-02', 12.25)")
+        conn.commit()
+
+        init_db(conn)
+        init_db(conn)  # idempotente
+
+        daily_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(macro_panel_daily)").fetchall()}
+        monthly_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(macro_panel_monthly)").fetchall()}
+        assert {"dfii10", "gold_fut", "copper_fut", "gold_silver_ratio", "copper_gold_ratio"} <= daily_cols
+        assert {
+            "us_growth_score",
+            "us_inflation_score",
+            "global_demand_score",
+            "gold_demand_score",
+            "agri_demand_score",
+            "imf_food_yoy",
+        } <= monthly_cols
+        assert conn.execute("SELECT selic_meta FROM macro_panel_daily WHERE ref_date = '2025-01-02'").fetchone()[0] == 12.25
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "2"

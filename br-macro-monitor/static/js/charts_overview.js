@@ -22,6 +22,34 @@ document.addEventListener('DOMContentLoaded', async () => {
         ${BRMM.renderSparklineSvg(k.sparkline, pal.primary)}
       </div>`).join('');
 
+    // External Scores Strip
+    const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const extGrid = document.getElementById('ext-scores-band-grid');
+    const extScores = data.external_scores || [];
+    if (extGrid) {
+      const riskUpIds = new Set(['us_inflation_score', 'gold_demand_score']);
+      extGrid.innerHTML = extScores.map((s, idx) => {
+        const align = idx === 0 ? 'info-tip-left' : idx === extScores.length - 1 ? 'info-tip-right' : '';
+        const isRiskUp = riskUpIds.has(s.id);
+        const cls = s.value === null || s.value === undefined ? ''
+          : s.value >= 0.6 ? (isRiskUp ? 'sig-warn' : 'sig-ok')
+          : s.value <= -0.6 ? (isRiskUp ? 'sig-ok' : 'sig-err')
+          : '';
+        return `
+          <div class="kpi-card">
+            <div class="kpi-label-row">
+              <div class="kpi-label">${escHtml(s.label_pt)}</div>
+              <button type="button" class="info-tip ${align}" aria-label="Definição de ${escHtml(s.label_pt)}">i
+                <span class="info-tip-box">${escHtml(s.tooltip_pt)}</span>
+              </button>
+            </div>
+            <div class="kpi-value ${cls}">${BRMM.fmtNum(s.value, 2)}</div>
+            <div class="kpi-delta">${escHtml(s.reading)}${s.ref_month ? ` · ${escHtml(s.ref_month)}` : ''}</div>
+            ${BRMM.renderSparklineSvg(s.sparkline || [], pal.primary)}
+          </div>`;
+      }).join('');
+    }
+
     // Scenario Cards (252 DU)
     const scs = data.latest_scenarios || [];
     const scNames = ['pessimista', 'base', 'otimista'];
