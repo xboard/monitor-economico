@@ -241,6 +241,19 @@ def build_macro_panels(
         "corn_fut": "ZC=F",
         "coffee_fut": "KC=F",
         "sugar_fut": "SB=F",
+        "debb11": "DEBB11.SA",
+        "lfin11": "LFIN11.SA",
+        "kncr11": "KNCR11.SA",
+        "kdif11": "KDIF11.SA",
+        "juro11": "JURO11.SA",
+        "usdb11": "USDB11.SA",
+        "wrld11": "WRLD11.SA",
+        "nasd11": "NASD11.SA",
+        "divo11": "DIVO11.SA",
+        "ndiv11": "NDIV11.SA",
+        "ib5m11": "IB5M11.SA",
+        "gold11": "GOLD11.SA",
+        "hash11": "HASH11.SA",
     }
     for col, tk in mkt_map.items():
         _assign_ffill(col, mkt_piv, tk, limit=10)
@@ -528,6 +541,9 @@ def build_macro_panels(
         "gold_fut", "gld", "silver_fut", "copper_fut", "dbc", "dba",
         "soy_fut", "corn_fut", "coffee_fut", "sugar_fut",
         "gold_silver_ratio", "copper_gold_ratio",
+        "debb11", "lfin11", "kncr11", "kdif11", "juro11",
+        "usdb11", "wrld11", "nasd11", "divo11", "ndiv11",
+        "ib5m11", "gold11", "hash11",
     ]
     daily_out = daily_out[daily_cols]
 

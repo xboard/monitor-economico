@@ -60,24 +60,38 @@ def _sample_inputs() -> tuple[list[dict[str, object]], list[dict[str, object]], 
     return regra, ml, bvar
 
 
-def test_expected_eight_assets_present() -> None:
-    assert set(ASSET_TICKERS) == {
+def test_expected_eighteen_assets_present() -> None:
+    expected = {
         "LFTB11",
+        "LFIN11",
+        "DEBB11",
+        "KNCR11",
+        "KDIF11",
+        "JURO11",
+        "IRFM11",
         "B5P211",
         "IMAB11",
-        "BOVA11",
-        "SELIC",
-        "USD",
-        "NTNF11",
-        "NTFB11",
+        "IB5M11",
+        "DIVO11",
+        "NDIV11",
+        "USDB11",
+        "WRLD11",
+        "IVVB11",
+        "NASD11",
+        "GOLD11",
+        "HASH11",
     }
-    assert N_ASSETS == 8
+    removed = {"NTFB11", "NTNF11", "SELIC", "BOVA11", "USD"}
+    assert set(ASSET_TICKERS) == expected
+    assert not (set(ASSET_TICKERS) & removed)
+    assert N_ASSETS == 18
 
 
 def test_idzorek_boundary_limits() -> None:
     cov, _, _ = estimate_asset_covariance(pd.DataFrame())
+    assert cov.shape == (N_ASSETS, N_ASSETS)
     w_mkt = np.full(N_ASSETS, 1.0 / N_ASSETS, dtype=float)
-    q_views = np.array([0.11, 0.12, 0.16, 0.22, 0.13, 0.04, 0.15, 0.18], dtype=float)
+    q_views = np.linspace(0.08, 0.22, N_ASSETS, dtype=float)
     rf = 0.12
 
     low = solve_black_litterman_idzorek(cov, w_mkt, q_views, np.full(N_ASSETS, 0.001), rf)
@@ -90,13 +104,12 @@ def test_idzorek_boundary_limits() -> None:
 
 
 def test_target_semi_mad_respects_bounds_and_monotonicity() -> None:
-    ret_mat = np.array(
+    ret_mat = np.vstack(
         [
-            [0.12, 0.08, -0.02, -0.15, 0.13, 0.12, -0.01, -0.08],
-            [0.13, 0.11, 0.12, 0.08, 0.13, 0.02, 0.11, 0.14],
-            [0.12, 0.13, 0.22, 0.25, 0.11, -0.07, 0.19, 0.28],
-        ],
-        dtype=float,
+            np.array([0.12, 0.13, 0.11, 0.08, -0.02, -0.03, -0.04, 0.06, -0.06, -0.10, -0.14, -0.14, 0.12, -0.08, -0.09, -0.16, 0.14, -0.35]),
+            np.array([0.13, 0.13, 0.13, 0.13, 0.12, 0.12, 0.11, 0.12, 0.12, 0.13, 0.08, 0.08, 0.03, 0.09, 0.09, 0.11, 0.08, 0.14]),
+            np.array([0.12, 0.12, 0.12, 0.14, 0.18, 0.18, 0.16, 0.14, 0.22, 0.28, 0.24, 0.24, -0.06, 0.18, 0.19, 0.26, 0.04, 0.42]),
+        ]
     )
     probs = np.array([0.25, 0.55, 0.20], dtype=float)
 
@@ -126,7 +139,7 @@ def test_build_portfolio_analysis_and_strict_json(tmp_path: Path) -> None:
         monthly_df=monthly_df,
         daily_df=pd.DataFrame(),
     )
-    assert len(payload["assets"]) == 8
+    assert len(payload["assets"]) == 18
     assert set(payload["scenario_matrices"].keys()) == {"combinado", "regra", "ml_bvar"}
     assert len(payload["scenario_matrices"]["regra"]["rows"]) == 3
     assert len(payload["scenario_matrices"]["ml_bvar"]["rows"]) == 6
@@ -137,7 +150,7 @@ def test_build_portfolio_analysis_and_strict_json(tmp_path: Path) -> None:
         assert abs(sum(a["tsmad_pct"] for a in allocs) - 100.0) < 0.2
         assert abs(sum(a["bl_pct"] for a in allocs) - 100.0) < 0.2
         assert abs(sum(a["consenso_pct"] for a in allocs) - 100.0) < 0.2
-        assert len(cfg["asset_points"]) == 8
+        assert len(cfg["asset_points"]) == 18
         assert isinstance(cfg["frontier_degenerate"], bool)
 
     out_json = tmp_path / "portfolio.json"
@@ -152,6 +165,9 @@ def test_duration_pricing_sign_coherence() -> None:
         "ptax_0": 5.8,
         "bvsp_0": 125000.0,
         "dbgg_0": 78.0,
+        "us_rf_0": 0.04,
+        "y_pre_short_0": 0.132,
+        "y_pre_mid_0": 0.134,
         "y_pre_long_0": 0.135,
         "y_real_short_0": 0.068,
         "y_real_mid_0": 0.066,
@@ -165,11 +181,12 @@ def test_duration_pricing_sign_coherence() -> None:
         {"selic_meta": 15.5, "ipca_12m": 5.8, "ptax_venda": 6.4, "bvsp": 108000.0, "dbgg_pib": 82.0},
         cur,
     )
-    # Queda de juros favorece ativos longos; alta do dólar favorece USD
-    assert rally["NTFB11"] > stress["NTFB11"]
-    assert rally["NTNF11"] > stress["NTNF11"]
-    assert rally["BOVA11"] > stress["BOVA11"]
-    assert stress["USD"] > rally["USD"]
+    # Queda de juros favorece ativos longos; alta do dólar favorece USDB11 e GOLD11
+    assert rally["IB5M11"] > stress["IB5M11"]
+    assert rally["IRFM11"] > stress["IRFM11"]
+    assert rally["DIVO11"] > stress["DIVO11"]
+    assert stress["USDB11"] > rally["USDB11"]
+    assert stress["GOLD11"] > rally["GOLD11"]
 
 
 def test_six_month_backtest_data_structure_and_fallback() -> None:

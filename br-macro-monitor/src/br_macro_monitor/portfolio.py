@@ -32,101 +32,227 @@ class AssetSpec:
 
 
 PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
+    # Pós-fixado / Caixa
     AssetSpec(
         ticker="LFTB11",
         label_pt="ETF Tesouro Selic + NTN-B longa",
         asset_class="Pós-fixado",
-        mkt_weight=0.16,
+        mkt_weight=0.09,
         default_vol=0.018,
         duration_mod=0.85,
         convexity=20.0,
         annual_fee=0.0019,
         market_col="lftb11",
-        proxy_note="Série histórica LFTB11.SA; retorno modelado como ~90% Selic + ~10% NTN-B longa.",
+        proxy_note="Série LFTB11.SA; retorno modelado como ~90% Selic + ~10% NTN-B longa.",
+    ),
+    AssetSpec(
+        ticker="LFIN11",
+        label_pt="ETF Tesouro Selic + Letras Financeiras",
+        asset_class="Pós-fixado",
+        mkt_weight=0.08,
+        default_vol=0.010,
+        duration_mod=0.15,
+        convexity=0.5,
+        annual_fee=0.0020,
+        market_col="lfin11",
+        proxy_note="Série LFIN11.SA (fallback Selic); carrego CDI + spread LF bancário.",
+    ),
+    AssetSpec(
+        ticker="DEBB11",
+        label_pt="ETF Debêntures DI (crédito privado)",
+        asset_class="Pós-fixado",
+        mkt_weight=0.06,
+        default_vol=0.025,
+        duration_mod=0.35,
+        convexity=2.0,
+        annual_fee=0.0060,
+        market_col="debb11",
+        proxy_note="Série DEBB11.SA (fallback LFTB11/Selic); carrego CDI + spread crédito.",
+    ),
+    # Crédito / FII & FI-Infra
+    AssetSpec(
+        ticker="KNCR11",
+        label_pt="FII Kinea Rendimentos (CRI CDI+)",
+        asset_class="Crédito / FII",
+        mkt_weight=0.04,
+        default_vol=0.085,
+        duration_mod=0.40,
+        convexity=2.5,
+        annual_fee=0.0100,
+        market_col="kncr11",
+        proxy_note="Série KNCR11.SA (fallback LFTB11/Selic); CRI CDI+ com volatilidade de FII.",
+    ),
+    AssetSpec(
+        ticker="KDIF11",
+        label_pt="FI-Infra Kinea (Deb. incentivadas IPCA+)",
+        asset_class="Crédito / FII",
+        mkt_weight=0.03,
+        default_vol=0.105,
+        duration_mod=4.50,
+        convexity=26.0,
+        annual_fee=0.0100,
+        market_col="kdif11",
+        proxy_note="Série KDIF11.SA (fallback B5P211/IMA-B); IPCA+ com spread de infraestrutura.",
+    ),
+    AssetSpec(
+        ticker="JURO11",
+        label_pt="FI-Infra Sparta (Deb. incentivadas IPCA+)",
+        asset_class="Crédito / FII",
+        mkt_weight=0.03,
+        default_vol=0.110,
+        duration_mod=4.20,
+        convexity=24.0,
+        annual_fee=0.0100,
+        market_col="juro11",
+        proxy_note="Série JURO11.SA (fallback B5P211/IMA-B); IPCA+ com spread de infraestrutura.",
+    ),
+    # Prefixado & Inflação Soberana
+    AssetSpec(
+        ticker="IRFM11",
+        label_pt="ETF IRF-M (Prefixados Tesouro)",
+        asset_class="Prefixado",
+        mkt_weight=0.07,
+        default_vol=0.065,
+        duration_mod=2.80,
+        convexity=12.0,
+        annual_fee=0.0020,
+        market_col="irfm11",
+        proxy_note="Série IRFM11.SA; duration nominal intermediária (~2,8 anos).",
     ),
     AssetSpec(
         ticker="B5P211",
         label_pt="ETF IMA-B 5 P2 (IPCA+ curto)",
         asset_class="Inflação Curta",
-        mkt_weight=0.15,
+        mkt_weight=0.10,
         default_vol=0.038,
-        duration_mod=2.2,
+        duration_mod=2.20,
         convexity=7.0,
         annual_fee=0.0020,
         market_col="b5p211",
-        proxy_note="Série histórica B5P211.SA; duration real curta (~2,2 anos).",
+        proxy_note="Série B5P211.SA; duration real curta (~2,2 anos).",
     ),
     AssetSpec(
         ticker="IMAB11",
         label_pt="ETF IMA-B (IPCA+ completo)",
         asset_class="Inflação Longa",
-        mkt_weight=0.14,
+        mkt_weight=0.09,
         default_vol=0.095,
-        duration_mod=6.5,
+        duration_mod=6.50,
         convexity=60.0,
         annual_fee=0.0025,
         market_col="imab11",
-        proxy_note="Série histórica IMAB11.SA; duration real intermediária/longa (~6,5 anos).",
+        proxy_note="Série IMAB11.SA; duration real intermediária/longa (~6,5 anos).",
     ),
     AssetSpec(
-        ticker="BOVA11",
-        label_pt="ETF Ibovespa",
-        asset_class="Renda Variável",
-        mkt_weight=0.12,
-        default_vol=0.215,
+        ticker="IB5M11",
+        label_pt="ETF IMA-B 5+ (IPCA+ longo)",
+        asset_class="Inflação Longa",
+        mkt_weight=0.05,
+        default_vol=0.130,
+        duration_mod=9.20,
+        convexity=115.0,
+        annual_fee=0.0025,
+        market_col="ib5m11",
+        proxy_note="Série IB5M11.SA (fallback IMAB11×1,42); duration real longa (~9,2 anos).",
+    ),
+    # Renda Variável Brasil
+    AssetSpec(
+        ticker="DIVO11",
+        label_pt="ETF IDIV Dividendos Brasil",
+        asset_class="RV Brasil",
+        mkt_weight=0.06,
+        default_vol=0.185,
         duration_mod=0.0,
         convexity=0.0,
-        annual_fee=0.0010,
-        market_col="bova11",
-        proxy_note="Série histórica BOVA11.SA; acompanha projeção do Ibovespa (^BVSP).",
+        annual_fee=0.0050,
+        market_col="divo11",
+        proxy_note="Série DIVO11.SA (fallback BOVA11×0,90); menor beta e viés dividendos.",
     ),
     AssetSpec(
-        ticker="SELIC",
-        label_pt="Caixa / Tesouro Selic",
-        asset_class="Pós-fixado",
-        mkt_weight=0.18,
-        default_vol=0.008,
+        ticker="NDIV11",
+        label_pt="ETF Nu IDIV Dividendos",
+        asset_class="RV Brasil",
+        mkt_weight=0.04,
+        default_vol=0.185,
         duration_mod=0.0,
         convexity=0.0,
-        annual_fee=0.0,
-        market_col=None,
-        proxy_note="Taxa Selic média anualizada (sem risco de marcação a mercado).",
+        annual_fee=0.0050,
+        market_col="ndiv11",
+        proxy_note="Série NDIV11.SA (fallback DIVO11/BOVA11×0,88); réplica IDIV.",
     ),
+    # Câmbio & Renda Variável Global (BRL)
     AssetSpec(
-        ticker="USD",
-        label_pt="Dólar Spot (BRL/USD)",
+        ticker="USDB11",
+        label_pt="ETF Dólar (USDB11)",
         asset_class="Câmbio",
-        mkt_weight=0.08,
+        mkt_weight=0.05,
         default_vol=0.155,
         duration_mod=0.0,
         convexity=0.0,
-        annual_fee=0.0,
-        market_col="usdbrl_spot",
-        proxy_note="Série USDBRL=X / PTAX; retorno = variação cambial (sem carrego em T-Bill).",
-    ),
-    AssetSpec(
-        ticker="NTNF11",
-        label_pt="Proxy Prefixado Longo (NTN-F)",
-        asset_class="Prefixado",
-        mkt_weight=0.10,
-        default_vol=0.098,
-        duration_mod=4.5,
-        convexity=28.0,
         annual_fee=0.0020,
-        market_col="irfm11",
-        proxy_note="Proxy via duration/convexidade (~4,5a) sobre curva Prefixada; covariância via IRFM11 escalado.",
+        market_col="usdb11",
+        proxy_note="Série USDB11.SA (fallback USDBRL=X/PTAX); variação cambial + juro curto EUA.",
     ),
     AssetSpec(
-        ticker="NTFB11",
-        label_pt="Proxy NTN-B Longa (IPCA+)",
-        asset_class="Inflação Longa",
-        mkt_weight=0.07,
-        default_vol=0.145,
-        duration_mod=10.5,
-        convexity=140.0,
-        annual_fee=0.0025,
-        market_col="imab11",
-        proxy_note="Proxy de Tesouro IPCA+ longo (~10,5a) para NTFB11; covariância via IMAB11 ajustado por duration.",
+        ticker="WRLD11",
+        label_pt="ETF Ações Globais (VT em BRL)",
+        asset_class="RV Global",
+        mkt_weight=0.06,
+        default_vol=0.180,
+        duration_mod=0.0,
+        convexity=0.0,
+        annual_fee=0.0038,
+        market_col="wrld11",
+        proxy_note="Série WRLD11.SA (fallback IVVB11×0,92 / S&P+EZU em BRL).",
+    ),
+    AssetSpec(
+        ticker="IVVB11",
+        label_pt="ETF S&P 500 (BRL)",
+        asset_class="RV Global",
+        mkt_weight=0.06,
+        default_vol=0.185,
+        duration_mod=0.0,
+        convexity=0.0,
+        annual_fee=0.0023,
+        market_col="ivvb11",
+        proxy_note="Série IVVB11.SA (fallback S&P 500 em BRL); exposição EUA + câmbio.",
+    ),
+    AssetSpec(
+        ticker="NASD11",
+        label_pt="ETF Nasdaq-100 (BRL)",
+        asset_class="RV Global",
+        mkt_weight=0.03,
+        default_vol=0.245,
+        duration_mod=0.0,
+        convexity=0.0,
+        annual_fee=0.0030,
+        market_col="nasd11",
+        proxy_note="Série NASD11.SA (fallback IVVB11×1,25); growth/tech EUA + câmbio.",
+    ),
+    # Alternativos (BRL)
+    AssetSpec(
+        ticker="GOLD11",
+        label_pt="ETF Ouro (BRL)",
+        asset_class="Alternativos",
+        mkt_weight=0.04,
+        default_vol=0.195,
+        duration_mod=0.0,
+        convexity=0.0,
+        annual_fee=0.0030,
+        market_col="gold11",
+        proxy_note="Série GOLD11.SA (fallback GLD/GC=F em BRL); proteção real e câmbio.",
+    ),
+    AssetSpec(
+        ticker="HASH11",
+        label_pt="ETF Cripto NCI (BRL)",
+        asset_class="Alternativos",
+        mkt_weight=0.02,
+        default_vol=0.580,
+        duration_mod=0.0,
+        convexity=0.0,
+        annual_fee=0.0130,
+        market_col="hash11",
+        proxy_note="Série HASH11.SA; cesta cripto global em BRL (alta volatilidade).",
     ),
 )
 
@@ -136,21 +262,44 @@ N_ASSETS = len(PORTFOLIO_ASSETS)
 RISK_AVERSION_DELTA = 2.5
 BL_TAU = 0.05
 
+
+def _build_fallback_corr() -> np.ndarray:
+    """Matriz de correlação 18×18 garantidamente simétrica e PSD via modelo fatorial."""
+    # Fatores: [juros_br, credito_br, rv_br, fx_usd, rv_global, ouro, cripto]
+    loadings = np.array(
+        [
+            [0.50, 0.25, 0.10, -0.10, 0.05, 0.00, 0.00],  # LFTB11
+            [0.20, 0.45, 0.05, -0.05, 0.00, 0.00, 0.00],  # LFIN11
+            [0.22, 0.65, 0.10, -0.05, 0.05, 0.00, 0.00],  # DEBB11
+            [0.25, 0.60, 0.35, -0.15, 0.10, 0.00, 0.00],  # KNCR11
+            [0.72, 0.48, 0.30, -0.22, 0.10, 0.00, 0.00],  # KDIF11
+            [0.70, 0.50, 0.30, -0.22, 0.10, 0.00, 0.00],  # JURO11
+            [0.82, 0.15, 0.32, -0.28, 0.05, 0.00, 0.00],  # IRFM11
+            [0.82, 0.15, 0.25, -0.20, 0.05, 0.00, 0.00],  # B5P211
+            [0.92, 0.12, 0.34, -0.26, 0.08, 0.00, 0.00],  # IMAB11
+            [0.94, 0.10, 0.35, -0.28, 0.08, 0.00, 0.00],  # IB5M11
+            [0.35, 0.15, 0.88, -0.30, 0.25, 0.00, 0.05],  # DIVO11
+            [0.35, 0.15, 0.88, -0.30, 0.25, 0.00, 0.05],  # NDIV11
+            [-0.20, -0.05, -0.28, 0.90, -0.12, 0.10, 0.00],  # USDB11
+            [-0.10, 0.00, 0.15, 0.52, 0.80, 0.05, 0.20],  # WRLD11
+            [-0.10, 0.00, 0.14, 0.50, 0.82, 0.03, 0.22],  # IVVB11
+            [-0.08, 0.00, 0.12, 0.45, 0.84, 0.02, 0.28],  # NASD11
+            [0.02, 0.00, -0.08, 0.55, 0.05, 0.78, 0.10],  # GOLD11
+            [0.00, 0.00, 0.08, 0.20, 0.38, 0.12, 0.82],  # HASH11
+        ],
+        dtype=float,
+    )
+    gram = loadings @ loadings.T
+    norms = np.sqrt(np.maximum(np.diag(gram), 1e-8))
+    corr_raw = gram / np.outer(norms, norms)
+    # Mistura convexa garante diagonal = 1 e matriz estritamente positiva definida
+    corr = 0.88 * corr_raw + 0.12 * np.eye(len(loadings), dtype=float)
+    np.fill_diagonal(corr, 1.0)
+    return np.asarray(corr, dtype=float)
+
+
 # Correlação fallback (usada somente se a base local não tiver histórico suficiente de preços).
-_FALLBACK_CORR = np.array(
-    [
-        # LFTB  B5P2  IMAB  BOVA  SELC  USD   NTNF  NTFB
-        [1.00, 0.55, 0.45, 0.25, 0.30, -0.15, 0.40, 0.48],  # LFTB11
-        [0.55, 1.00, 0.86, 0.42, 0.15, -0.25, 0.72, 0.80],  # B5P211
-        [0.45, 0.86, 1.00, 0.52, 0.08, -0.32, 0.80, 0.96],  # IMAB11
-        [0.25, 0.42, 0.52, 1.00, 0.02, -0.42, 0.48, 0.49],  # BOVA11
-        [0.30, 0.15, 0.08, 0.02, 1.00, 0.00, 0.05, 0.06],  # SELIC
-        [-0.15, -0.25, -0.32, -0.42, 0.00, 1.00, -0.35, -0.32],  # USD
-        [0.40, 0.72, 0.80, 0.48, 0.05, -0.35, 1.00, 0.78],  # NTNF11
-        [0.48, 0.80, 0.96, 0.49, 0.06, -0.32, 0.78, 1.00],  # NTFB11
-    ],
-    dtype=float,
-)
+_FALLBACK_CORR = _build_fallback_corr()
 
 HIGHER_IS_PESSIMISTIC: dict[str, bool] = {
     "ipca_12m": True,
@@ -246,34 +395,67 @@ def estimate_asset_covariance(daily_df: pd.DataFrame) -> tuple[np.ndarray, int, 
         s = pd.to_numeric(monthly[col], errors="coerce")
         return s.pct_change(fill_method=None)
 
-    ret_dict: dict[str, pd.Series[Any]] = {}
-    ret_dict["LFTB11"] = _ret_col("lftb11")
-    ret_dict["B5P211"] = _ret_col("b5p211")
-    ret_dict["IMAB11"] = _ret_col("imab11")
+    empty_s = pd.Series(np.nan, index=monthly.index, dtype=float)
+    sel_m = (
+        ((1.0 + pd.to_numeric(monthly["selic_meta"], errors="coerce").ffill() / 100.0) ** (1.0 / 12.0)) - 1.0
+        if "selic_meta" in monthly.columns
+        else empty_s
+    )
+    imab_ret = _ret_col("imab11")
+    b5p2_ret = _ret_col("b5p211")
+    lftb_ret = _ret_col("lftb11")
+    irfm_ret = _ret_col("irfm11")
     bova_ret = _ret_col("bova11")
     if bova_ret.notna().sum() < 6 and "bvsp" in monthly.columns:
         bova_ret = _ret_col("bvsp")
-    ret_dict["BOVA11"] = bova_ret
-    if "selic_meta" in monthly.columns:
-        sel = pd.to_numeric(monthly["selic_meta"], errors="coerce").ffill()
-        ret_dict["SELIC"] = ((1.0 + sel / 100.0) ** (1.0 / 12.0)) - 1.0
-    else:
-        ret_dict["SELIC"] = pd.Series(np.nan, index=monthly.index, dtype=float)
     usd_ret = _ret_col("usdbrl_spot")
     if usd_ret.notna().sum() < 6 and "ptax_venda" in monthly.columns:
         usd_ret = _ret_col("ptax_venda")
-    ret_dict["USD"] = usd_ret
+    ivvb_ret = _ret_col("ivvb11")
+    sp500_ret = _ret_col("sp500")
+    ezu_ret = _ret_col("ezu")
+    gld_ret = _ret_col("gld")
+    if gld_ret.notna().sum() < 6:
+        gld_ret = _ret_col("gold_fut")
 
-    # Proxies de renda fixa escalados por duration quando não há ETF idêntico.
-    irfm_ret = _ret_col("irfm11")
-    imab_ret = ret_dict["IMAB11"]
-    if irfm_ret.notna().sum() >= 8:
-        ret_dict["NTNF11"] = irfm_ret * 1.45
-    elif imab_ret.notna().sum() >= 8:
-        ret_dict["NTNF11"] = imab_ret * 0.85
-    else:
-        ret_dict["NTNF11"] = pd.Series(np.nan, index=monthly.index, dtype=float)
-    ret_dict["NTFB11"] = imab_ret * 1.55 if imab_ret.notna().sum() >= 8 else pd.Series(np.nan, index=monthly.index, dtype=float)
+    def _pick(col: str, fallback: pd.Series[Any]) -> pd.Series[Any]:
+        s = _ret_col(col)
+        return s if s.notna().sum() >= 8 else fallback
+
+    def _brl_fx(r_usd: pd.Series[Any]) -> pd.Series[Any]:
+        if r_usd.notna().sum() >= 8 and usd_ret.notna().sum() >= 8:
+            return (1.0 + r_usd) * (1.0 + usd_ret) - 1.0
+        return empty_s
+
+    ivvb_fb = _brl_fx(sp500_ret)
+    wrld_usd = (
+        0.70 * sp500_ret + 0.30 * ezu_ret
+        if (sp500_ret.notna().sum() >= 8 and ezu_ret.notna().sum() >= 8)
+        else sp500_ret
+    )
+    divo_fb = bova_ret * 0.90 if bova_ret.notna().sum() >= 8 else empty_s
+    infra_fb = b5p2_ret * 1.15 if b5p2_ret.notna().sum() >= 8 else (imab_ret * 0.72 if imab_ret.notna().sum() >= 8 else empty_s)
+
+    ret_dict: dict[str, pd.Series[Any]] = {
+        "LFTB11": lftb_ret if lftb_ret.notna().sum() >= 8 else sel_m,
+        "LFIN11": _pick("lfin11", sel_m),
+        "DEBB11": _pick("debb11", lftb_ret if lftb_ret.notna().sum() >= 8 else sel_m),
+        "KNCR11": _pick("kncr11", lftb_ret if lftb_ret.notna().sum() >= 8 else sel_m),
+        "KDIF11": _pick("kdif11", infra_fb),
+        "JURO11": _pick("juro11", infra_fb),
+        "IRFM11": irfm_ret if irfm_ret.notna().sum() >= 8 else (imab_ret * 0.65 if imab_ret.notna().sum() >= 8 else empty_s),
+        "B5P211": b5p2_ret if b5p2_ret.notna().sum() >= 8 else (imab_ret * 0.45 if imab_ret.notna().sum() >= 8 else empty_s),
+        "IMAB11": imab_ret,
+        "IB5M11": _pick("ib5m11", imab_ret * 1.42 if imab_ret.notna().sum() >= 8 else empty_s),
+        "DIVO11": _pick("divo11", divo_fb),
+        "NDIV11": _pick("ndiv11", _pick("divo11", divo_fb)),
+        "USDB11": _pick("usdb11", usd_ret),
+        "WRLD11": _pick("wrld11", ivvb_ret * 0.92 if ivvb_ret.notna().sum() >= 8 else _brl_fx(wrld_usd)),
+        "IVVB11": ivvb_ret if ivvb_ret.notna().sum() >= 8 else ivvb_fb,
+        "NASD11": _pick("nasd11", ivvb_ret * 1.25 if ivvb_ret.notna().sum() >= 8 else ivvb_fb * 1.25),
+        "GOLD11": _pick("gold11", _brl_fx(gld_ret)),
+        "HASH11": _pick("hash11", empty_s),
+    }
 
     ret_df = pd.DataFrame(ret_dict, columns=list(ASSET_TICKERS))
     obs_counts = ret_df.notna().sum()
@@ -319,6 +501,9 @@ def _extract_current_state(
         "ptax_0": 5.5,
         "bvsp_0": 125000.0,
         "dbgg_0": 78.0,
+        "us_rf_0": 0.04,
+        "y_pre_short_0": 0.130,
+        "y_pre_mid_0": 0.131,
         "y_pre_long_0": 0.132,
         "y_real_short_0": 0.068,
         "y_real_mid_0": 0.066,
@@ -337,6 +522,10 @@ def _extract_current_state(
         state["selic_0"] = _safe_float(last_d.get("selic_meta"), state["selic_0"])
         state["ptax_0"] = _safe_float(last_d.get("ptax_venda"), state["ptax_0"])
         state["bvsp_0"] = _safe_float(last_d.get("bvsp"), state["bvsp_0"])
+        ff_raw = _safe_float(last_d.get("fedfunds"), float("nan"))
+        if math.isfinite(ff_raw):
+            state["us_rf_0"] = float(np.clip(ff_raw / 100.0, 0.005, 0.08))
+        tp_short = last_d.get("tesouro_pre_short")
         tp_long = last_d.get("tesouro_pre_long")
         ti_short = last_d.get("tesouro_ipca_short")
         ti_long = last_d.get("tesouro_ipca_long")
@@ -344,6 +533,11 @@ def _extract_current_state(
             state["y_pre_long_0"] = _safe_float(tp_long, 13.2) / 100.0
         else:
             state["y_pre_long_0"] = (state["selic_0"] + 0.5) / 100.0
+        if tp_short is not None and math.isfinite(_safe_float(tp_short, float("nan"))):
+            state["y_pre_short_0"] = _safe_float(tp_short, 13.0) / 100.0
+        else:
+            state["y_pre_short_0"] = (state["selic_0"] + 0.15) / 100.0
+        state["y_pre_mid_0"] = 0.45 * state["y_pre_short_0"] + 0.55 * state["y_pre_long_0"]
         if ti_short is not None and math.isfinite(_safe_float(ti_short, float("nan"))):
             state["y_real_short_0"] = _safe_float(ti_short, 6.8) / 100.0
         if ti_long is not None and math.isfinite(_safe_float(ti_long, float("nan"))):
@@ -365,7 +559,9 @@ def _extract_current_state(
                 pre = td_df[td_df["bond_type"].str.startswith("Tesouro Prefixado")]
                 ipca_b = td_df[td_df["bond_type"].str.startswith("Tesouro IPCA+")]
                 if not pre.empty:
+                    state["y_pre_short_0"] = _safe_float(pre["sell_rate"].min(), 13.0) / 100.0
                     state["y_pre_long_0"] = _safe_float(pre["sell_rate"].max(), 13.2) / 100.0
+                    state["y_pre_mid_0"] = 0.45 * state["y_pre_short_0"] + 0.55 * state["y_pre_long_0"]
                 if not ipca_b.empty:
                     state["y_real_short_0"] = _safe_float(ipca_b["sell_rate"].min(), 6.8) / 100.0
                     state["y_real_long_0"] = _safe_float(ipca_b["sell_rate"].max(), 6.5) / 100.0
@@ -391,12 +587,13 @@ def project_asset_returns(
     macro_target: dict[str, float],
     cur: dict[str, float],
 ) -> dict[str, float]:
-    """Projeta retorno total em 252 DU para os 8 ativos a partir de um cenário macro."""
+    """Projeta retorno total em 252 DU para os 18 ativos a partir de um cenário macro."""
     selic_0 = cur["selic_0"]
     ipca_0 = cur["ipca_0"]
     ptax_0 = max(cur["ptax_0"], 0.1)
     bvsp_0 = max(cur["bvsp_0"], 1.0)
     dbgg_0 = cur["dbgg_0"]
+    us_rf = float(np.clip(cur.get("us_rf_0", 0.04), 0.005, 0.08))
 
     selic_t = _safe_float(macro_target.get("selic_meta"), selic_0)
     ipca_t = _safe_float(macro_target.get("ipca_12m"), ipca_0)
@@ -410,32 +607,73 @@ def project_asset_returns(
     d_ipca = (ipca_t - ipca_0) / 100.0
     d_dbgg_clipped = float(np.clip(dbgg_t - dbgg_0, -5.0, 6.0))
 
+    r_selic = float(np.clip(selic_avg, 0.0, 0.35))
+    r_fx = float(np.clip((ptax_t / ptax_0) - 1.0, -0.55, 0.85))
+    r_bvsp = float(np.clip((bvsp_t / bvsp_0) - 1.0, -0.60, 0.85))
+
+    # Proxy causal de abertura/fechamento de spread de crédito e aversão a risco no cenário
+    d_credit = float(np.clip(0.35 * d_dbgg_clipped + 0.25 * (d_selic * 100.0) - 0.10 * (r_bvsp * 10.0), -1.8, 3.0))
+    d_risk_global = float(np.clip(0.22 * (d_selic * 100.0) + 0.18 * (d_ipca * 100.0) - 0.18 * (r_bvsp * 10.0), -2.0, 3.0))
+
     # Choques na curva de juros (nominal e real) com impulso de prêmio fiscal
-    dy_pre = 0.55 * d_selic + 0.25 * d_ipca + 0.0008 * d_dbgg_clipped
+    dy_pre_m = 0.50 * d_selic + 0.20 * d_ipca + 0.0006 * d_dbgg_clipped
     dy_real_s = 0.30 * (d_selic - 0.50 * d_ipca) + 0.0005 * d_dbgg_clipped
     dy_real_m = 0.40 * (d_selic - 0.50 * d_ipca) + 0.0008 * d_dbgg_clipped
     dy_real_l = 0.45 * (d_selic - 0.50 * d_ipca) + 0.0010 * d_dbgg_clipped
 
-    r_selic = float(np.clip(selic_avg, 0.0, 0.35))
-    r_usd = float(np.clip((ptax_t / ptax_0) - 1.0, -0.55, 0.85))
-    r_bova = float(np.clip((bvsp_t / bvsp_0) - 1.0 - 0.0010, -0.60, 0.85))
-
-    r_b5p2 = _duration_bond_return(cur["y_real_short_0"], dy_real_s, 2.2, 7.0, ipca_exp, 0.0020)
-    r_imab = _duration_bond_return(cur["y_real_mid_0"], dy_real_m, 6.5, 60.0, ipca_exp, 0.0025)
-    r_ntfb = _duration_bond_return(cur["y_real_long_0"], dy_real_l, 10.5, 140.0, ipca_exp, 0.0025)
-    r_ntnf = _duration_bond_return(cur["y_pre_long_0"], dy_pre, 4.5, 28.0, 0.0, 0.0020)
+    # Pós-fixado e crédito privado CDI+
     ntnb_ultra = _duration_bond_return(cur["y_real_long_0"], dy_real_l, 8.5, 95.0, ipca_exp, 0.0)
     r_lftb = float(np.clip(0.90 * r_selic + 0.10 * ntnb_ultra - 0.0019, -0.15, 0.45))
+    r_lfin = float(np.clip(r_selic + 0.0055 - 0.0030 * d_credit - 0.0020, -0.10, 0.40))
+    r_debb = float(np.clip(r_selic + 0.0110 - 0.0075 * d_credit - 0.0060, -0.18, 0.45))
+    r_kncr = float(np.clip(r_selic + 0.0200 - 0.0160 * d_credit - 0.0100, -0.25, 0.45))
+
+    # Prefixado, inflação soberana e FI-Infra IPCA+
+    y_pre_m = cur.get("y_pre_mid_0", cur["y_pre_long_0"])
+    r_irfm = _duration_bond_return(y_pre_m, dy_pre_m, 2.8, 12.0, 0.0, 0.0020)
+    r_b5p2 = _duration_bond_return(cur["y_real_short_0"], dy_real_s, 2.2, 7.0, ipca_exp, 0.0020)
+    r_imab = _duration_bond_return(cur["y_real_mid_0"], dy_real_m, 6.5, 60.0, ipca_exp, 0.0025)
+    r_ib5m = _duration_bond_return(cur["y_real_long_0"], dy_real_l, 9.2, 115.0, ipca_exp, 0.0025)
+    r_kdif = _duration_bond_return(cur["y_real_mid_0"] + 0.012, dy_real_m + 0.0035 * d_credit, 4.5, 26.0, ipca_exp, 0.0100)
+    r_juro = _duration_bond_return(cur["y_real_mid_0"] + 0.013, dy_real_m + 0.0040 * d_credit, 4.2, 24.0, ipca_exp, 0.0100)
+
+    # Renda variável Brasil (dividendos: menor beta ao Ibovespa + carrego defensivo)
+    r_divo = float(np.clip(0.88 * r_bvsp + 0.012 - 0.0050, -0.55, 0.85))
+    r_ndiv = float(np.clip(0.86 * r_bvsp + 0.010 - 0.0050, -0.55, 0.85))
+
+    # Câmbio, renda variável global e alternativos (todos precificados em BRL)
+    r_usdb = float(np.clip((1.0 + r_fx) * (1.0 + us_rf) - 1.0 - 0.0020, -0.55, 0.85))
+    r_us_eq_usd = float(np.clip(0.080 - 0.042 * d_risk_global, -0.35, 0.45))
+    r_wrld_usd = float(np.clip(0.075 - 0.038 * d_risk_global, -0.35, 0.42))
+    r_nasd_usd = float(np.clip(0.100 - 0.062 * d_risk_global, -0.45, 0.60))
+    r_gold_usd = float(np.clip(0.055 + 0.020 * max(0.0, d_risk_global) + 0.006 * (d_ipca * 100.0), -0.25, 0.45))
+    r_hash_usd = float(np.clip(0.140 - 0.110 * d_risk_global + 0.18 * r_bvsp, -0.65, 0.95))
+
+    r_wrld = float(np.clip((1.0 + r_fx) * (1.0 + r_wrld_usd) - 1.0 - 0.0038, -0.55, 0.85))
+    r_ivvb = float(np.clip((1.0 + r_fx) * (1.0 + r_us_eq_usd) - 1.0 - 0.0023, -0.55, 0.85))
+    r_nasd = float(np.clip((1.0 + r_fx) * (1.0 + r_nasd_usd) - 1.0 - 0.0030, -0.60, 0.95))
+    r_gold = float(np.clip((1.0 + r_fx) * (1.0 + r_gold_usd) - 1.0 - 0.0030, -0.45, 0.85))
+    r_hash = float(np.clip((1.0 + r_fx) * (1.0 + r_hash_usd) - 1.0 - 0.0130, -0.75, 1.35))
 
     return {
         "LFTB11": r_lftb,
+        "LFIN11": r_lfin,
+        "DEBB11": r_debb,
+        "KNCR11": r_kncr,
+        "KDIF11": r_kdif,
+        "JURO11": r_juro,
+        "IRFM11": r_irfm,
         "B5P211": r_b5p2,
         "IMAB11": r_imab,
-        "BOVA11": r_bova,
-        "SELIC": r_selic,
-        "USD": r_usd,
-        "NTNF11": r_ntnf,
-        "NTFB11": r_ntfb,
+        "IB5M11": r_ib5m,
+        "DIVO11": r_divo,
+        "NDIV11": r_ndiv,
+        "USDB11": r_usdb,
+        "WRLD11": r_wrld,
+        "IVVB11": r_ivvb,
+        "NASD11": r_nasd,
+        "GOLD11": r_gold,
+        "HASH11": r_hash,
     }
 
 
@@ -759,7 +997,7 @@ def _portfolio_stats(
 
 
 def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
-    """Extrai série diária e retornos mensais (últimos 6 meses) dos 8 ativos + benchmark CDI/SELIC."""
+    """Extrai série diária e retornos mensais (últimos 6 meses) dos 18 ativos + benchmark CDI/SELIC."""
     if daily_df.empty or "ref_date" not in daily_df.columns:
         return {"available": False, "reason": "Sem histórico diário suficiente."}
 
@@ -817,15 +1055,65 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     r_bvsp, n_bvsp = _pct("bvsp")
     r_usd, n_usd = _pct("usdbrl_spot")
     r_ptax, n_ptax = _pct("ptax_venda")
-    r_irfm, n_irfm = _pct("irfm11")
+    _, n_ivvb = _pct("ivvb11")
+    r_sp500, n_sp500 = _pct("sp500")
+    r_ezu, n_ezu = _pct("ezu")
+    r_gld, n_gld = _pct("gld")
+    r_gcf, n_gcf = _pct("gold_fut")
+
+    zeros = pd.Series(0.0, index=sub.index, dtype=float)
+    fx_daily = r_usd.fillna(0.0) if n_usd >= 10 else (r_ptax.fillna(0.0) if n_ptax >= 10 else zeros)
+    eq_br_fb = r_bova.fillna(0.0) if n_bova >= 10 else (r_bvsp.fillna(0.0) if n_bvsp >= 10 else zeros)
+    eq_br_lbl = "BOVA11×0,90" if n_bova >= 10 else ("^BVSP×0,90" if n_bvsp >= 10 else "indisponível")
+
+    def _assign(tk: str, col: str, fb: pd.Series[Any], fb_lbl: str) -> None:
+        r_s, n_s = _pct(col)
+        if n_s >= 10:
+            asset_returns[tk] = r_s.fillna(0.0)
+            asset_sources[tk] = f"real ({tk}.SA)"
+        else:
+            asset_returns[tk] = fb
+            asset_sources[tk] = fb_lbl
 
     if n_lftb >= 10:
         asset_returns["LFTB11"] = r_lftb.fillna(selic_daily)
         asset_sources["LFTB11"] = "real (LFTB11.SA)"
     else:
-        imab_fb = r_imab.fillna(0.0) if n_imab >= 10 else pd.Series(0.0, index=sub.index)
+        imab_fb = r_imab.fillna(0.0) if n_imab >= 10 else zeros
         asset_returns["LFTB11"] = 0.90 * selic_daily + 0.10 * imab_fb
         asset_sources["LFTB11"] = "proxy (90% Selic + 10% IMA-B)"
+
+    _assign("LFIN11", "lfin11", selic_daily, "fallback (Selic)")
+    _assign(
+        "DEBB11",
+        "debb11",
+        asset_returns["LFTB11"] if n_lftb >= 10 else selic_daily,
+        "proxy (LFTB11)" if n_lftb >= 10 else "fallback (Selic)",
+    )
+    _assign(
+        "KNCR11",
+        "kncr11",
+        asset_returns["LFTB11"] if n_lftb >= 10 else selic_daily,
+        "proxy (LFTB11)" if n_lftb >= 10 else "fallback (Selic)",
+    )
+
+    infra_fb = (
+        r_b5p2.fillna(0.0) * 1.15 if n_b5p2 >= 10
+        else (r_imab.fillna(0.0) * 0.72 if n_imab >= 10 else selic_daily)
+    )
+    infra_lbl = (
+        "proxy (B5P211×1,15)" if n_b5p2 >= 10
+        else ("proxy (IMA-B×0,72)" if n_imab >= 10 else "fallback (Selic)")
+    )
+    _assign("KDIF11", "kdif11", infra_fb, infra_lbl)
+    _assign("JURO11", "juro11", infra_fb, infra_lbl)
+
+    _assign(
+        "IRFM11",
+        "irfm11",
+        r_imab.fillna(0.0) * 0.65 if n_imab >= 10 else selic_daily,
+        "proxy (IMA-B×0,65)" if n_imab >= 10 else "fallback (Selic)",
+    )
 
     if n_b5p2 >= 10:
         asset_returns["B5P211"] = r_b5p2.fillna(0.0)
@@ -837,52 +1125,62 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
         asset_returns["B5P211"] = selic_daily
         asset_sources["B5P211"] = "fallback (Selic)"
 
-    if n_imab >= 10:
-        asset_returns["IMAB11"] = r_imab.fillna(0.0)
-        asset_sources["IMAB11"] = "real (IMAB11.SA)"
-    else:
-        asset_returns["IMAB11"] = selic_daily
-        asset_sources["IMAB11"] = "fallback (Selic)"
+    _assign("IMAB11", "imab11", selic_daily, "fallback (Selic)")
+    _assign(
+        "IB5M11",
+        "ib5m11",
+        r_imab.fillna(0.0) * 1.42 if n_imab >= 10 else selic_daily,
+        "proxy (IMA-B×1,42)" if n_imab >= 10 else "fallback (Selic)",
+    )
 
-    if n_bova >= 10:
-        asset_returns["BOVA11"] = r_bova.fillna(0.0)
-        asset_sources["BOVA11"] = "real (BOVA11.SA)"
-    elif n_bvsp >= 10:
-        asset_returns["BOVA11"] = r_bvsp.fillna(0.0)
-        asset_sources["BOVA11"] = "proxy (^BVSP)"
-    else:
-        asset_returns["BOVA11"] = pd.Series(0.0, index=sub.index, dtype=float)
-        asset_sources["BOVA11"] = "indisponível"
+    _assign("DIVO11", "divo11", eq_br_fb * 0.90, f"proxy ({eq_br_lbl})" if eq_br_lbl != "indisponível" else "indisponível")
+    _assign("NDIV11", "ndiv11", asset_returns["DIVO11"], "proxy (DIVO11/BR)" if eq_br_lbl != "indisponível" else "indisponível")
 
-    asset_returns["SELIC"] = selic_daily
-    asset_sources["SELIC"] = "real (Selic Meta)" if n_selic_rate >= 10 else "fallback (taxa ref.)"
+    _assign(
+        "USDB11",
+        "usdb11",
+        fx_daily,
+        "proxy (USDBRL=X)" if n_usd >= 10 else ("proxy (PTAX)" if n_ptax >= 10 else "indisponível"),
+    )
 
-    if n_usd >= 10:
-        asset_returns["USD"] = r_usd.fillna(0.0)
-        asset_sources["USD"] = "real (USDBRL=X)"
-    elif n_ptax >= 10:
-        asset_returns["USD"] = r_ptax.fillna(0.0)
-        asset_sources["USD"] = "proxy (PTAX)"
-    else:
-        asset_returns["USD"] = pd.Series(0.0, index=sub.index, dtype=float)
-        asset_sources["USD"] = "indisponível"
+    ivvb_fb = (
+        (1.0 + r_sp500.fillna(0.0)) * (1.0 + fx_daily) - 1.0 if n_sp500 >= 10
+        else zeros
+    )
+    _assign("IVVB11", "ivvb11", ivvb_fb, "proxy (^GSPC em BRL)" if n_sp500 >= 10 else "indisponível")
 
-    if n_irfm >= 10:
-        asset_returns["NTNF11"] = r_irfm.fillna(0.0) * 1.45
-        asset_sources["NTNF11"] = "proxy (IRFM11 × 1,45)"
-    elif n_imab >= 10:
-        asset_returns["NTNF11"] = r_imab.fillna(0.0) * 0.85
-        asset_sources["NTNF11"] = "proxy (IMA-B × 0,85)"
-    else:
-        asset_returns["NTNF11"] = selic_daily
-        asset_sources["NTNF11"] = "fallback (Selic)"
+    wrld_fb = (
+        asset_returns["IVVB11"] * 0.92 if n_ivvb >= 10
+        else (
+            (1.0 + 0.70 * r_sp500.fillna(0.0) + 0.30 * r_ezu.fillna(0.0)) * (1.0 + fx_daily) - 1.0
+            if (n_sp500 >= 10 and n_ezu >= 10)
+            else ivvb_fb
+        )
+    )
+    _assign(
+        "WRLD11",
+        "wrld11",
+        wrld_fb,
+        "proxy (IVVB11×0,92)" if n_ivvb >= 10 else ("proxy (S&P+EZU BRL)" if n_sp500 >= 10 else "indisponível"),
+    )
+    _assign(
+        "NASD11",
+        "nasd11",
+        asset_returns["IVVB11"] * 1.25,
+        "proxy (IVVB11×1,25)" if (n_ivvb >= 10 or n_sp500 >= 10) else "indisponível",
+    )
 
-    if n_imab >= 10:
-        asset_returns["NTFB11"] = r_imab.fillna(0.0) * 1.55
-        asset_sources["NTFB11"] = "proxy (IMA-B × 1,55)"
-    else:
-        asset_returns["NTFB11"] = selic_daily
-        asset_sources["NTFB11"] = "fallback (Selic)"
+    gold_brl_fb = (
+        (1.0 + r_gld.fillna(0.0)) * (1.0 + fx_daily) - 1.0 if n_gld >= 10
+        else ((1.0 + r_gcf.fillna(0.0)) * (1.0 + fx_daily) - 1.0 if n_gcf >= 10 else zeros)
+    )
+    _assign(
+        "GOLD11",
+        "gold11",
+        gold_brl_fb,
+        "proxy (GLD em BRL)" if n_gld >= 10 else ("proxy (GC=F em BRL)" if n_gcf >= 10 else "indisponível"),
+    )
+    _assign("HASH11", "hash11", zeros, "indisponível (aguarda coleta)")
 
     ret_df = pd.DataFrame(asset_returns, index=sub.index)
     ret_df["__BENCH__"] = bench_series
@@ -934,7 +1232,7 @@ def build_portfolio_analysis(
     monthly_df: pd.DataFrame,
     daily_df: pd.DataFrame,
 ) -> dict[str, Any]:
-    """Calcula cenários de retorno dos 8 ativos e otimizações pré-computadas para o site estático."""
+    """Calcula cenários de retorno dos 18 ativos e otimizações pré-computadas para o site estático."""
     cur = _extract_current_state(conn, monthly_df, daily_df)
     cov, cov_n_obs, cov_method = estimate_asset_covariance(daily_df)
     vols = np.sqrt(np.maximum(np.diag(cov), 1e-8))

@@ -86,7 +86,7 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>Composição por Classe de Ativo — Consenso 50/50</h2>
-        <button type="button" class="info-tip" aria-label="Sobre composição por classe">i<span class="info-tip-box">Agrupa os pesos da carteira <strong>Consenso (50/50)</strong> por classe de risco: Pós-fixado (LFTB11 + SELIC), Inflação Curta (B5P211), Inflação Longa (IMAB11 + NTFB11), Prefixado (NTNF11), Renda Variável (BOVA11) e Câmbio (USD).</span></button>
+        <button type="button" class="info-tip" aria-label="Sobre composição por classe">i<span class="info-tip-box">Agrupa os pesos da carteira <strong>Consenso (50/50)</strong> por classe de risco: Pós-fixado (LFTB11, LFIN11, DEBB11), Crédito / FII (KNCR11, KDIF11, JURO11), Prefixado (IRFM11), Inflação Curta (B5P211), Inflação Longa (IMAB11, IB5M11), RV Brasil (DIVO11, NDIV11), Câmbio (USDB11), RV Global (WRLD11, IVVB11, NASD11) e Alternativos (GOLD11, HASH11).</span></button>
       </div>
       <span class="panel-sub">Soma das classes no portfólio combinado</span>
     </div>
@@ -119,7 +119,7 @@
   <div class="panel-head">
     <div class="panel-title-row">
       <h2>Rentabilidade Esperada por Cenário &amp; Modelo (252 DU, % a.a.)</h2>
-      <button type="button" class="info-tip" aria-label="Sobre retornos por cenário">i<span class="info-tip-box">Mostra o retorno total projetado em 252 DU para cada papel em cada cenário macro (Regra Pess./Base/Otim., ML Ridge central e caudas 80%, e BVAR central e caudas 80%), usando carrego + <em>duration/convexidade</em> para renda fixa e variação direta para BOVA11/USD.</span></button>
+      <button type="button" class="info-tip" aria-label="Sobre retornos por cenário">i<span class="info-tip-box">Mostra o retorno total projetado em 252 DU para cada papel em cada cenário macro (Regra Pess./Base/Otim., ML Ridge central e caudas 80%, e BVAR central e caudas 80%), combinando carrego + <em>duration/convexidade</em> para renda fixa/crédito, beta de dividendos para RV Brasil e câmbio + prêmio de risco global para ativos internacionais e alternativos.</span></button>
     </div>
     <button id="pf-scen-export" class="btn-secondary" type="button">Exportar CSV</button>
   </div>
@@ -130,8 +130,8 @@
 <section class="panel" id="pf-return-matrix-section">
   <div class="panel-head">
     <div class="panel-title-row">
-      <h2>Matriz de Retornos <em>R</em> — Etapa 2 (Cenários × 8 Ativos, % em 252 DU)</h2>
-      <button type="button" class="info-tip" aria-label="Sobre a matriz de retornos da etapa 2">i<span class="info-tip-box">Exibe exatamente a matriz <strong>R<sub>s,i</sub></strong> usada pelo Target Semi-MAD (linhas = cenários ativos para a fonte selecionada; colunas = os 8 ativos) com as probabilidades <strong>π<sub>s</sub></strong> e a linha final <strong>μ = πᵀR</strong>. Valores em vermelho ficam <strong>abaixo do alvo τ</strong> e geram a penalidade <code>d<sub>s</sub> = τ − R<sub>s,i</sub></code>.</span></button>
+      <h2>Matriz de Retornos <em>R</em> — Etapa 2 (Cenários × 18 Ativos, % em 252 DU)</h2>
+      <button type="button" class="info-tip" aria-label="Sobre a matriz de retornos da etapa 2">i<span class="info-tip-box">Exibe exatamente a matriz <strong>R<sub>s,i</sub></strong> usada pelo Target Semi-MAD (linhas = cenários ativos para a fonte selecionada; colunas = os 18 ativos) com as probabilidades <strong>π<sub>s</sub></strong> e a linha final <strong>μ = πᵀR</strong>. Valores em vermelho ficam <strong>abaixo do alvo τ</strong> e geram a penalidade <code>d<sub>s</sub> = τ − R<sub>s,i</sub></code>.</span></button>
     </div>
     <button id="pf-ret-matrix-export" class="btn-secondary" type="button">Exportar CSV</button>
   </div>
@@ -209,6 +209,6 @@
 
 <section class="panel prose-panel">
   <h2>Nota sobre Proxies e Uso Educacional</h2>
-  <p>As projeções combinam os <strong>3 cenários do modelo por Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> no horizonte de 252 DU. Como <strong>NTNF11</strong> e <strong>NTFB11</strong> não possuem ETFs idênticos na coleta diária, seus retornos e riscos usam proxies transparentes de <em>duration</em> modificada/convexidade sobre a curva do Tesouro Direto e ETFs correlatos (<code>IRFM11</code> e <code>IMAB11</code>). Todo conteúdo tem caráter estritamente educacional e não constitui recomendação individualizada de investimento.</p>
+  <p>As projeções combinam os <strong>3 cenários do modelo por Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> no horizonte de 252 DU. Quando algum ETF/FII/FI-Infra adicionado recentemente ainda não possui histórico suficiente na coleta diária local, seus retornos e riscos usam proxies transparentes documentadas em cada linha (e no rodapé do backtest) até que o workflow colete o histórico completo via <code>yfinance</code>. O benchmark de comparação permanece sendo <strong>CDI/SELIC</strong>. Todo conteúdo tem caráter estritamente educacional e não constitui recomendação individualizada de investimento.</p>
 </section>
 {% endblock %}

@@ -60,7 +60,26 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
 
         daily_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(macro_panel_daily)").fetchall()}
         monthly_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(macro_panel_monthly)").fetchall()}
-        assert {"dfii10", "gold_fut", "copper_fut", "gold_silver_ratio", "copper_gold_ratio"} <= daily_cols
+        assert {
+            "dfii10",
+            "gold_fut",
+            "copper_fut",
+            "gold_silver_ratio",
+            "copper_gold_ratio",
+            "debb11",
+            "lfin11",
+            "kncr11",
+            "kdif11",
+            "juro11",
+            "usdb11",
+            "wrld11",
+            "nasd11",
+            "divo11",
+            "ndiv11",
+            "ib5m11",
+            "gold11",
+            "hash11",
+        } <= daily_cols
         assert {
             "us_growth_score",
             "us_inflation_score",
@@ -70,4 +89,4 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "imf_food_yoy",
         } <= monthly_cols
         assert conn.execute("SELECT selic_meta FROM macro_panel_daily WHERE ref_date = '2025-01-02'").fetchone()[0] == 12.25
-        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "2"
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "3"

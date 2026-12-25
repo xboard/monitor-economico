@@ -50,7 +50,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const allocTable = BRMM.createInteractiveTable('pf-alloc-table', {
       rows: [],
-      pageSize: 12,
+      pageSize: 20,
       exportBtnId: 'pf-alloc-export',
       csvName: 'portfolio_alocacao_otima.csv',
       columns: [
@@ -72,7 +72,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     BRMM.createInteractiveTable('pf-scen-table', {
       rows: assetScenarios,
-      pageSize: 12,
+      pageSize: 20,
       exportBtnId: 'pf-scen-export',
       csvName: 'portfolio_retornos_cenarios_252du.csv',
       columns: [
@@ -99,7 +99,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
     let activeTauForMatrix = 0;
     const retMatrixTickers = (data.assets || []).map((a) => a.ticker);
-    const fallbackTickers = ['LFTB11', 'B5P211', 'IMAB11', 'BOVA11', 'SELIC', 'USD', 'NTNF11', 'NTFB11'];
+    const fallbackTickers = [
+      'LFTB11', 'LFIN11', 'DEBB11', 'KNCR11', 'KDIF11', 'JURO11',
+      'IRFM11', 'B5P211', 'IMAB11', 'IB5M11', 'DIVO11', 'NDIV11',
+      'USDB11', 'WRLD11', 'IVVB11', 'NASD11', 'GOLD11', 'HASH11',
+    ];
     const matrixTickers = retMatrixTickers.length ? retMatrixTickers : fallbackTickers;
     const retMatrixTable = BRMM.createInteractiveTable('pf-ret-matrix-table', {
       rows: [],
@@ -366,9 +370,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             return `${yLabels[par.value[1]]}<br/><strong>${tickers[par.value[0]]}</strong>: <strong>${BRMM.fmtPct(val, 2)}</strong>${flag}`;
           },
         },
-        grid: { left: 215, right: 20, top: 18, bottom: 44 },
-        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, fontWeight: 600 } },
-        yAxis: { type: 'category', data: yLabels, axisLabel: { color: p.muted, fontSize: 11 } },
+        grid: { left: 215, right: 20, top: 18, bottom: 56 },
+        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, fontWeight: 600, fontSize: 10, rotate: tickers.length > 10 ? 35 : 0, interval: 0 } },
+        yAxis: { type: 'category', data: yLabels, axisLabel: { color: p.muted, fontSize: 10.5 } },
         visualMap: {
           min: minVal - vSpan * 0.05,
           max: maxVal + vSpan * 0.05,
@@ -378,8 +382,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         series: [{
           type: 'heatmap',
           data: heatData,
-          label: { show: true, formatter: (par) => `${BRMM.fmtNum(par.value[2], 1)}%`, fontSize: 10.5, color: p.text },
-          itemStyle: { borderColor: p.dark ? '#0b1120' : '#ffffff', borderWidth: 1.5 },
+          label: { show: tickers.length <= 12, formatter: (par) => `${BRMM.fmtNum(par.value[2], 1)}%`, fontSize: 10, color: p.text },
+          itemStyle: { borderColor: p.dark ? '#0b1120' : '#ffffff', borderWidth: 1 },
         }],
       });
     };
@@ -543,9 +547,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           position: 'top',
           formatter: (par) => `${corr.tickers[par.value[1]]} × ${corr.tickers[par.value[0]]}: <strong>${BRMM.fmtNum(par.value[2], 2)}</strong>`,
         },
-        grid: { left: 66, right: 20, top: 14, bottom: 52 },
-        xAxis: { type: 'category', data: corr.tickers, axisLabel: { color: p.muted, rotate: 30, fontSize: 11 } },
-        yAxis: { type: 'category', data: corr.tickers, axisLabel: { color: p.muted, fontSize: 11 } },
+        grid: { left: 68, right: 18, top: 12, bottom: 62 },
+        xAxis: { type: 'category', data: corr.tickers, axisLabel: { color: p.muted, rotate: 45, fontSize: 9.5, interval: 0 } },
+        yAxis: { type: 'category', data: corr.tickers, axisLabel: { color: p.muted, fontSize: 9.5, interval: 0 } },
         visualMap: {
           min: -1,
           max: 1,
@@ -555,7 +559,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         series: [{
           type: 'heatmap',
           data: heatData,
-          label: { show: true, formatter: (par) => BRMM.fmtNum(par.value[2], 1), fontSize: 10, color: p.text },
+          label: { show: corr.tickers.length <= 12, formatter: (par) => BRMM.fmtNum(par.value[2], 1), fontSize: 10, color: p.text },
         }],
       });
 
@@ -565,8 +569,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         backgroundColor: 'transparent',
         tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 2) },
         legend: { top: 0, textStyle: { color: p.muted } },
-        grid: { left: 54, right: 20, top: 44, bottom: 38 },
-        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted } },
+        grid: { left: 54, right: 20, top: 44, bottom: 56 },
+        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, rotate: tickers.length > 10 ? 35 : 0, interval: 0, fontSize: 10 } },
         yAxis: { type: 'value', axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
         series: [
           { name: 'Regra Pessimista', type: 'bar', data: assetScenarios.map((a) => a.regra_pess), itemStyle: { color: mp.regraPess } },
@@ -612,7 +616,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         [
           'Equilíbrio de Mercado',
           pfs.mercado,
-          'Carteira neutra de referência (<em>prior</em> <code>w<sub>mkt</sub></code>), sem incorporar visões de cenário: SELIC 18%, LFTB11 16%, B5P211 15%, IMAB11 14%, BOVA11 12%, NTNF11 10%, USD 8% e NTFB11 7%. Serve como ponto de partida do Black–Litterman e benchmark de comparação.',
+          `Carteira neutra de referência (<em>prior</em> <code>w<sub>mkt</sub></code>), sem incorporar visões de cenário: ${(data.assets || []).map((a) => `${a.ticker} ${BRMM.fmtNum(a.mkt_weight_pct, 0)}%`).join(', ')}. Serve como ponto de partida do Black–Litterman e benchmark de comparação.`,
           'info-tip-right',
         ],
       ];
@@ -644,8 +648,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         backgroundColor: 'transparent',
         tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 1) },
         legend: { top: 0, textStyle: { color: p.muted } },
-        grid: { left: 54, right: 20, top: 44, bottom: 38 },
-        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted } },
+        grid: { left: 54, right: 20, top: 44, bottom: 56 },
+        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, rotate: tickers.length > 10 ? 35 : 0, interval: 0, fontSize: 10 } },
         yAxis: { type: 'value', max: (val) => Math.max(40, Math.ceil(val.max / 10) * 10), axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
         series: [
           { name: 'Target Semi-MAD', type: 'bar', data: allocs.map((a) => a.tsmad_pct), itemStyle: { color: c.tsmad } },
@@ -673,8 +677,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           },
         },
         legend: { top: 0, textStyle: { color: p.muted } },
-        grid: { left: 54, right: 20, top: 44, bottom: 38 },
-        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted } },
+        grid: { left: 54, right: 20, top: 44, bottom: 56 },
+        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, rotate: tickers.length > 10 ? 35 : 0, interval: 0, fontSize: 10 } },
         yAxis: { type: 'value', axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
         series: [
           { name: 'Equilíbrio Π', type: 'bar', data: allocs.map((a) => a.pi_pct), itemStyle: { color: c.mercado } },
@@ -768,7 +772,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       allocs.forEach((a) => {
         byClass[a.asset_class] = (byClass[a.asset_class] || 0) + a.consenso_pct;
       });
-      const classPalette = [c.consenso, c.tsmad, c.bl, c.amber, c.cyan, c.red];
+      const classPalette = [c.consenso, c.tsmad, c.bl, c.amber, c.cyan, c.red, '#6366f1', '#ec4899', '#14b8a6'];
       const classEntries = Object.entries(byClass).map(([name, value], idx) => ({
         name,
         value: Number(value.toFixed(1)),
@@ -777,13 +781,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       BRMM.createChart('chart-pf-classes')?.setOption({
         backgroundColor: 'transparent',
         tooltip: { trigger: 'item', formatter: '{b}: <strong>{c}%</strong>' },
-        legend: { bottom: 0, textStyle: { color: p.muted, fontSize: 11 } },
+        legend: { bottom: 0, type: 'scroll', textStyle: { color: p.muted, fontSize: 10.5 } },
         series: [{
           type: 'pie',
-          radius: ['46%', '72%'],
-          center: ['50%', '44%'],
+          radius: ['44%', '68%'],
+          center: ['50%', '43%'],
           data: classEntries,
-          label: { color: p.text, formatter: '{b}\n{c}%', fontSize: 11 },
+          label: { color: p.text, formatter: '{b}\n{c}%', fontSize: 10 },
         }],
       });
 

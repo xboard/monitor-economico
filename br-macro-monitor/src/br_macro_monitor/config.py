@@ -165,6 +165,20 @@ MARKET_TICKERS: tuple[MarketTickerSpec, ...] = (
     MarketTickerSpec("ZC=F", "Milho Futuros", "Commodities Agrárias", "USD"),
     MarketTickerSpec("KC=F", "Café Futuros", "Commodities Agrárias", "USD"),
     MarketTickerSpec("SB=F", "Açúcar Futuros", "Commodities Agrárias", "USD"),
+    # Portfólio Brasil — ETFs, FIIs e FI-Infras adicionais
+    MarketTickerSpec("DEBB11.SA", "DEBB11", "ETF Debêntures DI", "BRL"),
+    MarketTickerSpec("LFIN11.SA", "LFIN11", "ETF Letras Financeiras", "BRL"),
+    MarketTickerSpec("KNCR11.SA", "KNCR11", "FII Papel CDI+", "BRL"),
+    MarketTickerSpec("KDIF11.SA", "KDIF11", "FI-Infra IPCA+", "BRL"),
+    MarketTickerSpec("JURO11.SA", "JURO11", "FI-Infra IPCA+", "BRL"),
+    MarketTickerSpec("USDB11.SA", "USDB11", "ETF Dólar", "BRL"),
+    MarketTickerSpec("WRLD11.SA", "WRLD11", "ETF Ações Globais (BRL)", "BRL"),
+    MarketTickerSpec("NASD11.SA", "NASD11", "ETF Nasdaq-100 (BRL)", "BRL"),
+    MarketTickerSpec("DIVO11.SA", "DIVO11", "ETF Dividendos BR", "BRL"),
+    MarketTickerSpec("NDIV11.SA", "NDIV11", "ETF Nu IDIV", "BRL"),
+    MarketTickerSpec("IB5M11.SA", "IB5M11", "ETF IMA-B 5+", "BRL"),
+    MarketTickerSpec("GOLD11.SA", "GOLD11", "ETF Ouro (BRL)", "BRL"),
+    MarketTickerSpec("HASH11.SA", "HASH11", "ETF Cripto (BRL)", "BRL"),
 )
 
 TARGET_VARIABLES: tuple[str, ...] = (
