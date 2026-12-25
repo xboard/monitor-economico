@@ -470,7 +470,8 @@ def _compute_global_correlation(daily_df: pd.DataFrame) -> dict[str, Any]:
         row_vals: list[float | None] = []
         for k2 in keys:
             v = corr.loc[k1, k2] if k1 in corr.index and k2 in corr.columns else np.nan
-            row_vals.append(round(float(v), 2) if pd.notna(v) else None)
+            fv = _safe_float(v)
+            row_vals.append(round(fv, 2) if fv is not None else None)
         matrix.append(row_vals)
     return {"labels": labels, "matrix": matrix, "n_months": int(len(m_rets))}
 
