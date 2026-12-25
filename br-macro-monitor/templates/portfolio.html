@@ -126,6 +126,72 @@
   <div id="pf-scen-table" class="table-wrap"></div>
 </section>
 
+<section class="panel" id="pf-backtest-section">
+  <div class="panel-head">
+    <div class="panel-title-row">
+      <h2>Backtest Retroativo — Últimos 6 Meses (Rebalanceamento Mensal)</h2>
+      <button type="button" class="info-tip" aria-label="Sobre backtest de 6 meses">i<span class="info-tip-box">Aplica os <strong>pesos propostos pela configuração selecionada acima</strong> aos retornos diários realizados dos últimos 6 meses (com rebalanceamento mensal para restaurar os pesos-alvo no início de cada mês). Por usar pesos atuais retroativamente, é uma análise de comportamento histórico (<em>in-sample</em> dos pesos), não garantia de retorno futuro nem backtest <em>walk-forward</em>.</span></button>
+    </div>
+    <span class="panel-sub" id="pf-bt-meta">Carregando janela de 6 meses…</span>
+  </div>
+
+  <div id="pf-bt-unavailable" class="page-meta" hidden></div>
+  <div id="pf-bt-content">
+    <div class="model-bar" role="group" aria-label="Selecionar carteiras no backtest">
+      <span class="model-bar-label">Carteiras visíveis:</span>
+      <label class="model-toggle"><input type="checkbox" id="bt-show-tsmad" checked /><span class="swatch swatch-realized"></span>Target Semi-MAD</label>
+      <label class="model-toggle"><input type="checkbox" id="bt-show-bl" checked /><span class="swatch swatch-bvar"></span>Black–Litterman (Idzorek)</label>
+      <label class="model-toggle"><input type="checkbox" id="bt-show-consenso" checked /><span class="swatch swatch-regra"></span>Consenso (50/50)</label>
+      <label class="model-toggle"><input type="checkbox" id="bt-show-mercado" checked /><span class="swatch swatch-focus"></span>Equilíbrio</label>
+      <label class="model-toggle"><input type="checkbox" id="bt-show-bench" checked /><span class="swatch swatch-ml"></span>Benchmark CDI/SELIC</label>
+    </div>
+
+    <div class="table-wrap">
+      <div id="pf-bt-summary-table"></div>
+    </div>
+
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h3>Evolução Acumulada (Base 100)</h3>
+        <button type="button" class="info-tip" aria-label="Sobre evolução acumulada">i<span class="info-tip-box">Cada carteira parte de <strong>100</strong> no primeiro pregão da janela de 6 meses e acumula os retornos diários compostos com rebalanceamento mensal dos pesos-alvo.</span></button>
+      </div>
+      <span class="panel-sub" id="pf-bt-curve-sub">Base 100 no início da janela</span>
+    </div>
+    <div id="chart-pf-bt-curve" class="chart-box chart-lg"></div>
+
+    <div class="split-grid">
+      <div>
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <h3>Desempenho em Cada Mês (%)</h3>
+            <button type="button" class="info-tip" aria-label="Sobre retorno mensal">i<span class="info-tip-box">Retorno composto de cada mês calendário da janela de 6 meses para cada carteira proposta e para o benchmark CDI/SELIC.</span></button>
+          </div>
+        </div>
+        <div id="chart-pf-bt-monthly" class="chart-box"></div>
+      </div>
+      <div>
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <h3>Drawdown Diário (%)</h3>
+            <button type="button" class="info-tip info-tip-right" aria-label="Sobre drawdown diário">i<span class="info-tip-box">Queda percentual diária em relação ao maior pico acumulado até aquele pregão: <code>(E<sub>t</sub> / máx<sub>u≤t</sub> E<sub>u</sub>) − 1</code>. O vale mais profundo corresponde ao <strong>Maior Drawdown</strong> da tabela acima.</span></button>
+          </div>
+        </div>
+        <div id="chart-pf-bt-dd" class="chart-box"></div>
+      </div>
+    </div>
+
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h3>Detalhamento Mensal &amp; Excesso vs. CDI/SELIC</h3>
+        <button type="button" class="info-tip" aria-label="Sobre tabela mensal do backtest">i<span class="info-tip-box">Exibe o retorno exato mês a mês e o excesso (em pontos percentuais) acima (+) ou abaixo (−) do benchmark CDI/SELIC.</span></button>
+      </div>
+      <button id="pf-bt-export" class="btn-secondary" type="button">Exportar CSV</button>
+    </div>
+    <div id="pf-bt-monthly-table" class="table-wrap"></div>
+    <p class="page-meta" id="pf-bt-sources"></p>
+  </div>
+</section>
+
 <section class="panel prose-panel">
   <h2>Nota sobre Proxies e Uso Educacional</h2>
   <p>As projeções combinam os <strong>3 cenários do modelo por Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> no horizonte de 252 DU. Como <strong>NTNF11</strong> e <strong>NTFB11</strong> não possuem ETFs idênticos na coleta diária, seus retornos e riscos usam proxies transparentes de <em>duration</em> modificada/convexidade sobre a curva do Tesouro Direto e ETFs correlatos (<code>IRFM11</code> e <code>IMAB11</code>). Todo conteúdo tem caráter estritamente educacional e não constitui recomendação individualizada de investimento.</p>

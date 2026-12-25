@@ -336,6 +336,12 @@
   <p>• <strong>Semi-MAD:</strong> perda média esperada abaixo do alvo <code>τ</code> (<code>∑ π<sub>s</sub>·max(0, τ − R<sub>s</sub>·w)</code>).</p>
   <p>• <strong>P(≥ τ):</strong> soma das probabilidades dos cenários em que o retorno da carteira iguala ou supera o alvo <code>τ</code>.</p>
   <p>• <strong>√Ω (incert.):</strong> desvio-padrão implícito da view de cada ativo na matriz diagonal de Idzorek (quanto menor, mais confiança na projeção).</p>
+
+  <h3>6. Backtest Retroativo dos Últimos 6 Meses</h3>
+  <p>A seção de <strong>Backtest</strong> aplica os pesos-alvo das carteiras propostas na configuração selecionada aos <strong>retornos diários realizados dos últimos 6 meses</strong> (com rebalanceamento mensal no primeiro pregão de cada mês), permitindo comparar todas as estratégias contra o <strong>benchmark CDI/SELIC</strong> (<code>cdi_anual</code> convertido em fator diário composto em base 252 DU; fallback para <code>selic_meta</code>).</p>
+  <p>• <strong>Fontes diárias:</strong> usa diretamente as séries coletadas quando disponíveis (<code>LFTB11.SA</code>, <code>B5P211.SA</code>, <code>IMAB11.SA</code>, <code>BOVA11.SA</code>, <code>USDBRL=X</code>, <code>selic_meta</code>); para <code>NTNF11</code> e <code>NTFB11</code> utiliza os mesmos proxies escalados da covariância (<code>IRFM11 × 1,45</code> e <code>IMA-B × 1,55</code>).</p>
+  <p>• <strong>Métricas apuradas:</strong> <strong>Retorno acumulado 6m</strong> (Base 100), <strong>excesso em p.p.</strong> e <strong>% do CDI/SELIC</strong>, <strong>retorno em cada mês</strong>, <strong>máximo e mínimo mensal</strong>, <strong>maior drawdown diário</strong> (<code>min_t (E_t / máx_{u≤t} E_u − 1)</code>), <strong>volatilidade anualizada</strong> (<code>std_diário × √252</code>) e <strong>Sharpe</strong> (<code>(média(r_p − r_b) × 252) / vol_anual</code>).</p>
+  <p>• <strong>Limitação importante:</strong> trata-se de um backtest estático (<em>in-sample</em> dos pesos propostos hoje), útil para avaliar risco, volatilidade, drawdown e comportamento relativo das carteiras selecionadas — não constitui backtest <em>walk-forward</em> nem garantia de retorno futuro.</p>
   <p><strong>Aviso legal:</strong> todos os cálculos, proxies e pesos possuem caráter estritamente educacional e analítico, não configurando recomendação individualizada de investimento.</p>
 </section>
 

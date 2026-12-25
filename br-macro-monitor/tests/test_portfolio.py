@@ -14,6 +14,7 @@ from br_macro_monitor.portfolio import (
     ASSET_TICKERS,
     N_ASSETS,
     build_portfolio_analysis,
+    build_six_month_backtest_data,
     estimate_asset_covariance,
     project_asset_returns,
     solve_black_litterman_idzorek,
@@ -163,3 +164,34 @@ def test_duration_pricing_sign_coherence() -> None:
     assert rally["NTNF11"] > stress["NTNF11"]
     assert rally["BOVA11"] > stress["BOVA11"]
     assert stress["USD"] > rally["USD"]
+
+
+def test_six_month_backtest_data_structure_and_fallback() -> None:
+    empty_bt = build_six_month_backtest_data(pd.DataFrame())
+    assert empty_bt["available"] is False
+
+    dates = pd.bdate_range("2025-04-01", "2025-12-31")
+    n = len(dates)
+    rng = np.random.default_rng(42)
+    daily_df = pd.DataFrame(
+        {
+            "ref_date": [d.date().isoformat() for d in dates],
+            "cdi_anual": np.full(n, 13.15),
+            "selic_meta": np.full(n, 13.25),
+            "lftb11": 100.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.001, n)),
+            "b5p211": 80.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.002, n)),
+            "imab11": 95.0 * np.cumprod(1.0 + rng.normal(0.0006, 0.005, n)),
+            "irfm11": 85.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.003, n)),
+            "bova11": 120.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.012, n)),
+            "usdbrl_spot": 5.5 * np.cumprod(1.0 + rng.normal(0.0001, 0.007, n)),
+        }
+    )
+    bt = build_six_month_backtest_data(daily_df)
+    assert bt["available"] is True
+    assert bt["benchmark_label"] == "CDI"
+    assert 5 <= len(bt["months"]) <= 6
+    assert len(bt["benchmark_daily"]) == bt["trading_days"]
+    for tk in ASSET_TICKERS:
+        assert len(bt["daily_returns"][tk]) == bt["trading_days"]
+        assert all(np.isfinite(bt["daily_returns"][tk]))
+

@@ -734,6 +734,173 @@ def _portfolio_stats(
     }
 
 
+def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
+    """Extrai série diária e retornos mensais (últimos 6 meses) dos 8 ativos + benchmark CDI/SELIC."""
+    if daily_df.empty or "ref_date" not in daily_df.columns:
+        return {"available": False, "reason": "Sem histórico diário suficiente."}
+
+    work = daily_df.sort_values("ref_date").copy()
+    work["ref_dt"] = pd.to_datetime(work["ref_date"], errors="coerce")
+    work = work.dropna(subset=["ref_dt"]).drop_duplicates(subset=["ref_dt"]).set_index("ref_dt")
+    if len(work) < 15:
+        return {"available": False, "reason": "Menos de 15 pregões disponíveis."}
+
+    # Mantém janela dos últimos ~185 dias corridos (6 meses cheios) com folga para o 1º pct_change
+    last_dt = work.index.max()
+    cutoff_6m = last_dt - pd.DateOffset(months=6)
+    warm_start = cutoff_6m - pd.Timedelta(days=15)
+    sub = work.loc[work.index >= warm_start].copy()
+    if len(sub) < 12:
+        return {"available": False, "reason": "Janela de 6 meses com dados insuficientes."}
+
+    def _pct(col: str) -> tuple[pd.Series[Any], int]:
+        if col not in sub.columns:
+            return pd.Series(np.nan, index=sub.index, dtype=float), 0
+        s = pd.to_numeric(sub[col], errors="coerce").ffill()
+        r = s.pct_change(fill_method=None)
+        return r, int(r.notna().sum())
+
+    def _rate_to_daily(col: str) -> tuple[pd.Series[Any], int]:
+        if col not in sub.columns:
+            return pd.Series(np.nan, index=sub.index, dtype=float), 0
+        s = pd.to_numeric(sub[col], errors="coerce").ffill()
+        # Converte taxa anual (% a.a.) em fator diário composto em base 252 DU
+        r = ((1.0 + np.maximum(s, 0.0) / 100.0) ** (1.0 / 252.0)) - 1.0
+        return r, int(r.notna().sum())
+
+    r_cdi, n_cdi = _rate_to_daily("cdi_anual")
+    r_selic_rate, n_selic_rate = _rate_to_daily("selic_meta")
+    if n_cdi >= 10:
+        bench_series = r_cdi.combine_first(r_selic_rate).fillna(0.0)
+        bench_label = "CDI"
+    elif n_selic_rate >= 10:
+        bench_series = r_selic_rate.fillna(0.0)
+        bench_label = "SELIC"
+    else:
+        # Fallback estrutural suave caso banco local não tenha taxas diárias
+        bench_series = pd.Series(1.12 ** (1.0 / 252.0) - 1.0, index=sub.index, dtype=float)
+        bench_label = "SELIC (est.)"
+
+    selic_daily = r_selic_rate.combine_first(r_cdi).fillna(bench_series)
+
+    asset_returns: dict[str, pd.Series[Any]] = {}
+    asset_sources: dict[str, str] = {}
+
+    r_imab, n_imab = _pct("imab11")
+    r_b5p2, n_b5p2 = _pct("b5p211")
+    r_lftb, n_lftb = _pct("lftb11")
+    r_bova, n_bova = _pct("bova11")
+    r_bvsp, n_bvsp = _pct("bvsp")
+    r_usd, n_usd = _pct("usdbrl_spot")
+    r_ptax, n_ptax = _pct("ptax_venda")
+    r_irfm, n_irfm = _pct("irfm11")
+
+    if n_lftb >= 10:
+        asset_returns["LFTB11"] = r_lftb.fillna(selic_daily)
+        asset_sources["LFTB11"] = "real (LFTB11.SA)"
+    else:
+        imab_fb = r_imab.fillna(0.0) if n_imab >= 10 else pd.Series(0.0, index=sub.index)
+        asset_returns["LFTB11"] = 0.90 * selic_daily + 0.10 * imab_fb
+        asset_sources["LFTB11"] = "proxy (90% Selic + 10% IMA-B)"
+
+    if n_b5p2 >= 10:
+        asset_returns["B5P211"] = r_b5p2.fillna(0.0)
+        asset_sources["B5P211"] = "real (B5P211.SA)"
+    elif n_imab >= 10:
+        asset_returns["B5P211"] = 0.35 * r_imab.fillna(0.0) + 0.65 * selic_daily
+        asset_sources["B5P211"] = "proxy (IMA-B duration curta)"
+    else:
+        asset_returns["B5P211"] = selic_daily
+        asset_sources["B5P211"] = "fallback (Selic)"
+
+    if n_imab >= 10:
+        asset_returns["IMAB11"] = r_imab.fillna(0.0)
+        asset_sources["IMAB11"] = "real (IMAB11.SA)"
+    else:
+        asset_returns["IMAB11"] = selic_daily
+        asset_sources["IMAB11"] = "fallback (Selic)"
+
+    if n_bova >= 10:
+        asset_returns["BOVA11"] = r_bova.fillna(0.0)
+        asset_sources["BOVA11"] = "real (BOVA11.SA)"
+    elif n_bvsp >= 10:
+        asset_returns["BOVA11"] = r_bvsp.fillna(0.0)
+        asset_sources["BOVA11"] = "proxy (^BVSP)"
+    else:
+        asset_returns["BOVA11"] = pd.Series(0.0, index=sub.index, dtype=float)
+        asset_sources["BOVA11"] = "indisponível"
+
+    asset_returns["SELIC"] = selic_daily
+    asset_sources["SELIC"] = "real (Selic Meta)" if n_selic_rate >= 10 else "fallback (taxa ref.)"
+
+    if n_usd >= 10:
+        asset_returns["USD"] = r_usd.fillna(0.0)
+        asset_sources["USD"] = "real (USDBRL=X)"
+    elif n_ptax >= 10:
+        asset_returns["USD"] = r_ptax.fillna(0.0)
+        asset_sources["USD"] = "proxy (PTAX)"
+    else:
+        asset_returns["USD"] = pd.Series(0.0, index=sub.index, dtype=float)
+        asset_sources["USD"] = "indisponível"
+
+    if n_irfm >= 10:
+        asset_returns["NTNF11"] = r_irfm.fillna(0.0) * 1.45
+        asset_sources["NTNF11"] = "proxy (IRFM11 × 1,45)"
+    elif n_imab >= 10:
+        asset_returns["NTNF11"] = r_imab.fillna(0.0) * 0.85
+        asset_sources["NTNF11"] = "proxy (IMA-B × 0,85)"
+    else:
+        asset_returns["NTNF11"] = selic_daily
+        asset_sources["NTNF11"] = "fallback (Selic)"
+
+    if n_imab >= 10:
+        asset_returns["NTFB11"] = r_imab.fillna(0.0) * 1.55
+        asset_sources["NTFB11"] = "proxy (IMA-B × 1,55)"
+    else:
+        asset_returns["NTFB11"] = selic_daily
+        asset_sources["NTFB11"] = "fallback (Selic)"
+
+    ret_df = pd.DataFrame(asset_returns, index=sub.index)
+    ret_df["__BENCH__"] = bench_series
+    ret_df = ret_df.loc[ret_df.index >= cutoff_6m].copy()
+    # Clipa apenas spikes absurdos de dados corrompidos
+    for col in ret_df.columns:
+        ret_df[col] = ret_df[col].clip(-0.25, 0.25).fillna(0.0)
+
+    if len(ret_df) < 5:
+        return {"available": False, "reason": "Menos de 5 pregões na janela de 6 meses."}
+
+    dates_iso = [d.date().isoformat() for d in ret_df.index]
+    months = [d.strftime("%Y-%m") for d in ret_df.index]
+    unique_months = list(dict.fromkeys(months))
+    if len(unique_months) > 6:
+        keep_months = set(unique_months[-6:])
+        mask = [m in keep_months for m in months]
+        ret_df = ret_df.iloc[mask]
+        dates_iso = [d for d, keep in zip(dates_iso, mask, strict=True) if keep]
+        months = [m for m, keep in zip(months, mask, strict=True) if keep]
+        unique_months = unique_months[-6:]
+
+    return {
+        "available": True,
+        "start_date": dates_iso[0],
+        "end_date": dates_iso[-1],
+        "trading_days": len(dates_iso),
+        "months": unique_months,
+        "dates": dates_iso,
+        "date_months": months,
+        "benchmark_label": bench_label,
+        "tickers": list(ASSET_TICKERS),
+        "asset_sources": asset_sources,
+        # Retornos diários em decimal (arredondados a 6 casas para JSON compacto ~10 KB)
+        "daily_returns": {
+            tk: [round(float(v), 6) for v in ret_df[tk].tolist()]
+            for tk in ASSET_TICKERS
+        },
+        "benchmark_daily": [round(float(v), 6) for v in ret_df["__BENCH__"].tolist()],
+    }
+
+
 def build_portfolio_analysis(
     conn: sqlite3.Connection,
     latest_run: dict[str, Any] | None,
@@ -958,5 +1125,6 @@ def build_portfolio_analysis(
         ],
         "asset_scenarios": asset_scenarios_table,
         "correlation": {"tickers": list(ASSET_TICKERS), "matrix": corr_matrix},
+        "backtest_6m": build_six_month_backtest_data(daily_df),
         "configs": configs,
     }

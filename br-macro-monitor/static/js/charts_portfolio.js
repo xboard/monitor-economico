@@ -11,6 +11,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const confSel = document.getElementById('pf-conf-mode');
     const capSel = document.getElementById('pf-cap-mode');
 
+    const btChkTsmad = document.getElementById('bt-show-tsmad');
+    const btChkBl = document.getElementById('bt-show-bl');
+    const btChkCons = document.getElementById('bt-show-consenso');
+    const btChkMkt = document.getElementById('bt-show-mercado');
+    const btChkBench = document.getElementById('bt-show-bench');
+    const btData = data.backtest_6m || { available: false };
+
     const fillSelect = (el, items) => {
       el.innerHTML = (items || []).map((it) => `<option value="${it.id}">${it.label}</option>`).join('');
     };
@@ -82,6 +89,276 @@ document.addEventListener('DOMContentLoaded', async () => {
         { key: 'bvar_opt', label: 'BVAR Fav.', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
       ],
     });
+
+    const btBenchLabel = btData.benchmark_label || 'CDI/SELIC';
+    const btSummaryTable = BRMM.createInteractiveTable('pf-bt-summary-table', {
+      rows: [],
+      pageSize: 10,
+      columns: [
+        { key: 'name', label: 'Carteira' },
+        { key: 'cum_pct', label: 'Ret. 6m', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'excess_pp', label: `vs. ${btBenchLabel} (p.p.)`, numeric: true, render: (v) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)}`) },
+        { key: 'pct_bench', label: `% do ${btBenchLabel}`, numeric: true, render: (v) => (v === null ? '—' : BRMM.fmtPct(v, 1)) },
+        { key: 'max_m_pct', label: 'Máx. Mensal', numeric: true, render: (v, r) => `${BRMM.fmtPct(v, 2)}${r.max_m_lbl ? ` (${r.max_m_lbl})` : ''}` },
+        { key: 'min_m_pct', label: 'Mín. Mensal', numeric: true, render: (v, r) => `${BRMM.fmtPct(v, 2)}${r.min_m_lbl ? ` (${r.min_m_lbl})` : ''}` },
+        { key: 'max_dd_pct', label: 'Maior Drawdown', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'vol_ann_pct', label: 'Vol. Anual', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'sharpe', label: 'Sharpe', numeric: true, render: (v) => (v === null ? '—' : BRMM.fmtNum(v, 2)) },
+      ],
+    });
+
+    const btMonthlyTable = BRMM.createInteractiveTable('pf-bt-monthly-table', {
+      rows: [],
+      pageSize: 10,
+      exportBtnId: 'pf-bt-export',
+      csvName: 'portfolio_backtest_6m_mensal.csv',
+      columns: [
+        { key: 'month', label: 'Mês' },
+        { key: 'tsmad_pct', label: 'Semi-MAD', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'bl_pct', label: 'BL Idzorek', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'consenso_pct', label: 'Consenso', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'mercado_pct', label: 'Equilíbrio', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'bench_pct', label: btBenchLabel, numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'ex_tsmad_pp', label: 'Δ Semi-MAD', numeric: true, render: (v) => `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)} p.p.` },
+        { key: 'ex_bl_pp', label: 'Δ BL', numeric: true, render: (v) => `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)} p.p.` },
+        { key: 'ex_cons_pp', label: 'Δ Consenso', numeric: true, render: (v) => `${v >= 0 ? '+' : ''}${BRMM.fmtNum(v, 2)} p.p.` },
+      ],
+    });
+
+    const stdSample = (arr) => {
+      if (arr.length < 2) return 0;
+      const mean = arr.reduce((s, x) => s + x, 0) / arr.length;
+      const v = arr.reduce((s, x) => s + (x - mean) ** 2, 0) / (arr.length - 1);
+      return Math.sqrt(Math.max(0, v));
+    };
+
+    const simulatePortfolio = (weightsByTicker, isBenchmark = false) => {
+      const dates = btData.dates || [];
+      const dMonths = btData.date_months || [];
+      const months = btData.months || [];
+      const dailyMap = btData.daily_returns || {};
+      const benchDaily = btData.benchmark_daily || [];
+      const tickers = btData.tickers || [];
+
+      const dailyRet = [];
+      const equity = [];
+      const drawdown = [];
+      const monthlyEq = {};
+      months.forEach((m) => { monthlyEq[m] = 1.0; });
+
+      // Simulação com rebalanceamento mensal (mantém pesos-alvo no início de cada mês)
+      let curMonth = null;
+      let curWeights = { ...weightsByTicker };
+      let eqVal = 100.0;
+      let peak = 100.0;
+      let maxDd = 0.0;
+
+      for (let t = 0; t < dates.length; t += 1) {
+        const m = dMonths[t];
+        if (!isBenchmark && m !== curMonth) {
+          curMonth = m;
+          curWeights = { ...weightsByTicker };
+        }
+        let rPort = 0.0;
+        if (isBenchmark) {
+          rPort = benchDaily[t] || 0.0;
+        } else {
+          let totalAfter = 0.0;
+          const nextW = {};
+          for (let i = 0; i < tickers.length; i += 1) {
+            const tk = tickers[i];
+            const w = curWeights[tk] || 0.0;
+            const rA = (dailyMap[tk] && dailyMap[tk][t]) || 0.0;
+            const grown = w * (1.0 + rA);
+            nextW[tk] = grown;
+            totalAfter += grown;
+          }
+          rPort = totalAfter - 1.0;
+          if (totalAfter > 1e-8) {
+            for (let i = 0; i < tickers.length; i += 1) {
+              const tk = tickers[i];
+              curWeights[tk] = nextW[tk] / totalAfter;
+            }
+          }
+        }
+        dailyRet.push(rPort);
+        eqVal *= (1.0 + rPort);
+        if (eqVal > peak) peak = eqVal;
+        const dd = (eqVal / peak) - 1.0;
+        if (dd < maxDd) maxDd = dd;
+        equity.push(Number(eqVal.toFixed(2)));
+        drawdown.push(Number((dd * 100.0).toFixed(2)));
+        if (monthlyEq[m] !== undefined) monthlyEq[m] *= (1.0 + rPort);
+      }
+
+      const monthlyPct = months.map((m) => Number(((monthlyEq[m] - 1.0) * 100.0).toFixed(2)));
+      let maxM = -Infinity, minM = Infinity, maxMLbl = '', minMLbl = '';
+      monthlyPct.forEach((val, idx) => {
+        if (val > maxM) { maxM = val; maxMLbl = months[idx]; }
+        if (val < minM) { minM = val; minMLbl = months[idx]; }
+      });
+
+      const cumPct = (eqVal / 100.0 - 1.0) * 100.0;
+      const benchCumPct = benchDaily.reduce((acc, r) => acc * (1.0 + r), 1.0) * 100.0 - 100.0;
+      const volAnn = stdSample(dailyRet) * Math.sqrt(252.0) * 100.0;
+
+      let sharpe = null;
+      if (!isBenchmark && volAnn > 0.05) {
+        const excessDaily = dailyRet.map((r, i) => r - (benchDaily[i] || 0.0));
+        const meanEx = excessDaily.reduce((s, x) => s + x, 0) / excessDaily.length;
+        sharpe = Number(((meanEx * 252.0) / (volAnn / 100.0)).toFixed(2));
+      }
+
+      const excessPp = isBenchmark ? null : Number((cumPct - benchCumPct).toFixed(2));
+      const pctBench = (!isBenchmark && Math.abs(benchCumPct) > 0.05)
+        ? Number(((cumPct / benchCumPct) * 100.0).toFixed(1))
+        : null;
+
+      return {
+        equity,
+        drawdown,
+        monthlyPct,
+        cum_pct: Number(cumPct.toFixed(2)),
+        excess_pp: excessPp,
+        pct_bench: pctBench,
+        max_m_pct: Number.isFinite(maxM) ? maxM : 0,
+        max_m_lbl: maxMLbl,
+        min_m_pct: Number.isFinite(minM) ? minM : 0,
+        min_m_lbl: minMLbl,
+        max_dd_pct: Number((maxDd * 100.0).toFixed(2)),
+        vol_ann_pct: Number(volAnn.toFixed(2)),
+        sharpe,
+      };
+    };
+
+    const renderBacktest = (cfg) => {
+      const unavail = document.getElementById('pf-bt-unavailable');
+      const content = document.getElementById('pf-bt-content');
+      if (!btData || !btData.available) {
+        unavail.hidden = false;
+        content.hidden = true;
+        unavail.textContent = btData?.reason || 'Dados insuficientes para backtest de 6 meses.';
+        document.getElementById('pf-bt-meta').textContent = 'Indisponível';
+        return;
+      }
+      unavail.hidden = true;
+      content.hidden = false;
+      document.getElementById('pf-bt-meta').textContent =
+        `Janela: ${btData.start_date} a ${btData.end_date} (${btData.trading_days} pregões) · Benchmark: ${btBenchLabel}`;
+      document.getElementById('pf-bt-curve-sub').textContent =
+        `Base 100 em ${btData.start_date} · rebalanceamento mensal`;
+
+      const srcEntries = Object.entries(btData.asset_sources || {});
+      document.getElementById('pf-bt-sources').textContent =
+        `Séries utilizadas no backtest: ${srcEntries.map(([tk, s]) => `${tk}: ${s}`).join(' · ')}.`;
+
+      const allocs = cfg.allocations || [];
+      const wMap = (field) => {
+        const out = {};
+        allocs.forEach((a) => { out[a.ticker] = (a[field] || 0) / 100.0; });
+        return out;
+      };
+
+      const simTsmad = simulatePortfolio(wMap('tsmad_pct'));
+      const simBl = simulatePortfolio(wMap('bl_pct'));
+      const simCons = simulatePortfolio(wMap('consenso_pct'));
+      const simMkt = simulatePortfolio(wMap('mercado_pct'));
+      const simBench = simulatePortfolio({}, true);
+
+      btSummaryTable.update([
+        { name: 'Target Semi-MAD', ...simTsmad },
+        { name: 'Black–Litterman (Idzorek)', ...simBl },
+        { name: 'Consenso (50/50)', ...simCons },
+        { name: 'Equilíbrio de Mercado', ...simMkt },
+        { name: `Benchmark (${btBenchLabel})`, ...simBench },
+      ]);
+
+      const months = btData.months || [];
+      const mRows = months.map((m, idx) => ({
+        month: m,
+        tsmad_pct: simTsmad.monthlyPct[idx],
+        bl_pct: simBl.monthlyPct[idx],
+        consenso_pct: simCons.monthlyPct[idx],
+        mercado_pct: simMkt.monthlyPct[idx],
+        bench_pct: simBench.monthlyPct[idx],
+        ex_tsmad_pp: Number((simTsmad.monthlyPct[idx] - simBench.monthlyPct[idx]).toFixed(2)),
+        ex_bl_pp: Number((simBl.monthlyPct[idx] - simBench.monthlyPct[idx]).toFixed(2)),
+        ex_cons_pp: Number((simCons.monthlyPct[idx] - simBench.monthlyPct[idx]).toFixed(2)),
+      }));
+      btMonthlyTable.update(mRows);
+
+      const p = BRMM.themePalette();
+      const c = pfColors();
+      const dates = btData.dates || [];
+
+      const eqSeries = [];
+      const mSeries = [];
+      const ddSeries = [];
+      const addPf = (chk, name, sim, color, dashed = false) => {
+        if (!chk.checked) return;
+        eqSeries.push({
+          name,
+          type: 'line',
+          data: sim.equity,
+          showSymbol: false,
+          lineStyle: { color, width: dashed ? 2 : 2.4, type: dashed ? 'dashed' : 'solid' },
+          itemStyle: { color },
+        });
+        mSeries.push({
+          name,
+          type: 'bar',
+          data: sim.monthlyPct,
+          itemStyle: { color },
+        });
+        if (name !== btBenchLabel) {
+          ddSeries.push({
+            name,
+            type: 'line',
+            data: sim.drawdown,
+            showSymbol: false,
+            lineStyle: { color, width: 2 },
+            itemStyle: { color },
+            areaStyle: { color: BRMM.hexToRgba(color, 0.08) },
+          });
+        }
+      };
+
+      addPf(btChkTsmad, 'Target Semi-MAD', simTsmad, c.tsmad);
+      addPf(btChkBl, 'BL (Idzorek)', simBl, c.bl);
+      addPf(btChkCons, 'Consenso (50/50)', simCons, c.consenso);
+      addPf(btChkMkt, 'Equilíbrio', simMkt, c.mercado);
+      addPf(btChkBench, btBenchLabel, simBench, c.amber, true);
+
+      BRMM.createChart('chart-pf-bt-curve')?.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtNum(v, 2) },
+        legend: { top: 0, textStyle: { color: p.muted } },
+        grid: { left: 54, right: 22, top: 44, bottom: 38 },
+        xAxis: { type: 'category', data: dates, axisLabel: { color: p.muted } },
+        yAxis: { type: 'value', scale: true, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+        series: eqSeries,
+      });
+
+      BRMM.createChart('chart-pf-bt-monthly')?.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 2) },
+        legend: { top: 0, textStyle: { color: p.muted } },
+        grid: { left: 52, right: 16, top: 44, bottom: 36 },
+        xAxis: { type: 'category', data: months, axisLabel: { color: p.muted } },
+        yAxis: { type: 'value', axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
+        series: mSeries,
+      });
+
+      BRMM.createChart('chart-pf-bt-dd')?.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 2) },
+        legend: { top: 0, textStyle: { color: p.muted } },
+        grid: { left: 52, right: 16, top: 44, bottom: 36 },
+        xAxis: { type: 'category', data: dates, axisLabel: { color: p.muted } },
+        yAxis: { type: 'value', max: 0, axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
+        series: ddSeries,
+      });
+    };
 
     const renderStaticCharts = () => {
       const p = BRMM.themePalette();
@@ -289,9 +566,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           label: { color: p.text, formatter: '{b}\n{c}%', fontSize: 11 },
         }],
       });
+
+      renderBacktest(cfg);
     };
 
-    [scSel, tgtSel, confSel, capSel].forEach((el) => el.addEventListener('change', renderActive));
+    [scSel, tgtSel, confSel, capSel, btChkTsmad, btChkBl, btChkCons, btChkMkt, btChkBench].forEach((el) => el.addEventListener('change', renderActive));
     document.addEventListener('brmm:themechange', () => {
       renderStaticCharts();
       renderActive();
