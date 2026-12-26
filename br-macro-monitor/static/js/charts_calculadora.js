@@ -30,11 +30,21 @@
     maxTsmadPct: 2.0,
     maxTsmadAuto: true,
     wMaxPct: 100,
+    optModel: 'tsmad', // 'tsmad' | 'markowitz'
+    mkVariant: 'classic', // 'classic' | 'bl'
+    mkObjective: 'max_sharpe', // 'max_sharpe' | 'min_vol' | 'max_return_vol' | 'max_utility'
+    mkMinRetPct: 13.0,
+    mkMaxVolPct: 8.0,
+    mkMaxVolAuto: true,
+    mkDelta: 2.5,
+    blTau: 0.05,
+    blConfPct: 50,
     shockTarget: null,
     lastInfeasibleFix: null,
   };
   let lastResult = null;
   let allocTableCtrl = null;
+  let blTableCtrl = null;
   let sensTableCtrl = null;
   let shockTableCtrl = null;
   let btSummaryCtrl = null;
@@ -535,19 +545,178 @@
     if (lbl) lbl.textContent = `${state.selected.size} de ${total} selecionados`;
   }
 
+  function getModelDisplayLabel() {
+    if (state.optModel !== 'markowitz') return 'Ótima TS-MAD';
+    return state.mkVariant === 'bl' ? 'Ótima BL' : 'Ótima Markowitz';
+  }
+
+  function getModelLongLabel() {
+    if (state.optModel !== 'markowitz') return 'TS-MAD';
+    return state.mkVariant === 'bl' ? 'Markowitz + Black–Litterman' : 'Markowitz Clássico';
+  }
+
   function syncWMaxBounds() {
     const k = Math.max(1, state.selected.size);
     const minCap = minCapForCount(k);
-    const rng = document.getElementById('calc-wmax-range');
-    const inp = document.getElementById('calc-wmax-input');
-    if (rng) rng.min = String(minCap);
-    if (inp) inp.min = String(minCap);
+    ['calc-wmax-range', 'calc-wmax-input', 'calc-mk-wmax-range', 'calc-mk-wmax-input'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.min = String(minCap);
+    });
     if (state.wMaxPct < minCap) {
       state.wMaxPct = minCap;
-      if (rng) rng.value = String(minCap);
-      if (inp) inp.value = String(minCap);
     }
+    syncWMaxValues(state.wMaxPct);
     updateSelectedCountLabel();
+  }
+
+  function syncWMaxValues(val) {
+    const rounded = String(Math.round(val));
+    ['calc-wmax-range', 'calc-wmax-input', 'calc-mk-wmax-range', 'calc-mk-wmax-input'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (document.activeElement !== el) el.value = rounded;
+    });
+  }
+
+  function syncModelUI() {
+    const isMk = state.optModel === 'markowitz';
+    const tabTs = document.getElementById('calc-model-tab-tsmad');
+    const tabMk = document.getElementById('calc-model-tab-markowitz');
+    const panelTs = document.getElementById('calc-model-panel-tsmad');
+    const panelMk = document.getElementById('calc-model-panel-markowitz');
+
+    if (tabTs) {
+      tabTs.classList.toggle('is-active', !isMk);
+      tabTs.setAttribute('aria-selected', String(!isMk));
+    }
+    if (tabMk) {
+      tabMk.classList.toggle('is-active', isMk);
+      tabMk.setAttribute('aria-selected', String(isMk));
+    }
+    if (panelTs) panelTs.hidden = isMk;
+    if (panelMk) panelMk.hidden = !isMk;
+
+    const runBtn = document.getElementById('calc-run-btn');
+    if (runBtn) {
+      if (!isMk) runBtn.textContent = 'Calcular portfólio ótimo TS-MAD';
+      else if (state.mkVariant === 'bl') runBtn.textContent = 'Calcular Markowitz + Black–Litterman';
+      else runBtn.textContent = 'Calcular Markowitz Clássico';
+    }
+
+    const classSub = document.getElementById('calc-class-sub');
+    if (classSub) classSub.textContent = `${getModelDisplayLabel()} vs. Equilíbrio`;
+
+    const structDesc = document.getElementById('calc-struct-desc');
+    if (structDesc) {
+      structDesc.textContent = isMk
+        ? `Fronteira eficiente média-variância (${getModelLongLabel()}), decomposição de risco vs. retorno, distribuição de retornos mensais e matriz de correlação empírica.`
+        : 'Fronteira eficiente TS-MAD, decomposição de risco vs. retorno, distribuição de retornos mensais e matriz de correlação empírica.';
+    }
+
+    const frontierTitle = document.getElementById('calc-frontier-title');
+    if (frontierTitle) {
+      frontierTitle.textContent = isMk
+        ? `Fronteira Eficiente ${getModelLongLabel()} (Volatilidade × Retorno Previsto)`
+        : 'Fronteira Eficiente TS-MAD (Risco de Baixa × Retorno Previsto)';
+    }
+
+    const blPanel = document.getElementById('calc-bl-panel');
+    if (blPanel && (!isMk || state.mkVariant !== 'bl')) {
+      blPanel.hidden = true;
+    }
+  }
+
+  function syncMarkowitzUI() {
+    const isBl = state.mkVariant === 'bl';
+    const btnCl = document.getElementById('calc-mk-var-classic');
+    const btnBl = document.getElementById('calc-mk-var-bl');
+    const varNote = document.getElementById('calc-mk-var-note');
+    if (btnCl) {
+      btnCl.classList.toggle('is-active', !isBl);
+      btnCl.setAttribute('aria-pressed', String(!isBl));
+    }
+    if (btnBl) {
+      btnBl.classList.toggle('is-active', isBl);
+      btnBl.setAttribute('aria-pressed', String(isBl));
+    }
+    if (varNote) {
+      varNote.textContent = isBl
+        ? 'Combina equilíbrio π = δ·Σ·w_mkt com as visões Q da seção 2 via Idzorek.'
+        : 'Usa diretamente os retornos previstos da seção 2 e covariância amostral.';
+    }
+
+    const obj = state.mkObjective;
+    const cards = {
+      max_sharpe: 'calc-mk-card-sharpe',
+      min_vol: 'calc-mk-card-minvol',
+      max_return_vol: 'calc-mk-card-maxret',
+      max_utility: 'calc-mk-card-utility',
+    };
+    Object.keys(cards).forEach((key) => {
+      const card = document.getElementById(cards[key]);
+      if (card) card.classList.toggle('is-active', obj === key);
+    });
+
+    const useMinRet = obj === 'min_vol';
+    const useMaxVol = obj === 'max_return_vol';
+    const useDelta = isBl || obj === 'max_utility';
+
+    const toggleField = (fieldId, ids, enabled, stateId, onTxt, offTxt) => {
+      const field = document.getElementById(fieldId);
+      if (field) {
+        field.classList.toggle('is-disabled', !enabled);
+        field.setAttribute('aria-disabled', String(!enabled));
+      }
+      ids.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !enabled;
+      });
+      const st = document.getElementById(stateId);
+      if (st) st.textContent = enabled ? onTxt : offTxt;
+    };
+
+    toggleField(
+      'calc-mk-min-ret-field',
+      ['calc-mk-min-ret-range', 'calc-mk-min-ret-input', 'calc-mk-min-ret-default'],
+      useMinRet,
+      'calc-mk-min-ret-state',
+      'Ativo neste objetivo',
+      'Inativo neste objetivo',
+    );
+    toggleField(
+      'calc-mk-max-vol-field',
+      ['calc-mk-max-vol-range', 'calc-mk-max-vol-input', 'calc-mk-max-vol-default'],
+      useMaxVol,
+      'calc-mk-max-vol-state',
+      'Ativo neste objetivo',
+      'Inativo neste objetivo',
+    );
+    toggleField(
+      'calc-mk-delta-field',
+      ['calc-mk-delta-range', 'calc-mk-delta-input'],
+      useDelta,
+      'calc-mk-delta-state',
+      isBl ? 'Ativo (BL)' : 'Ativo (Utilidade)',
+      'Usado em BL / Utilidade',
+    );
+    toggleField(
+      'calc-bl-tau-field',
+      ['calc-bl-tau-range', 'calc-bl-tau-input'],
+      isBl,
+      'calc-bl-tau-state',
+      'Ativo (BL)',
+      'Ativo apenas em BL',
+    );
+    toggleField(
+      'calc-bl-conf-field',
+      ['calc-bl-conf-range', 'calc-bl-conf-input'],
+      isBl,
+      'calc-bl-conf-state',
+      'Ativo (BL)',
+      'Ativo apenas em BL',
+    );
+
+    syncModelUI();
   }
 
   function syncModeUI() {
@@ -674,16 +843,20 @@
     const assetsByTk = Object.fromEntries((calcData.assets || []).map((a) => [a.ticker, a]));
 
     const { cov, corr, muHistM } = computeCovAndCorr(sample.retMatrix);
-    const muUserM = orderedTickers.map((tk) => annToMonthlyComp(Number(state.expectedRetPct[tk] ?? default12mPct[tk] ?? 0) / 100.0));
+    const muAnn = orderedTickers.map((tk) => Number(state.expectedRetPct[tk] ?? default12mPct[tk] ?? 0) / 100.0);
+    const muUserM = muAnn.map((r) => annToMonthlyComp(r));
     const activeMatrix = buildActiveMatrix(sample.retMatrix, muHistM, muUserM, state.centerScenarios);
 
     const wMkt = normalizedEquilibriumWeights(orderedTickers);
     const mktActive = portfolioMonthlySeries(activeMatrix, wMkt);
     const mktMuM = dot(wMkt, muUserM);
     const mktStats = computePortfolioMetrics(mktActive, tauM, rfAnn, mktMuM);
+    const mktVolCovPct = Math.sqrt(Math.max(0, dot(wMkt, cov.map((r) => dot(r, wMkt))))) * 100.0;
 
     if (eqRefEl) {
-      eqRefEl.textContent = `Equilíbrio (${orderedTickers.length} ativos): E[R] ${fmtPct(mktStats.expRetAnnPct)} a.a. · TS-MAD ${fmtPct(mktStats.tsmadAnnPct)} a.a.`;
+      eqRefEl.textContent = state.optModel === 'markowitz'
+        ? `Equilíbrio (${orderedTickers.length} ativos): E[R] ${fmtPct(mktStats.expRetAnnPct)} a.a. · Vol. ${fmtPct(mktVolCovPct)} a.a.`
+        : `Equilíbrio (${orderedTickers.length} ativos): E[R] ${fmtPct(mktStats.expRetAnnPct)} a.a. · TS-MAD ${fmtPct(mktStats.tsmadAnnPct)} a.a.`;
     }
 
     if (state.maxTsmadAuto) {
@@ -694,12 +867,109 @@
       if (tRng) tRng.value = String(clamp(state.maxTsmadPct, 0, Number(tRng.max || 20)));
     }
 
+    if (state.mkMaxVolAuto) {
+      state.mkMaxVolPct = Number(mktVolCovPct.toFixed(2));
+      const vInp = document.getElementById('calc-mk-max-vol-input');
+      const vRng = document.getElementById('calc-mk-max-vol-range');
+      if (vInp && document.activeElement !== vInp) vInp.value = state.mkMaxVolPct.toFixed(2);
+      if (vRng) vRng.value = String(clamp(state.mkMaxVolPct, Number(vRng.min || 0.5), Number(vRng.max || 40)));
+    }
+
     let optWeights;
     let optOk = true;
     let alertMsg = null;
     let fixAction = null;
+    let blResult = null;
+    let activeMuAnn = muAnn;
+    let activeCov = cov;
+    let activeMuM = muUserM;
 
-    if (orderedTickers.length === 1) {
+    if (state.optModel === 'markowitz') {
+      const isBl = state.mkVariant === 'bl';
+      const obj = state.mkObjective;
+      const targetVal = obj === 'min_vol'
+        ? state.mkMinRetPct / 100.0
+        : (obj === 'max_return_vol' ? Math.max(0.0005, state.mkMaxVolPct / 100.0) : null);
+      const confVec = new Array(orderedTickers.length).fill(clamp(state.blConfPct / 100.0, 0.001, 0.999));
+
+      if (orderedTickers.length === 1) {
+        optWeights = [1.0];
+        if (isBl) {
+          const singleBl = ENGINE.solveMarkowitzBlackLitterman(
+            cov, wMkt, muAnn, confVec, rfAnn, state.mkDelta, state.blTau, wMaxDec, obj, targetVal,
+          );
+          blResult = singleBl.bl;
+          activeMuAnn = blResult.muBlTotal;
+          activeCov = blResult.sigmaBl;
+          activeMuM = activeMuAnn.map((r) => annToMonthlyComp(r));
+        }
+        const onlyAnn = activeMuAnn[0] * 100.0;
+        const onlyVol = Math.sqrt(Math.max(0, activeCov[0][0])) * 100.0;
+        if (obj === 'min_vol' && onlyAnn < state.mkMinRetPct - 0.05) {
+          alertMsg = `Com apenas ${orderedTickers[0]}, o retorno previsto é ${fmtPct(onlyAnn)} a.a., abaixo do mínimo pedido (${fmtPct(state.mkMinRetPct)} a.a.).`;
+        } else if (obj === 'max_return_vol' && onlyVol > state.mkMaxVolPct + 0.05) {
+          alertMsg = `Com apenas ${orderedTickers[0]}, a volatilidade é ${fmtPct(onlyVol)} a.a., acima do teto pedido (${fmtPct(state.mkMaxVolPct)} a.a.).`;
+        }
+      } else {
+        let mkRes;
+        if (isBl) {
+          mkRes = ENGINE.solveMarkowitzBlackLitterman(
+            cov, wMkt, muAnn, confVec, rfAnn, state.mkDelta, state.blTau, wMaxDec, obj, targetVal,
+          );
+          blResult = mkRes.bl;
+          activeMuAnn = blResult.muBlTotal;
+          activeCov = blResult.sigmaBl;
+          activeMuM = activeMuAnn.map((r) => annToMonthlyComp(r));
+        } else if (obj === 'min_vol') {
+          mkRes = ENGINE.solveMarkowitzMinVolForReturn(cov, muAnn, targetVal, wMaxDec);
+        } else if (obj === 'max_return_vol') {
+          mkRes = ENGINE.solveMarkowitzMaxReturnForVol(cov, muAnn, targetVal, wMaxDec);
+        } else if (obj === 'max_utility') {
+          mkRes = ENGINE.solveMarkowitzUtility(cov, muAnn, rfAnn, state.mkDelta, wMaxDec);
+        } else {
+          mkRes = ENGINE.solveMarkowitzMaxSharpe(cov, muAnn, rfAnn, wMaxDec);
+        }
+
+        optWeights = mkRes.weights;
+        optOk = Boolean(mkRes.ok);
+        if (!mkRes.ok && mkRes.reason === 'infeasible') {
+          if (obj === 'min_vol') {
+            const maxFeasAnnPct = (mkRes.maxFeasibleReturn ?? 0) * 100.0;
+            const safeAnn = Math.floor(maxFeasAnnPct * 10) / 10;
+            alertMsg = `Retorno mínimo desejado (${fmtPct(state.mkMinRetPct)} a.a.) excede o máximo factível (${fmtPct(maxFeasAnnPct)} a.a.) com w_max = ${state.wMaxPct}%. Exibindo a carteira de maior retorno factível.`;
+            fixAction = {
+              label: `Ajustar para ${fmtPct(safeAnn, 1)}`,
+              apply: () => {
+                state.mkMinRetPct = safeAnn;
+                const inp = document.getElementById('calc-mk-min-ret-input');
+                const rng = document.getElementById('calc-mk-min-ret-range');
+                if (inp) inp.value = safeAnn.toFixed(2);
+                if (rng) rng.value = String(clamp(safeAnn, Number(rng.min), Number(rng.max)));
+                computeAndRender();
+              },
+            };
+          } else if (obj === 'max_return_vol') {
+            const minFeasVolPct = (mkRes.minFeasibleVol ?? 0) * 100.0;
+            const safeVol = Math.ceil(minFeasVolPct * 20) / 20;
+            alertMsg = `Teto de volatilidade (${fmtPct(state.mkMaxVolPct)} a.a.) é inferior ao mínimo factível (${fmtPct(minFeasVolPct)} a.a.) com w_max = ${state.wMaxPct}%. Exibindo a carteira de mínima volatilidade.`;
+            fixAction = {
+              label: `Ajustar para ${fmtPct(safeVol, 2)}`,
+              apply: () => {
+                state.mkMaxVolAuto = false;
+                state.mkMaxVolPct = safeVol;
+                const inp = document.getElementById('calc-mk-max-vol-input');
+                const rng = document.getElementById('calc-mk-max-vol-range');
+                if (inp) inp.value = safeVol.toFixed(2);
+                if (rng) rng.value = String(clamp(safeVol, Number(rng.min), Number(rng.max)));
+                computeAndRender();
+              },
+            };
+          }
+        } else if (!mkRes.ok) {
+          alertMsg = `O solver Markowitz sinalizou aviso numérico (${mkRes.reason || 'fallback'}).`;
+        }
+      }
+    } else if (orderedTickers.length === 1) {
       optWeights = [1.0];
       const onlyAnn = monthlyToAnnComp(muUserM[0]) * 100.0;
       if (state.mode === 'min_tsmad' && onlyAnn < state.minRetPct - 0.05) {
@@ -785,9 +1055,31 @@
 
     setAlert(alertMsg, fixAction);
 
-    const optActive = portfolioMonthlySeries(activeMatrix, optWeights);
-    const optMuM = dot(optWeights, muUserM);
+    const activeScenarioMatrix = (state.optModel === 'markowitz' && blResult)
+      ? buildActiveMatrix(sample.retMatrix, muHistM, activeMuM, state.centerScenarios)
+      : activeMatrix;
+
+    const optActive = portfolioMonthlySeries(activeScenarioMatrix, optWeights);
+    const optMuM = dot(optWeights, activeMuM);
     const optStats = computePortfolioMetrics(optActive, tauM, rfAnn, optMuM);
+
+    let mktStatsOut = mktStats;
+    if (state.optModel === 'markowitz') {
+      const mktScenario = portfolioMonthlySeries(activeScenarioMatrix, wMkt);
+      const mktMuActiveM = dot(wMkt, activeMuM);
+      mktStatsOut = computePortfolioMetrics(mktScenario, tauM, rfAnn, mktMuActiveM);
+      const optExpAnn = dot(optWeights, activeMuAnn);
+      const optVolAnn = Math.sqrt(Math.max(1e-10, dot(optWeights, activeCov.map((r) => dot(r, optWeights)))));
+      optStats.expRetAnnPct = optExpAnn * 100.0;
+      optStats.volAnnPct = optVolAnn * 100.0;
+      optStats.sharpe = optVolAnn > 1e-6 ? (optExpAnn - rfAnn) / optVolAnn : 0;
+
+      const mktExpAnn = dot(wMkt, activeMuAnn);
+      const mktVolAnn = Math.sqrt(Math.max(1e-10, dot(wMkt, activeCov.map((r) => dot(r, wMkt)))));
+      mktStatsOut.expRetAnnPct = mktExpAnn * 100.0;
+      mktStatsOut.volAnnPct = mktVolAnn * 100.0;
+      mktStatsOut.sharpe = mktVolAnn > 1e-6 ? (mktExpAnn - rfAnn) / mktVolAnn : 0;
+    }
 
     // Diversificação e custo ponderado
     const hhi = optWeights.reduce((acc, w) => acc + w * w, 0);
@@ -799,21 +1091,24 @@
       acc + optWeights[j] * Number((assetsByTk[tk] && assetsByTk[tk].annual_fee_pct) ?? 0), 0);
 
     // Decomposição de risco (Euler vol share) e retorno
-    const covW = cov.map((row) => dot(row, optWeights));
+    const covW = activeCov.map((row) => dot(row, optWeights));
     const portVar = Math.max(1e-10, dot(optWeights, covW));
-    const retContribsRaw = orderedTickers.map((_, j) => optWeights[j] * (monthlyToAnnComp(muUserM[j]) * 100.0));
+    const retContribsRaw = orderedTickers.map((_, j) =>
+      optWeights[j] * (state.optModel === 'markowitz' ? activeMuAnn[j] * 100.0 : monthlyToAnnComp(muUserM[j]) * 100.0));
     const totalRetContrib = retContribsRaw.reduce((a, b) => a + b, 0);
 
     const sources = calcData.asset_sources || {};
     const allocRows = orderedTickers.map((tk, j) => {
-      const colActive = activeMatrix.map((row) => row[j]);
-      const st = computePortfolioMetrics(colActive, tauM, rfAnn, muUserM[j]);
+      const colActive = activeScenarioMatrix.map((row) => row[j]);
+      const st = computePortfolioMetrics(colActive, tauM, rfAnn, activeMuM[j]);
       const metaA = assetsByTk[tk] || {};
       const src = sources[tk] || {};
       const wOptPct = optWeights[j] * 100.0;
       const wEqPct = wMkt[j] * 100.0;
       const volSharePct = ((optWeights[j] * covW[j]) / portVar) * 100.0;
       const retSharePct = Math.abs(totalRetContrib) > 0.05 ? (retContribsRaw[j] / totalRetContrib) * 100.0 : 0;
+      const expRetDisp = state.optModel === 'markowitz' ? activeMuAnn[j] * 100.0 : st.expRetAnnPct;
+      const volDisp = state.optModel === 'markowitz' ? Math.sqrt(Math.max(0, activeCov[j][j])) * 100.0 : st.volAnnPct;
       return {
         ticker: tk,
         label_pt: metaA.label_pt || tk,
@@ -821,10 +1116,10 @@
         opt_pct: Number(wOptPct.toFixed(2)),
         mkt_pct: Number(wEqPct.toFixed(2)),
         delta_pp: Number((wOptPct - wEqPct).toFixed(2)),
-        exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        exp_ret_pct: Number(expRetDisp.toFixed(2)),
         ret_12m_pct: Number((default12mPct[tk] ?? 0).toFixed(2)),
         tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
-        vol_pct: Number(st.volAnnPct.toFixed(2)),
+        vol_pct: Number(volDisp.toFixed(2)),
         ret_contrib_pp: Number(retContribsRaw[j].toFixed(2)),
         ret_share_pct: Number(retSharePct.toFixed(1)),
         vol_share_pct: Number(volSharePct.toFixed(1)),
@@ -833,14 +1128,33 @@
       };
     }).sort((a, b) => b.opt_pct - a.opt_pct || b.mkt_pct - a.mkt_pct);
 
+    const blRows = blResult
+      ? orderedTickers.map((tk, j) => {
+        const metaA = assetsByTk[tk] || {};
+        const piPct = blResult.piTotal[j] * 100.0;
+        const qPct = blResult.qTotal[j] * 100.0;
+        const muBlPct = blResult.muBlTotal[j] * 100.0;
+        return {
+          ticker: tk,
+          asset_class: metaA.asset_class || '—',
+          mkt_pct: Number((wMkt[j] * 100.0).toFixed(2)),
+          pi_pct: Number(piPct.toFixed(2)),
+          q_pct: Number(qPct.toFixed(2)),
+          mu_bl_pct: Number(muBlPct.toFixed(2)),
+          shift_pp: Number((muBlPct - piPct).toFixed(2)),
+          omega_pct: Number((blResult.omegaStd[j] * 100.0).toFixed(2)),
+        };
+      }).sort((a, b) => Math.abs(b.shift_pp) - Math.abs(a.shift_pp))
+      : [];
+
     // Fronteira eficiente + Sensibilidade (7 pontos)
     const frontierRes = computeFrontierAndSensitivity(
-      orderedTickers, activeMatrix, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov
+      orderedTickers, activeScenarioMatrix, probs, tauM, wMaxDec, activeMuM, rfAnn, assetsByTk, activeCov, activeMuAnn
     );
 
     populateShockOptions(orderedTickers, assetsByTk, optWeights);
     const shockRes = computeShockAnalysis(
-      orderedTickers, sample.retMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk
+      orderedTickers, sample.retMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov, wMkt, muAnn
     );
 
     // Backtest 12m (SEMPRE usando retornos históricos REAIS sem shift)
@@ -884,7 +1198,18 @@
 
     const elapsedMs = nowMs() - t0;
     if (statusEl) {
-      const modeLbl = state.mode === 'min_tsmad' ? 'Min TS-MAD' : 'Max Retorno';
+      let modeLbl;
+      if (state.optModel === 'markowitz') {
+        const objMap = {
+          max_sharpe: 'Máx. Sharpe',
+          min_vol: 'Mín. Vol.',
+          max_return_vol: 'Máx. Retorno',
+          max_utility: 'Utilidade δ',
+        };
+        modeLbl = `${state.mkVariant === 'bl' ? 'Markowitz + BL' : 'Markowitz'} · ${objMap[state.mkObjective] || state.mkObjective}`;
+      } else {
+        modeLbl = state.mode === 'min_tsmad' ? 'TS-MAD · Min TS-MAD' : 'TS-MAD · Max Retorno';
+      }
       statusEl.textContent = `JS puro (${modeLbl}) · ${orderedTickers.length} ativos × ${sCount} meses · ${fmtNum(elapsedMs, 1)} ms${optOk ? '' : ' · aviso'}`;
     }
 
@@ -892,16 +1217,21 @@
       orderedTickers,
       assetsByTk,
       sample,
-      activeMatrix,
+      activeMatrix: activeScenarioMatrix,
       muUserM,
+      muAnn,
+      activeMuAnn,
       tauM,
       cov,
+      activeCov,
       corr,
       optWeights,
       wMkt,
       optActive,
       optStats,
-      mktStats,
+      mktStats: mktStatsOut,
+      blResult,
+      blRows,
       diagnostics: { nEff, hhi, top3Pct, activeAssetsCount, weightedFeePct },
       allocRows,
       classOpt: aggregateByClass(orderedTickers, optWeights, assetsByTk),
@@ -922,6 +1252,7 @@
     renderAllocChart(lastResult);
     renderClassChart(lastResult);
     renderAllocTable(lastResult);
+    renderBlPanel(lastResult);
     renderFrontierChart(lastResult);
     renderContribChart(lastResult);
     renderHistChart(lastResult);
@@ -931,50 +1262,101 @@
     renderBacktest(lastResult);
   }
 
-  function computeFrontierAndSensitivity(tickers, activeMatrix, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov) {
+  function computeFrontierAndSensitivity(tickers, activeMatrix, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov, muAnn = null) {
+    const classes = Array.from(new Set(tickers.map((tk) => (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros')));
     if (tickers.length < 2) {
       const m = portfolioMonthlySeries(activeMatrix, [1]);
       const st = computePortfolioMetrics(m, tauM, rfAnn, muUserM[0]);
+      const expRetDisp = state.optModel === 'markowitz' && muAnn ? muAnn[0] * 100.0 : st.expRetAnnPct;
+      const volDisp = state.optModel === 'markowitz' ? Math.sqrt(Math.max(0, cov[0][0])) * 100.0 : st.volAnnPct;
       const pt = {
         paramLabel: 'Único',
-        exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        exp_ret_pct: Number(expRetDisp.toFixed(2)),
         tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
-        vol_pct: Number(st.volAnnPct.toFixed(2)),
-        sharpe: Number(st.sharpe.toFixed(2)),
+        vol_pct: Number(volDisp.toFixed(2)),
+        sharpe: Number((volDisp > 1e-4 ? (expRetDisp - rfAnn * 100.0) / volDisp : 0).toFixed(2)),
         prob_beat_pct: Number(st.probBeatPct.toFixed(1)),
         top_asset: tickers[0],
         classWeights: aggregateByClass(tickers, [1], assetsByTk),
       };
-      return { frontierPts: [pt], sweepRows: [pt], classes: Array.from(new Set(tickers.map((tk) => (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros'))) };
+      return { frontierPts: [pt], sweepRows: [pt], classes, sweepLabel: 'Único' };
     }
 
-    const minRes = ENGINE.solveTargetSemiMAD(activeMatrix, probs, tauM, wMaxDec, null, muUserM);
-    const rLow = minRes.expReturn;
-    const rMax = ENGINE.maxFeasibleReturn(muUserM, wMaxDec);
-    const classes = Array.from(new Set(tickers.map((tk) => (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros')));
-
-    // Fronteira eficiente (11 pontos para velocidade instantânea no navegador)
-    const nFront = 11;
-    const frontierPts = [];
-    const evalWeights = (w, label) => {
+    const evalWeights = (w, label, muOverrideAnn = null) => {
       const pR = portfolioMonthlySeries(activeMatrix, w);
       const st = computePortfolioMetrics(pR, tauM, rfAnn, dot(w, muUserM));
       const cW = aggregateByClass(tickers, w, assetsByTk);
       let topIdx = 0;
       for (let i = 1; i < w.length; i += 1) if (w[i] > w[topIdx]) topIdx = i;
       const volC = Math.sqrt(Math.max(1e-10, dot(w, cov.map((r) => dot(r, w))))) * 100.0;
+      const expC = muOverrideAnn ? dot(w, muOverrideAnn) * 100.0 : st.expRetAnnPct;
+      const sharpeC = state.optModel === 'markowitz'
+        ? (volC > 1e-4 ? (expC - rfAnn * 100.0) / volC : 0)
+        : st.sharpe;
       return {
         paramLabel: label,
-        exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        exp_ret_pct: Number(expC.toFixed(2)),
         tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
         vol_pct: Number(volC.toFixed(2)),
-        sharpe: Number(st.sharpe.toFixed(2)),
+        sharpe: Number(sharpeC.toFixed(2)),
         prob_beat_pct: Number(st.probBeatPct.toFixed(1)),
         top_asset: `${tickers[topIdx]} (${fmtNum(w[topIdx] * 100, 0)}%)`,
         classWeights: cW,
       };
     };
 
+    if (state.optModel === 'markowitz') {
+      const mVec = muAnn || muUserM.map((m) => monthlyToAnnComp(m));
+      const minRes = ENGINE.solveMarkowitzMinVol(cov, wMaxDec);
+      const rLow = dot(minRes.weights, mVec);
+      const rMax = ENGINE.maxFeasibleReturn(mVec, wMaxDec);
+      const nFront = 13;
+      const frontierPts = [evalWeights(minRes.weights, `${fmtNum(rLow * 100, 1)}%`, mVec)];
+      if (rMax > rLow + 1e-5) {
+        for (let k = 1; k < nFront; k += 1) {
+          const rReq = rLow + (k / (nFront - 1)) * (rMax - rLow) - (k === nFront - 1 ? 1e-7 : 0);
+          const res = ENGINE.solveMarkowitzMinVolForReturn(cov, mVec, rReq, wMaxDec);
+          frontierPts.push(evalWeights(res.weights, `${fmtNum(rReq * 100, 1)}%`, mVec));
+        }
+      }
+
+      let sweepRows = [];
+      let sweepLabel = 'Aversão δ';
+      if (state.mkObjective === 'min_vol') {
+        sweepLabel = 'Ret. mínimo (a.a.)';
+        if (rMax > rLow + 1e-5) {
+          const idxs = [0, 2, 4, 6, 8, 10, nFront - 1];
+          sweepRows = idxs.map((i) => frontierPts[Math.min(i, frontierPts.length - 1)]);
+        } else {
+          sweepRows = [frontierPts[0]];
+        }
+      } else if (state.mkObjective === 'max_return_vol') {
+        sweepLabel = 'Teto Vol. (a.a.)';
+        const minVol = minRes.vol;
+        const maxVol = Math.max(minVol + 1e-4, frontierPts[frontierPts.length - 1].vol_pct / 100.0);
+        for (let k = 0; k < 7; k += 1) {
+          const capV = minVol + (k / 6) * (maxVol - minVol);
+          const res = ENGINE.solveMarkowitzMaxReturnForVol(cov, mVec, capV, wMaxDec);
+          sweepRows.push(evalWeights(res.weights, `${fmtNum(capV * 100, 2)}%`, mVec));
+        }
+      } else {
+        sweepLabel = 'Aversão δ';
+        const deltas = [0.5, 1.0, 1.75, 2.5, 4.0, 6.0, 9.0];
+        sweepRows = deltas.map((d) => {
+          const res = ENGINE.solveMarkowitzUtility(cov, mVec, rfAnn, d, wMaxDec);
+          return evalWeights(res.weights, `δ=${fmtNum(d, 2)}`, mVec);
+        });
+      }
+      return { frontierPts, sweepRows, classes, sweepLabel };
+    }
+
+    const minRes = ENGINE.solveTargetSemiMAD(activeMatrix, probs, tauM, wMaxDec, null, muUserM);
+    const rLow = minRes.expReturn;
+    const rMax = ENGINE.maxFeasibleReturn(muUserM, wMaxDec);
+
+    // Fronteira eficiente (11 pontos para velocidade instantânea no navegador)
+    const nFront = 11;
+    const frontierPts = [];
     frontierPts.push(evalWeights(minRes.weights, `${fmtNum(monthlyToAnnComp(rLow) * 100, 1)}%`));
     if (rMax > rLow + 1e-5) {
       for (let k = 1; k < nFront; k += 1) {
@@ -1003,10 +1385,15 @@
       }
     }
 
-    return { frontierPts, sweepRows, classes };
+    return {
+      frontierPts,
+      sweepRows,
+      classes,
+      sweepLabel: state.mode === 'min_tsmad' ? 'Ret. mínimo (a.a.)' : 'Teto TS-MAD (a.a.)',
+    };
   }
 
-  function computeShockAnalysis(tickers, rawRetMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk) {
+  function computeShockAnalysis(tickers, rawRetMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov = null, wMkt = null, muAnn = null) {
     const target = state.shockTarget || `asset:${tickers[0]}`;
     const isClass = target.startsWith('class:');
     const targetKey = target.split(':').slice(1).join(':');
@@ -1020,17 +1407,45 @@
     if (!targetIndices.length) return { targetLabel: targetKey, rows: [] };
 
     const shocksPp = [-4, -2, 0, 2, 4];
+    const confVec = new Array(tickers.length).fill(clamp(state.blConfPct / 100.0, 0.001, 0.999));
+    const baseMuAnn = muAnn || muUserM.map((m) => monthlyToAnnComp(m));
     const rows = shocksPp.map((dPp) => {
-      const muSh = muUserM.slice();
+      const muShAnn = baseMuAnn.slice();
       targetIndices.forEach((j) => {
-        const baseAnn = monthlyToAnnComp(muUserM[j]);
-        muSh[j] = annToMonthlyComp(baseAnn + dPp / 100.0);
+        muShAnn[j] = baseMuAnn[j] + dPp / 100.0;
       });
+      const muSh = muShAnn.map((r) => annToMonthlyComp(r));
       const matSh = buildActiveMatrix(rawRetMatrix, muHistM, muSh, state.centerScenarios);
       let w;
       let feasible = true;
+      let effMuAnn = muShAnn;
+      let effCov = cov;
+
       if (tickers.length === 1) {
         w = [1.0];
+      } else if (state.optModel === 'markowitz' && cov) {
+        const obj = state.mkObjective;
+        const targetVal = obj === 'min_vol'
+          ? state.mkMinRetPct / 100.0
+          : (obj === 'max_return_vol' ? Math.max(0.0005, state.mkMaxVolPct / 100.0) : null);
+        let mkRes;
+        if (state.mkVariant === 'bl' && wMkt) {
+          mkRes = ENGINE.solveMarkowitzBlackLitterman(
+            cov, wMkt, muShAnn, confVec, rfAnn, state.mkDelta, state.blTau, wMaxDec, obj, targetVal,
+          );
+          effMuAnn = mkRes.bl.muBlTotal;
+          effCov = mkRes.bl.sigmaBl;
+        } else if (obj === 'min_vol') {
+          mkRes = ENGINE.solveMarkowitzMinVolForReturn(cov, muShAnn, targetVal, wMaxDec);
+        } else if (obj === 'max_return_vol') {
+          mkRes = ENGINE.solveMarkowitzMaxReturnForVol(cov, muShAnn, targetVal, wMaxDec);
+        } else if (obj === 'max_utility') {
+          mkRes = ENGINE.solveMarkowitzUtility(cov, muShAnn, rfAnn, state.mkDelta, wMaxDec);
+        } else {
+          mkRes = ENGINE.solveMarkowitzMaxSharpe(cov, muShAnn, rfAnn, wMaxDec);
+        }
+        w = mkRes.weights;
+        feasible = Boolean(mkRes.ok);
       } else if (state.mode === 'min_tsmad') {
         const rMinM = annToMonthlyComp(state.minRetPct / 100.0);
         const maxM = ENGINE.maxFeasibleReturn(muSh, wMaxDec);
@@ -1053,14 +1468,21 @@
       const pR = portfolioMonthlySeries(matSh, w);
       const st = computePortfolioMetrics(pR, tauM, rfAnn, dot(w, muSh));
       const targetWeightPct = targetIndices.reduce((acc, j) => acc + w[j] * 100.0, 0);
+      const expRetDisp = state.optModel === 'markowitz' ? dot(w, effMuAnn) * 100.0 : st.expRetAnnPct;
+      const volDisp = (state.optModel === 'markowitz' && effCov)
+        ? Math.sqrt(Math.max(1e-10, dot(w, effCov.map((r) => dot(r, w))))) * 100.0
+        : st.volAnnPct;
+      const sharpeDisp = state.optModel === 'markowitz'
+        ? (volDisp > 1e-4 ? (expRetDisp - rfAnn * 100.0) / volDisp : 0)
+        : st.sharpe;
       return {
         shock_label: dPp === 0 ? 'Base (0 p.p.)' : `${dPp > 0 ? '+' : ''}${dPp} p.p.`,
         shock_pp: dPp,
         target_weight_pct: Number(targetWeightPct.toFixed(2)),
-        exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        exp_ret_pct: Number(expRetDisp.toFixed(2)),
         tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
-        vol_pct: Number(st.volAnnPct.toFixed(2)),
-        sharpe: Number(st.sharpe.toFixed(2)),
+        vol_pct: Number(volDisp.toFixed(2)),
+        sharpe: Number(sharpeDisp.toFixed(2)),
         feasible: feasible ? 'OK' : 'Limite',
       };
     });
@@ -1136,6 +1558,7 @@
     const sub = document.getElementById('calc-alloc-sub');
     if (sub) sub.textContent = `${res.diagnostics.activeAssetsCount} ativo(s) > 0,05% · w_max: ${state.wMaxPct}%`;
     const rows = res.allocRows.slice().reverse();
+    const optLbl = `${getModelDisplayLabel()} (%)`;
     chart.setOption({
       animationDuration: 260,
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtPct(v, 2) },
@@ -1144,7 +1567,7 @@
       xAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
       yAxis: { type: 'category', data: rows.map((r) => r.ticker), axisLabel: { color: pal.text, fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 } },
       series: [
-        { name: 'Ótima TS-MAD (%)', type: 'bar', data: rows.map((r) => r.opt_pct), itemStyle: { color: pal.primary }, barMaxWidth: 13 },
+        { name: optLbl, type: 'bar', data: rows.map((r) => r.opt_pct), itemStyle: { color: pal.primary }, barMaxWidth: 13 },
         { name: 'Equilíbrio (%)', type: 'bar', data: rows.map((r) => r.mkt_pct), itemStyle: { color: pal.neutral, opacity: 0.6 }, barMaxWidth: 13 },
       ],
     });
@@ -1156,6 +1579,7 @@
     if (!chart) return;
     const classes = Array.from(new Set(Object.keys(res.classOpt).concat(Object.keys(res.classMkt))))
       .sort((a, b) => (res.classOpt[b] || 0) - (res.classOpt[a] || 0));
+    const optLbl = `${getModelDisplayLabel()} (%)`;
     chart.setOption({
       animationDuration: 260,
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtPct(v, 2) },
@@ -1164,7 +1588,7 @@
       xAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
       yAxis: { type: 'category', data: classes.slice().reverse(), axisLabel: { color: pal.text, fontSize: 11 } },
       series: [
-        { name: 'Ótima TS-MAD (%)', type: 'bar', data: classes.slice().reverse().map((c) => Number((res.classOpt[c] || 0).toFixed(2))), itemStyle: { color: pal.primary }, barMaxWidth: 16 },
+        { name: optLbl, type: 'bar', data: classes.slice().reverse().map((c) => Number((res.classOpt[c] || 0).toFixed(2))), itemStyle: { color: pal.primary }, barMaxWidth: 16 },
         { name: 'Equilíbrio (%)', type: 'bar', data: classes.slice().reverse().map((c) => Number((res.classMkt[c] || 0).toFixed(2))), itemStyle: { color: pal.warn, opacity: 0.7 }, barMaxWidth: 16 },
       ],
     });
@@ -1177,7 +1601,7 @@
       { key: 'opt_pct', label: 'Ótima (%)', numeric: true, render: (v) => `<strong>${fmtPct(v, 2)}</strong>` },
       { key: 'mkt_pct', label: 'Equil. (%)', numeric: true, render: (v) => fmtPct(v, 2) },
       { key: 'delta_pp', label: 'Δ (p.p.)', numeric: true, render: (v) => fmtSignedPp(v, 2) },
-      { key: 'exp_ret_pct', label: 'Previsto a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'exp_ret_pct', label: state.optModel === 'markowitz' && state.mkVariant === 'bl' ? 'Posterior μ_BL' : 'Previsto a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
       { key: 'ret_12m_pct', label: 'Últ. 12m', numeric: true, render: (v) => fmtSignedPct(v, 2) },
       { key: 'tsmad_pct', label: 'TS-MAD a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
       { key: 'vol_pct', label: 'Vol. a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
@@ -1190,10 +1614,37 @@
         columns, rows: res.allocRows, pageSize: 20,
         searchInputId: 'calc-alloc-search',
         exportBtnId: 'calc-alloc-export',
-        csvName: 'calculadora_tsmad_alocacao.csv',
+        csvName: 'calculadora_portfolio_alocacao.csv',
       });
     } else {
       allocTableCtrl.update(res.allocRows);
+    }
+  }
+
+  function renderBlPanel(res) {
+    const panel = document.getElementById('calc-bl-panel');
+    const sub = document.getElementById('calc-bl-sub');
+    if (!panel) return;
+    const show = state.optModel === 'markowitz' && state.mkVariant === 'bl' && res.blRows && res.blRows.length > 0;
+    panel.hidden = !show;
+    if (!show) return;
+    if (sub) {
+      sub.textContent = `δ = ${fmtNum(state.mkDelta, 2)} · τ_BL = ${fmtNum(state.blTau, 3)} · Confiança Idzorek = ${fmtPct(state.blConfPct, 0)}`;
+    }
+    const cols = [
+      { key: 'ticker', label: 'Ticker' },
+      { key: 'asset_class', label: 'Classe' },
+      { key: 'mkt_pct', label: 'Peso Eq. (%)', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'pi_pct', label: 'Prior π (a.a.)', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'q_pct', label: 'Visão Q (a.a.)', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'mu_bl_pct', label: 'Posterior μ_BL', numeric: true, render: (v) => `<strong>${fmtPct(v, 2)}</strong>` },
+      { key: 'shift_pp', label: 'Ajuste (μ_BL − π)', numeric: true, render: (v) => fmtSignedPp(v, 2) },
+      { key: 'omega_pct', label: 'Desv. Ω (%)', numeric: true, render: (v) => fmtPct(v, 2) },
+    ];
+    if (!blTableCtrl) {
+      blTableCtrl = createInteractiveTable('calc-bl-table', { columns: cols, rows: res.blRows, pageSize: 25 });
+    } else {
+      blTableCtrl.update(res.blRows);
     }
   }
 
@@ -1201,10 +1652,17 @@
     const pal = themePalette();
     const chart = createChart('chart-calc-frontier');
     if (!chart) return;
+    const isMk = state.optModel === 'markowitz';
+    const xKey = isMk ? 'vol_pct' : 'tsmad_pct';
+    const xName = isMk ? 'Volatilidade (% a.a.)' : 'TS-MAD (% a.a.)';
+    const xShort = isMk ? 'Vol.' : 'TS-MAD';
+    const optLbl = getModelDisplayLabel();
     const pts = res.frontierRes.frontierPts;
     const sub = document.getElementById('calc-frontier-sub');
     if (sub) {
-      sub.textContent = `${pts.length} pontos na fronteira · Alvo τ = ${fmtPct(state.tauPct, 2)} · w_max = ${state.wMaxPct}%`;
+      sub.textContent = isMk
+        ? `${pts.length} pontos na fronteira · ${getModelLongLabel()} · w_max = ${state.wMaxPct}%`
+        : `${pts.length} pontos na fronteira · Alvo τ = ${fmtPct(state.tauPct, 2)} · w_max = ${state.wMaxPct}%`;
     }
     chart.setOption({
       animationDuration: 260,
@@ -1215,13 +1673,13 @@
           const lbl = Array.isArray(d) ? p.seriesName : (d.name || p.seriesName);
           const x = Array.isArray(d) ? d[0] : d.value[0];
           const y = Array.isArray(d) ? d[1] : d.value[1];
-          return `<strong>${lbl}</strong><br/>TS-MAD: ${fmtPct(x, 2)} a.a.<br/>Retorno previsto: ${fmtPct(y, 2)} a.a.`;
+          return `<strong>${lbl}</strong><br/>${xShort}: ${fmtPct(x, 2)} a.a.<br/>Retorno previsto: ${fmtPct(y, 2)} a.a.`;
         },
       },
       legend: { top: 0, textStyle: { color: pal.muted } },
       grid: { top: 38, left: 60, right: 24, bottom: 42 },
       xAxis: {
-        type: 'value', name: 'TS-MAD (% a.a.)', nameLocation: 'middle', nameGap: 26,
+        type: 'value', name: xName, nameLocation: 'middle', nameGap: 26,
         nameTextStyle: { color: pal.muted },
         axisLabel: { color: pal.muted, formatter: (v) => `${v}%` },
         splitLine: { lineStyle: { color: pal.grid } },
@@ -1234,13 +1692,13 @@
       },
       series: [
         {
-          name: 'Fronteira TS-MAD',
+          name: isMk ? `Fronteira ${getModelLongLabel()}` : 'Fronteira TS-MAD',
           type: 'line',
           smooth: 0.2,
           symbolSize: 6,
           lineStyle: { width: 2.4, color: pal.primary },
           itemStyle: { color: pal.primary },
-          data: pts.map((pt) => [pt.tsmad_pct, pt.exp_ret_pct]),
+          data: pts.map((pt) => [pt[xKey], pt.exp_ret_pct]),
         },
         {
           name: 'Ativos individuais',
@@ -1248,7 +1706,7 @@
           symbolSize: 9,
           itemStyle: { color: pal.neutral, opacity: 0.72 },
           label: { show: true, position: 'top', formatter: (p) => p.data.name, color: pal.muted, fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
-          data: res.allocRows.map((a) => ({ name: a.ticker, value: [a.tsmad_pct, a.exp_ret_pct] })),
+          data: res.allocRows.map((a) => ({ name: a.ticker, value: [a[xKey], a.exp_ret_pct] })),
         },
         {
           name: 'Equilíbrio',
@@ -1256,15 +1714,21 @@
           symbol: 'diamond',
           symbolSize: 14,
           itemStyle: { color: pal.warn },
-          data: [{ name: 'Equilíbrio de Mercado', value: [Number(res.mktStats.tsmadAnnPct.toFixed(2)), Number(res.mktStats.expRetAnnPct.toFixed(2))] }],
+          data: [{
+            name: 'Equilíbrio de Mercado',
+            value: [Number((isMk ? res.mktStats.volAnnPct : res.mktStats.tsmadAnnPct).toFixed(2)), Number(res.mktStats.expRetAnnPct.toFixed(2))],
+          }],
         },
         {
-          name: 'Ótima TS-MAD',
+          name: optLbl,
           type: 'scatter',
           symbol: 'circle',
           symbolSize: 16,
           itemStyle: { color: pal.ok, borderColor: pal.text, borderWidth: 1.5 },
-          data: [{ name: 'Carteira Ótima', value: [Number(res.optStats.tsmadAnnPct.toFixed(2)), Number(res.optStats.expRetAnnPct.toFixed(2))] }],
+          data: [{
+            name: 'Carteira Ótima',
+            value: [Number((isMk ? res.optStats.volAnnPct : res.optStats.tsmadAnnPct).toFixed(2)), Number(res.optStats.expRetAnnPct.toFixed(2))],
+          }],
         },
       ],
     });
@@ -1372,12 +1836,21 @@
 
   function renderSensitivity(res) {
     const pal = themePalette();
-    const { sweepRows, classes } = res.frontierRes;
-    const isMin = state.mode === 'min_tsmad';
-    const xLabel = isMin ? 'Ret. mínimo (a.a.)' : 'Teto TS-MAD (a.a.)';
+    const { sweepRows, classes, sweepLabel } = res.frontierRes;
+    const xLabel = sweepLabel || (state.mode === 'min_tsmad' ? 'Ret. mínimo (a.a.)' : 'Teto TS-MAD (a.a.)');
     const titleEl = document.getElementById('calc-sens-alloc-title');
     const subEl = document.getElementById('calc-sens-alloc-sub');
-    if (titleEl) titleEl.textContent = isMin ? 'Rotação por Classe ao Subir o Retorno Mínimo' : 'Rotação por Classe ao Ampliar o Teto TS-MAD';
+    if (titleEl) {
+      if (state.optModel === 'markowitz') {
+        if (state.mkObjective === 'min_vol') titleEl.textContent = 'Rotação por Classe ao Subir o Retorno Mínimo';
+        else if (state.mkObjective === 'max_return_vol') titleEl.textContent = 'Rotação por Classe ao Ampliar o Teto de Vol.';
+        else titleEl.textContent = 'Rotação por Classe conforme Aversão a Risco (δ)';
+      } else {
+        titleEl.textContent = state.mode === 'min_tsmad'
+          ? 'Rotação por Classe ao Subir o Retorno Mínimo'
+          : 'Rotação por Classe ao Ampliar o Teto TS-MAD';
+      }
+    }
     if (subEl) subEl.textContent = `Eixo X: ${xLabel}`;
 
     const cAlloc = createChart('chart-calc-sens-alloc');
@@ -1479,15 +1952,16 @@
   function renderBacktest(res) {
     const pal = themePalette();
     const bLabel = res.benchLabel;
+    const optLbl = getModelDisplayLabel();
     const btSub = document.getElementById('calc-bt-subtitle');
     const btPer = document.getElementById('calc-bt-period');
     const btSumSub = document.getElementById('calc-bt-summary-sub');
     const btHit = document.getElementById('calc-bt-hitrate');
     if (btSub) {
-      btSub.textContent = `Desempenho mensal REALIZADO nos últimos ${res.btLen} meses (${res.btMonths[0]} a ${res.btMonths[res.btLen - 1]}) — Ótima TS-MAD vs. Equilíbrio vs. ${bLabel}.`;
+      btSub.textContent = `Desempenho mensal REALIZADO nos últimos ${res.btLen} meses (${res.btMonths[0]} a ${res.btMonths[res.btLen - 1]}) — ${optLbl} vs. Equilíbrio vs. ${bLabel}.`;
     }
     if (btPer) btPer.textContent = `${res.btMonths[0]} a ${res.btMonths[res.btLen - 1]} (${res.btLen} meses)`;
-    if (btSumSub) btSumSub.textContent = `Ótima TS-MAD × Equilíbrio × ${bLabel}`;
+    if (btSumSub) btSumSub.textContent = `${optLbl} × Equilíbrio × ${bLabel}`;
     if (btHit) btHit.textContent = `Taxa de acerto: ${fmtPct(res.btOpt.hitRatePct, 1)} dos meses ≥ ${bLabel}`;
 
     const diffVsBench = res.btOpt.cumPct - res.btBench.cumPct;
@@ -1518,7 +1992,7 @@
         xAxis: { type: 'category', data: cumLabels, axisLabel: { color: pal.muted } },
         yAxis: { type: 'value', scale: true, axisLabel: { color: pal.muted }, splitLine: { lineStyle: { color: pal.grid } } },
         series: [
-          { name: 'Ótima TS-MAD', type: 'line', smooth: 0.2, symbolSize: 5, lineStyle: { width: 2.5, color: pal.primary }, itemStyle: { color: pal.primary }, data: [100].concat(res.btOpt.curve) },
+          { name: optLbl, type: 'line', smooth: 0.2, symbolSize: 5, lineStyle: { width: 2.5, color: pal.primary }, itemStyle: { color: pal.primary }, data: [100].concat(res.btOpt.curve) },
           { name: 'Equilíbrio', type: 'line', smooth: 0.2, symbolSize: 4, lineStyle: { width: 2, type: 'dashed', color: pal.warn }, itemStyle: { color: pal.warn }, data: [100].concat(res.btMkt.curve) },
           { name: bLabel, type: 'line', smooth: 0.2, symbolSize: 4, lineStyle: { width: 2, color: pal.ok }, itemStyle: { color: pal.ok }, data: [100].concat(res.btBench.curve) },
         ],
@@ -1535,7 +2009,7 @@
         xAxis: { type: 'category', data: res.btMonths, axisLabel: { color: pal.muted, rotate: 28 } },
         yAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
         series: [
-          { name: 'Ótima TS-MAD', type: 'bar', data: res.btMonthlyRows.map((r) => r.opt_pct), itemStyle: { color: pal.primary }, barMaxWidth: 14 },
+          { name: optLbl, type: 'bar', data: res.btMonthlyRows.map((r) => r.opt_pct), itemStyle: { color: pal.primary }, barMaxWidth: 14 },
           { name: 'Equilíbrio', type: 'bar', data: res.btMonthlyRows.map((r) => r.mkt_pct), itemStyle: { color: pal.warn, opacity: 0.78 }, barMaxWidth: 14 },
           { name: bLabel, type: 'bar', data: res.btMonthlyRows.map((r) => r.bench_pct), itemStyle: { color: pal.ok, opacity: 0.75 }, barMaxWidth: 14 },
         ],
@@ -1552,7 +2026,7 @@
         xAxis: { type: 'category', data: res.btMonths, axisLabel: { color: pal.muted, rotate: 28 } },
         yAxis: { type: 'value', max: 0.5, axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
         series: [
-          { name: 'Ótima TS-MAD', type: 'line', smooth: 0.15, lineStyle: { width: 2, color: pal.err }, areaStyle: { color: hexToRgba(pal.err, 0.14) }, itemStyle: { color: pal.err }, data: res.btOpt.ddCurve },
+          { name: optLbl, type: 'line', smooth: 0.15, lineStyle: { width: 2, color: pal.err }, areaStyle: { color: hexToRgba(pal.err, 0.14) }, itemStyle: { color: pal.err }, data: res.btOpt.ddCurve },
           { name: 'Equilíbrio', type: 'line', smooth: 0.15, lineStyle: { width: 1.8, type: 'dashed', color: pal.neutral }, itemStyle: { color: pal.neutral }, data: res.btMkt.ddCurve },
         ],
       });
@@ -1610,7 +2084,7 @@
 
     const sumRows = [
       {
-        portfolio: 'Ótima TS-MAD',
+        portfolio: optLbl,
         cum_pct: Number(res.btOpt.cumPct.toFixed(2)),
         vs_bench_pp: Number((res.btOpt.cumPct - res.btBench.cumPct).toFixed(2)),
         pct_bench: res.btBench.cumPct > 0.05 ? Number(((res.btOpt.cumPct / res.btBench.cumPct) * 100).toFixed(1)) : null,
@@ -1739,6 +2213,14 @@
     state.minRetPct = selic;
     state.maxTsmadAuto = true;
     state.wMaxPct = 100;
+    state.optModel = 'tsmad';
+    state.mkVariant = 'classic';
+    state.mkObjective = 'max_sharpe';
+    state.mkMinRetPct = selic;
+    state.mkMaxVolAuto = true;
+    state.mkDelta = 2.5;
+    state.blTau = 0.05;
+    state.blConfPct = 50;
     state.shockTarget = null;
 
     const proxyCb = document.getElementById('calc-use-proxy');
@@ -1750,10 +2232,18 @@
     if (rMin) rMin.checked = true;
     if (rMax) rMax.checked = false;
 
+    const rMkSharpe = document.getElementById('calc-mk-obj-sharpe');
+    if (rMkSharpe) rMkSharpe.checked = true;
+
     [
       ['calc-tau-range', 'calc-tau-input', selic.toFixed(2)],
       ['calc-min-ret-range', 'calc-min-ret-input', selic.toFixed(2)],
       ['calc-wmax-range', 'calc-wmax-input', '100'],
+      ['calc-mk-wmax-range', 'calc-mk-wmax-input', '100'],
+      ['calc-mk-min-ret-range', 'calc-mk-min-ret-input', selic.toFixed(2)],
+      ['calc-mk-delta-range', 'calc-mk-delta-input', '2.5'],
+      ['calc-bl-tau-range', 'calc-bl-tau-input', '0.05'],
+      ['calc-bl-conf-range', 'calc-bl-conf-input', '50'],
     ].forEach(([rId, iId, val]) => {
       const rEl = document.getElementById(rId);
       const iEl = document.getElementById(iId);
@@ -1762,6 +2252,8 @@
     });
 
     syncModeUI();
+    syncMarkowitzUI();
+    syncModelUI();
     renderAssetChecklist();
     syncWMaxBounds();
     renderExpectedRetInputs();
@@ -1824,13 +2316,58 @@
       });
     });
 
+    // Submenu da Seção 3 (TS-MAD | Markowitz)
+    ['calc-model-tab-tsmad', 'calc-model-tab-markowitz'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('click', (ev) => {
+        const model = ev.currentTarget.getAttribute('data-calc-model');
+        if (!model || model === state.optModel) return;
+        state.optModel = model;
+        syncModelUI();
+        if (model === 'markowitz') syncMarkowitzUI();
+        computeAndRender();
+      });
+    });
+
+    // Variante Markowitz (Clássico | Black-Litterman)
+    ['calc-mk-var-classic', 'calc-mk-var-bl'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('click', (ev) => {
+        const variant = ev.currentTarget.getAttribute('data-mk-variant');
+        if (!variant || variant === state.mkVariant) return;
+        state.mkVariant = variant;
+        syncMarkowitzUI();
+        computeAndRender();
+      });
+    });
+
+    // Objetivos Markowitz
+    ['calc-mk-obj-sharpe', 'calc-mk-obj-minvol', 'calc-mk-obj-maxret', 'calc-mk-obj-utility'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('change', (ev) => {
+        if (!ev.target.checked) return;
+        state.mkObjective = ev.target.value;
+        syncMarkowitzUI();
+        computeAndRender();
+      });
+    });
+
     bindRangePair('calc-min-ret-range', 'calc-min-ret-input', () => state.minRetPct, (v) => { state.minRetPct = v; }, { min: -50, max: 150, digits: 2, isEnabled: () => state.mode === 'min_tsmad' });
     bindRangePair('calc-max-tsmad-range', 'calc-max-tsmad-input', () => state.maxTsmadPct, (v) => { state.maxTsmadAuto = false; state.maxTsmadPct = v; }, { min: 0, max: 80, digits: 2, isEnabled: () => state.mode === 'max_return' });
     bindRangePair('calc-tau-range', 'calc-tau-input', () => state.tauPct, (v) => { state.tauPct = v; }, { min: -20, max: 50, digits: 2 });
     bindRangePair('calc-wmax-range', 'calc-wmax-input', () => state.wMaxPct, (v) => {
       const minCap = minCapForCount(Math.max(1, state.selected.size));
       state.wMaxPct = Math.round(clamp(v, minCap, 100));
+      syncWMaxValues(state.wMaxPct);
     }, { min: 5, max: 100, digits: 0 });
+    bindRangePair('calc-mk-wmax-range', 'calc-mk-wmax-input', () => state.wMaxPct, (v) => {
+      const minCap = minCapForCount(Math.max(1, state.selected.size));
+      state.wMaxPct = Math.round(clamp(v, minCap, 100));
+      syncWMaxValues(state.wMaxPct);
+    }, { min: 5, max: 100, digits: 0 });
+
+    bindRangePair('calc-mk-min-ret-range', 'calc-mk-min-ret-input', () => state.mkMinRetPct, (v) => { state.mkMinRetPct = v; }, { min: -50, max: 150, digits: 2, isEnabled: () => state.optModel === 'markowitz' && state.mkObjective === 'min_vol' });
+    bindRangePair('calc-mk-max-vol-range', 'calc-mk-max-vol-input', () => state.mkMaxVolPct, (v) => { state.mkMaxVolAuto = false; state.mkMaxVolPct = v; }, { min: 0.1, max: 100, digits: 2, isEnabled: () => state.optModel === 'markowitz' && state.mkObjective === 'max_return_vol' });
+    bindRangePair('calc-mk-delta-range', 'calc-mk-delta-input', () => state.mkDelta, (v) => { state.mkDelta = v; }, { min: 0.1, max: 20, digits: 2, isEnabled: () => state.optModel === 'markowitz' && (state.mkVariant === 'bl' || state.mkObjective === 'max_utility') });
+    bindRangePair('calc-bl-tau-range', 'calc-bl-tau-input', () => state.blTau, (v) => { state.blTau = v; }, { min: 0.005, max: 1, digits: 3, isEnabled: () => state.optModel === 'markowitz' && state.mkVariant === 'bl' });
+    bindRangePair('calc-bl-conf-range', 'calc-bl-conf-input', () => state.blConfPct, (v) => { state.blConfPct = Math.round(v); }, { min: 1, max: 99, digits: 0, isEnabled: () => state.optModel === 'markowitz' && state.mkVariant === 'bl' });
 
     document.getElementById('calc-min-ret-default')?.addEventListener('click', () => {
       if (state.mode !== 'min_tsmad') return;
@@ -1856,25 +2393,40 @@
       if (rng) rng.value = String(clamp(selic, Number(rng.min), Number(rng.max)));
       computeAndRender();
     });
-    document.getElementById('calc-wmax-35')?.addEventListener('click', () => {
+    const applyWmax35 = () => {
       const v = Math.max(35, minCapForCount(Math.max(1, state.selected.size)));
       state.wMaxPct = v;
-      const inp = document.getElementById('calc-wmax-input');
-      const rng = document.getElementById('calc-wmax-range');
-      if (inp) inp.value = String(v);
-      if (rng) rng.value = String(v);
+      syncWMaxValues(v);
+      computeAndRender();
+    };
+    document.getElementById('calc-wmax-35')?.addEventListener('click', applyWmax35);
+    document.getElementById('calc-mk-wmax-35')?.addEventListener('click', applyWmax35);
+
+    document.getElementById('calc-mk-min-ret-default')?.addEventListener('click', () => {
+      if (state.mkObjective !== 'min_vol') return;
+      const selic = Number(calcData.selic_today_pct ?? 13.0);
+      state.mkMinRetPct = selic;
+      const inp = document.getElementById('calc-mk-min-ret-input');
+      const rng = document.getElementById('calc-mk-min-ret-range');
+      if (inp) inp.value = selic.toFixed(2);
+      if (rng) rng.value = String(clamp(selic, Number(rng.min), Number(rng.max)));
+      computeAndRender();
+    });
+    document.getElementById('calc-mk-max-vol-default')?.addEventListener('click', () => {
+      if (state.mkObjective !== 'max_return_vol') return;
+      state.mkMaxVolAuto = true;
       computeAndRender();
     });
 
     document.getElementById('calc-shock-target')?.addEventListener('change', (ev) => {
       state.shockTarget = ev.target.value;
       if (lastResult) {
-        const { sample, tauM, muUserM, assetsByTk } = lastResult;
+        const { sample, tauM, muUserM, assetsByTk, cov, wMkt, muAnn } = lastResult;
         const { muHistM } = computeCovAndCorr(sample.retMatrix);
         const probs = new Array(sample.months.length).fill(1.0 / sample.months.length);
         const wMaxDec = clamp(state.wMaxPct / 100.0, 1.0 / lastResult.orderedTickers.length + 1e-4, 1.0);
         const rfAnn = Number(calcData.selic_today_pct ?? 13.0) / 100.0;
-        lastResult.shockRes = computeShockAnalysis(lastResult.orderedTickers, sample.retMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk);
+        lastResult.shockRes = computeShockAnalysis(lastResult.orderedTickers, sample.retMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov, wMkt, muAnn);
         renderShock(lastResult);
       }
     });
@@ -1889,6 +2441,7 @@
       if (!lastResult) return;
       renderAllocChart(lastResult);
       renderClassChart(lastResult);
+      renderBlPanel(lastResult);
       renderFrontierChart(lastResult);
       renderContribChart(lastResult);
       renderHistChart(lastResult);

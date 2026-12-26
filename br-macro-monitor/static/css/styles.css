@@ -1564,3 +1564,94 @@ html.dark .info-tip-box {
   }
 }
 
+/* ── Submenu da Seção 3: Target Semi-MAD | Markowitz (Clássico / BL) ── */
+.calc-model-submenu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.calc-model-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.calc-model-tab:hover {
+  color: var(--text);
+}
+.calc-model-tab.is-active {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+html.dark .calc-model-tab.is-active {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.calc-mk-variant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.calc-mk-var-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.calc-mk-obj-group {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.calc-mk-param-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.calc-bl-box {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.calc-bl-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 1120px) {
+  .calc-mk-obj-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 820px) {
+  .calc-mk-param-grid,
+  .calc-bl-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .calc-model-submenu {
+    display: flex;
+    width: 100%;
+  }
+  .calc-model-tab {
+    flex: 1;
+    text-align: center;
+    padding: 7px 10px;
+  }
+  .calc-mk-obj-group {
+    grid-template-columns: 1fr;
+  }
+}

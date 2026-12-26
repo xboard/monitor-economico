@@ -68,15 +68,21 @@
     </div>
   </section>
 
-  <section class="panel" aria-label="Parâmetros da otimização TS-MAD">
+  <section class="panel" aria-label="Parâmetros da otimização de portfólio">
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>3. Objetivo e parâmetros de otimização</h2>
-        <button type="button" class="info-tip info-tip-left" aria-label="Sobre os dois modos de otimização">i<span class="info-tip-box"><strong>Minimizar TS-MAD:</strong> encontra a carteira de menor perda esperada abaixo de τ que entrega pelo menos o retorno mínimo desejado (padrão: Selic do dia).<br /><br /><strong>Maximizar retorno:</strong> encontra a carteira de maior retorno esperado (segundo os retornos previstos na seção 2) cujo TS-MAD não ultrapasse o teto aceitável (padrão: TS-MAD do equilíbrio de mercado).</span></button>
+        <button type="button" class="info-tip info-tip-left" aria-label="Sobre os modelos de otimização">i<span class="info-tip-box"><strong>Target Semi-MAD:</strong> otimização linear (Simplex) focada em risco de baixa abaixo de τ.<br /><br /><strong>Markowitz:</strong> otimização média-variância (FISTA no <em>capped simplex</em>), permitindo escolher entre <strong>Clássico</strong> (retornos da seção 2) e <strong>Black–Litterman</strong> (equilíbrio de mercado + visões da seção 2 via Idzorek).</span></button>
       </div>
       <span class="pf-engine-status" id="calc-engine-status">Execução 100% client-side (JS puro)</span>
     </div>
 
+    <div class="calc-model-submenu" role="tablist" aria-label="Modelo de otimização da seção 3">
+      <button type="button" class="calc-model-tab is-active" id="calc-model-tab-tsmad" data-calc-model="tsmad" role="tab" aria-selected="true" aria-controls="calc-model-panel-tsmad">Target Semi-MAD</button>
+      <button type="button" class="calc-model-tab" id="calc-model-tab-markowitz" data-calc-model="markowitz" role="tab" aria-selected="false" aria-controls="calc-model-panel-markowitz">Markowitz (Clássico / Black–Litterman)</button>
+    </div>
+
+    <div id="calc-model-panel-tsmad" role="tabpanel" aria-labelledby="calc-model-tab-tsmad">
     <div class="calc-mode-group" role="radiogroup" aria-label="Objetivo da otimização">
       <label class="calc-mode-card is-active" id="calc-mode-card-min">
         <input type="radio" name="calc-mode" id="calc-mode-min" value="min_tsmad" checked />
@@ -167,6 +173,159 @@
         </div>
       </div>
     </div>
+    </div>
+
+    <div id="calc-model-panel-markowitz" role="tabpanel" aria-labelledby="calc-model-tab-markowitz" hidden>
+      <div class="calc-mk-variant-row">
+        <span class="calc-mk-var-label">Variante do modelo:</span>
+        <div class="td-seg" role="radiogroup" aria-label="Variante de Markowitz">
+          <button type="button" class="td-seg-btn is-active" id="calc-mk-var-classic" data-mk-variant="classic" aria-pressed="true">Clássico</button>
+          <button type="button" class="td-seg-btn" id="calc-mk-var-bl" data-mk-variant="bl" aria-pressed="false">Black–Litterman (Idzorek)</button>
+        </div>
+        <span class="calc-param-state" id="calc-mk-var-note">Usa diretamente os retornos previstos da seção 2 e covariância amostral.</span>
+      </div>
+
+      <div class="calc-mode-group calc-mk-obj-group" role="radiogroup" aria-label="Objetivo da otimização Markowitz">
+        <label class="calc-mode-card is-active" id="calc-mk-card-sharpe">
+          <input type="radio" name="calc-mk-obj" id="calc-mk-obj-sharpe" value="max_sharpe" checked />
+          <div>
+            <strong>Máximo Sharpe</strong>
+            <span>Carteira de tangência (maior prêmio por volatilidade)</span>
+          </div>
+        </label>
+        <label class="calc-mode-card" id="calc-mk-card-minvol">
+          <input type="radio" name="calc-mk-obj" id="calc-mk-obj-minvol" value="min_vol" />
+          <div>
+            <strong>Mínima Volatilidade</strong>
+            <span>Menor variância sujeita a retorno mínimo (padrão: Selic)</span>
+          </div>
+        </label>
+        <label class="calc-mode-card" id="calc-mk-card-maxret">
+          <input type="radio" name="calc-mk-obj" id="calc-mk-obj-maxret" value="max_return_vol" />
+          <div>
+            <strong>Maximizar retorno</strong>
+            <span>Maior retorno sujeito a teto de vol. (padrão: equilíbrio)</span>
+          </div>
+        </label>
+        <label class="calc-mode-card" id="calc-mk-card-utility">
+          <input type="radio" name="calc-mk-obj" id="calc-mk-obj-utility" value="max_utility" />
+          <div>
+            <strong>Utilidade Quadrática</strong>
+            <span>Maximiza μᵀw − (δ/2) wᵀΣw (padrão Black–Litterman)</span>
+          </div>
+        </label>
+      </div>
+
+      <div class="calc-param-grid calc-mk-param-grid">
+        <div class="field is-disabled" id="calc-mk-min-ret-field">
+          <div class="field-label-row">
+            <label for="calc-mk-min-ret-input">Retorno mínimo (% a.a.)</label>
+            <button type="button" class="info-tip" aria-label="Sobre retorno mínimo Markowitz">i<span class="info-tip-box">Ativo apenas em <strong>Mínima Volatilidade</strong>. Por padrão usa a Selic do dia.</span></button>
+          </div>
+          <div class="pf-param-inline">
+            <input type="range" id="calc-mk-min-ret-range" class="pf-range" min="-5" max="40" step="0.25" value="13" disabled />
+            <span class="pf-num-wrap">
+              <input type="number" id="calc-mk-min-ret-input" class="input pf-num-input" min="-50" max="150" step="0.1" value="13" disabled />
+              <span class="pf-num-unit">%</span>
+            </span>
+          </div>
+          <div class="calc-param-foot">
+            <button type="button" id="calc-mk-min-ret-default" class="calc-link-btn" disabled>Usar Selic do dia</button>
+            <span class="calc-param-state" id="calc-mk-min-ret-state">Inativo neste objetivo</span>
+          </div>
+        </div>
+
+        <div class="field is-disabled" id="calc-mk-max-vol-field">
+          <div class="field-label-row">
+            <label for="calc-mk-max-vol-input">Teto de volatilidade (% a.a.)</label>
+            <button type="button" class="info-tip" aria-label="Sobre teto de volatilidade">i<span class="info-tip-box">Ativo apenas em <strong>Maximizar retorno</strong>. Por padrão acompanha a volatilidade do equilíbrio de mercado.</span></button>
+          </div>
+          <div class="pf-param-inline">
+            <input type="range" id="calc-mk-max-vol-range" class="pf-range" min="0.5" max="40" step="0.25" value="8" disabled />
+            <span class="pf-num-wrap">
+              <input type="number" id="calc-mk-max-vol-input" class="input pf-num-input" min="0.1" max="100" step="0.1" value="8" disabled />
+              <span class="pf-num-unit">%</span>
+            </span>
+          </div>
+          <div class="calc-param-foot">
+            <button type="button" id="calc-mk-max-vol-default" class="calc-link-btn" disabled>Usar Vol. do equilíbrio</button>
+            <span class="calc-param-state" id="calc-mk-max-vol-state">Inativo neste objetivo</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <label for="calc-mk-wmax-input">Teto por ativo w<sub>max</sub> (%)</label>
+            <button type="button" class="info-tip" aria-label="Sobre teto por ativo Markowitz">i<span class="info-tip-box">Compartilhado com o modo TS-MAD. Use <strong>100%</strong> para irrestrito ou reduza para forçar diversificação.</span></button>
+          </div>
+          <div class="pf-param-inline">
+            <input type="range" id="calc-mk-wmax-range" class="pf-range" min="5" max="100" step="1" value="100" />
+            <span class="pf-num-wrap">
+              <input type="number" id="calc-mk-wmax-input" class="input pf-num-input" min="5" max="100" step="1" value="100" />
+              <span class="pf-num-unit">%</span>
+            </span>
+          </div>
+          <div class="calc-param-foot">
+            <button type="button" id="calc-mk-wmax-35" class="calc-link-btn">Atalho: diversificado (35%)</button>
+            <span class="calc-param-state">Compartilhado</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="calc-bl-box" id="calc-bl-params">
+        <div class="calc-param-grid calc-bl-grid">
+          <div class="field" id="calc-mk-delta-field">
+            <div class="field-label-row">
+              <label for="calc-mk-delta-input">Aversão a risco (δ)</label>
+              <button type="button" class="info-tip" aria-label="Sobre aversão a risco delta">i<span class="info-tip-box">Define o preço implícito do risco no equilíbrio de mercado (<code>π = δ · Σ · w<sub>mkt</sub></code>) e na função de <strong>Utilidade Quadrática</strong>. Valores típicos: 2,0 a 4,0.</span></button>
+            </div>
+            <div class="pf-param-inline">
+              <input type="range" id="calc-mk-delta-range" class="pf-range" min="0.5" max="10" step="0.25" value="2.5" />
+              <span class="pf-num-wrap">
+                <input type="number" id="calc-mk-delta-input" class="input pf-num-input" min="0.1" max="20" step="0.1" value="2.5" />
+                <span class="pf-num-unit">δ</span>
+              </span>
+            </div>
+            <div class="calc-param-foot">
+              <span class="calc-param-state" id="calc-mk-delta-state">Usado em BL / Utilidade</span>
+            </div>
+          </div>
+
+          <div class="field is-disabled" id="calc-bl-tau-field">
+            <div class="field-label-row">
+              <label for="calc-bl-tau-input">Incerteza do prior (τ<sub>BL</sub>)</label>
+              <button type="button" class="info-tip" aria-label="Sobre tau de Black-Litterman">i<span class="info-tip-box">Escala a variância do retorno de equilíbrio (<code>τ<sub>BL</sub> · Σ</code>). Quanto menor, mais forte é a âncora no equilíbrio de mercado frente às visões.</span></button>
+            </div>
+            <div class="pf-param-inline">
+              <input type="range" id="calc-bl-tau-range" class="pf-range" min="0.01" max="0.25" step="0.01" value="0.05" disabled />
+              <span class="pf-num-wrap">
+                <input type="number" id="calc-bl-tau-input" class="input pf-num-input" min="0.005" max="1" step="0.005" value="0.05" disabled />
+              </span>
+            </div>
+            <div class="calc-param-foot">
+              <span class="calc-param-state" id="calc-bl-tau-state">Ativo apenas em BL</span>
+            </div>
+          </div>
+
+          <div class="field is-disabled" id="calc-bl-conf-field">
+            <div class="field-label-row">
+              <label for="calc-bl-conf-input">Confiança nas visões (Idzorek)</label>
+              <button type="button" class="info-tip info-tip-right" aria-label="Sobre confiança de Idzorek">i<span class="info-tip-box">Peso percentual dado às visões da seção 2 (<code>Q</code>) no modelo de Idzorek. 0% aproxima o equilíbrio <code>π</code>; 100% aproxima totalmente suas visões <code>Q</code>.</span></button>
+            </div>
+            <div class="pf-param-inline">
+              <input type="range" id="calc-bl-conf-range" class="pf-range" min="5" max="95" step="5" value="50" disabled />
+              <span class="pf-num-wrap">
+                <input type="number" id="calc-bl-conf-input" class="input pf-num-input" min="1" max="99" step="1" value="50" disabled />
+                <span class="pf-num-unit">%</span>
+              </span>
+            </div>
+            <div class="calc-param-foot">
+              <span class="calc-param-state" id="calc-bl-conf-state">Ativo apenas em BL</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div class="calc-action-row">
       <button type="button" id="calc-run-btn" class="btn-primary">Calcular portfólio ótimo TS-MAD</button>
@@ -200,7 +359,7 @@
           <h2>Exposição por Classe de Ativo (%)</h2>
           <button type="button" class="info-tip info-tip-right" aria-label="Sobre exposição por classe">i<span class="info-tip-box">Agrupa os pesos da carteira ótima e do equilíbrio de mercado por classe macro (Pós-fixado, Crédito, Inflação, RV Brasil, Câmbio, RV Global, Alternativos).</span></button>
         </div>
-        <span class="panel-sub">Ótima TS-MAD vs. Equilíbrio</span>
+        <span class="panel-sub" id="calc-class-sub">Ótima TS-MAD vs. Equilíbrio</span>
       </div>
       <div id="chart-calc-class" class="chart-box chart-lg"></div>
     </article>
@@ -217,16 +376,27 @@
     <div id="calc-alloc-table" class="table-wrap"></div>
   </section>
 
+  <section class="panel" id="calc-bl-panel" hidden>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Black–Litterman: Prior de Equilíbrio (π) × Visões (Q) × Posterior (μ<sub>BL</sub>)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Sobre a tabela Black-Litterman">i<span class="info-tip-box">Mostra como as visões da seção 2 (<code>Q</code>) são combinadas com o retorno implícito de equilíbrio (<code>π = δ·Σ·w<sub>mkt</sub></code>) segundo a confiança de Idzorek e <code>τ<sub>BL</sub></code>, gerando o retorno posterior <code>μ<sub>BL</sub></code>.</span></button>
+      </div>
+      <span class="panel-sub" id="calc-bl-sub">—</span>
+    </div>
+    <div id="calc-bl-table" class="table-wrap"></div>
+  </section>
+
   <div class="global-section-head">
     <h2>Análise Estrutural do Portfólio</h2>
-    <p>Fronteira eficiente TS-MAD, decomposição de risco vs. retorno, distribuição de retornos mensais e matriz de correlação empírica.</p>
+    <p id="calc-struct-desc">Fronteira eficiente TS-MAD, decomposição de risco vs. retorno, distribuição de retornos mensais e matriz de correlação empírica.</p>
   </div>
 
   <section class="panel">
     <div class="panel-head">
       <div class="panel-title-row">
-        <h2>Fronteira Eficiente TS-MAD (Risco de Baixa × Retorno Previsto)</h2>
-        <button type="button" class="info-tip" aria-label="Sobre a fronteira eficiente TS-MAD">i<span class="info-tip-box">Curva com o menor TS-MAD possível para cada nível de retorno previsto factível, usando os ativos selecionados e o teto <code>w<sub>max</sub></code>. Os pontos individuais mostram risco e retorno previstos de cada ativo isolado.</span></button>
+        <h2 id="calc-frontier-title">Fronteira Eficiente TS-MAD (Risco de Baixa × Retorno Previsto)</h2>
+        <button type="button" class="info-tip" aria-label="Sobre a fronteira eficiente">i<span class="info-tip-box">Curva com o menor risco possível (TS-MAD ou Volatilidade em Markowitz) para cada nível de retorno previsto factível, usando os ativos selecionados e o teto <code>w<sub>max</sub></code>.</span></button>
       </div>
       <span class="panel-sub" id="calc-frontier-sub">—</span>
     </div>

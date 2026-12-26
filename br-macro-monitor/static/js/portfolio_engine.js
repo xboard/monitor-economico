@@ -1748,6 +1748,361 @@
     };
   }
 
+  /**
+   * Regulariza a matriz de covariância (simetria + ridge mínimo) para estabilidade numérica.
+   */
+  function regularizeCov(cov, ridge = 1e-8) {
+    const n = cov.length;
+    const out = Array.from({ length: n }, () => new Array(n).fill(0));
+    for (let i = 0; i < n; i += 1) {
+      for (let j = i; j < n; j += 1) {
+        const val = 0.5 * (Number(cov[i][j] || 0) + Number(cov[j][i] || 0));
+        out[i][j] = val;
+        out[j][i] = val;
+      }
+      out[i][i] = Math.max(ridge, out[i][i] + ridge);
+    }
+    return out;
+  }
+
+  /**
+   * Resolve min_w (0.5 * w^T H w - g^T w) sujeito a 0 <= w_i <= effCap, sum(w) = 1
+   * usando FISTA com reinício adaptativo e projeção exata no capped simplex.
+   */
+  function solveCappedQP(H, g, wMax, wInit = null, maxIter = 700, tol = 1e-11) {
+    const n = H.length;
+    const effCap = Math.max(wMax, 1.0 / n + 1e-6);
+    const L = estimateLipschitz(H);
+    const step = 1.0 / Math.max(L, 1e-10);
+
+    let w = wInit ? projectCappedSimplex(wInit, effCap) : projectCappedSimplex(new Array(n).fill(1.0 / n), effCap);
+    let y = w.slice();
+    let t = 1.0;
+
+    for (let it = 0; it < maxIter; it += 1) {
+      const Hy = matVec(H, y);
+      const stepVec = new Array(n);
+      for (let i = 0; i < n; i += 1) {
+        const grad = Hy[i] - (g ? g[i] : 0);
+        stepVec[i] = y[i] - step * grad;
+      }
+      const wNext = projectCappedSimplex(stepVec, effCap);
+
+      let maxDiff = 0;
+      let restartDot = 0;
+      for (let i = 0; i < n; i += 1) {
+        const dw = wNext[i] - w[i];
+        if (Math.abs(dw) > maxDiff) maxDiff = Math.abs(dw);
+        restartDot += (y[i] - wNext[i]) * dw;
+      }
+      if (maxDiff < tol) {
+        w = wNext;
+        break;
+      }
+      if (restartDot > 0) {
+        t = 1.0;
+        y = wNext.slice();
+      } else {
+        const tNext = 0.5 * (1.0 + Math.sqrt(1.0 + 4.0 * t * t));
+        const beta = (t - 1.0) / tNext;
+        for (let i = 0; i < n; i += 1) {
+          y[i] = wNext[i] + beta * (wNext[i] - w[i]);
+        }
+        t = tNext;
+      }
+      w = wNext;
+    }
+
+    const clipped = w.map((v) => clamp(v, 0, effCap));
+    const s = sumVec(clipped);
+    return s > 1e-12 ? clipped.map((v) => v / s) : new Array(n).fill(1.0 / n);
+  }
+
+  function portfolioVariance(cov, w) {
+    return Math.max(0, dot(w, matVec(cov, w)));
+  }
+
+  function solveMarkowitzMinVol(cov, wMax) {
+    const covReg = regularizeCov(cov);
+    const weights = solveCappedQP(covReg, null, wMax, null, 700, 1e-11);
+    const variance = portfolioVariance(covReg, weights);
+    return { ok: true, weights, variance, vol: Math.sqrt(variance) };
+  }
+
+  /**
+   * Resolve min_w w^T Sigma w sujeito a mu^T w >= rMin, 0 <= w_i <= wMax, sum(w) = 1.
+   * Utiliza bissecção exata no multiplicador de Lagrange lambda >= 0 da formulação dual.
+   */
+  function solveMarkowitzMinVolForReturn(cov, mu, rMin, wMax) {
+    const n = cov.length;
+    const covReg = regularizeCov(cov);
+    const minRes = solveMarkowitzMinVol(covReg, wMax);
+    if (rMin === null || rMin === undefined || !Number.isFinite(rMin)) {
+      return { ok: true, weights: minRes.weights, variance: minRes.variance, vol: minRes.vol, expReturn: dot(minRes.weights, mu) };
+    }
+    const rMinVol = dot(minRes.weights, mu);
+    if (rMin <= rMinVol + 1e-9) {
+      return { ok: true, weights: minRes.weights, variance: minRes.variance, vol: minRes.vol, expReturn: rMinVol };
+    }
+    const rMaxFeas = maxFeasibleReturn(mu, wMax);
+    if (rMin > rMaxFeas + 1e-6) {
+      const capWeights = solveCappedQP(covReg, mu.map((v) => v * 1e6), wMax, null, 400, 1e-10);
+      const vCap = portfolioVariance(covReg, capWeights);
+      return {
+        ok: false,
+        reason: 'infeasible',
+        maxFeasibleReturn: rMaxFeas,
+        weights: capWeights,
+        variance: vCap,
+        vol: Math.sqrt(vCap),
+        expReturn: dot(capWeights, mu),
+      };
+    }
+
+    const evalLam = (lam) => {
+      const g = mu.map((v) => lam * v);
+      const w = solveCappedQP(covReg, g, wMax, minRes.weights, 600, 1e-10);
+      return { w, r: dot(w, mu) };
+    };
+
+    // Encontra limite superior lambda_hi tal que r(lambda_hi) >= rMin
+    const muSpan = Math.max(1e-4, rMaxFeas - rMinVol);
+    const baseVar = Math.max(1e-5, minRes.variance);
+    let hi = Math.max(0.05, baseVar / muSpan);
+    let hiRes = evalLam(hi);
+    let guard = 0;
+    while (hiRes.r < rMin - 1e-6 && guard < 36) {
+      hi *= 2.5;
+      hiRes = evalLam(hi);
+      guard += 1;
+    }
+
+    let lo = 0.0;
+    let bestW = hiRes.w;
+    let bestR = hiRes.r;
+    for (let it = 0; it < 38; it += 1) {
+      const mid = 0.5 * (lo + hi);
+      const cur = evalLam(mid);
+      bestW = cur.w;
+      bestR = cur.r;
+      if (Math.abs(cur.r - rMin) < 1e-6) break;
+      if (cur.r < rMin) lo = mid;
+      else hi = mid;
+    }
+
+    const variance = portfolioVariance(covReg, bestW);
+    return { ok: true, weights: bestW, variance, vol: Math.sqrt(variance), expReturn: bestR };
+  }
+
+  /**
+   * Resolve max_w mu^T w sujeito a sqrt(w^T Sigma w) <= maxVol, 0 <= w_i <= wMax, sum(w) = 1.
+   */
+  function solveMarkowitzMaxReturnForVol(cov, mu, maxVol, wMax) {
+    const covReg = regularizeCov(cov);
+    const minRes = solveMarkowitzMinVol(covReg, wMax);
+    const targetVol = Math.max(0, Number(maxVol || 0));
+    if (targetVol < minRes.vol - 1e-6) {
+      return {
+        ok: false,
+        reason: 'infeasible',
+        minFeasibleVol: minRes.vol,
+        weights: minRes.weights,
+        variance: minRes.variance,
+        vol: minRes.vol,
+        expReturn: dot(minRes.weights, mu),
+      };
+    }
+
+    const rMaxFeas = maxFeasibleReturn(mu, wMax);
+    const muSpan = Math.max(1e-4, rMaxFeas - dot(minRes.weights, mu));
+    const maxCapRes = solveCappedQP(covReg, mu.map((v) => (v / muSpan) * 1e4), wMax, minRes.weights, 450, 1e-10);
+    const maxCapVol = Math.sqrt(portfolioVariance(covReg, maxCapRes));
+    if (targetVol >= maxCapVol - 1e-6) {
+      return { ok: true, weights: maxCapRes, variance: maxCapVol * maxCapVol, vol: maxCapVol, expReturn: dot(maxCapRes, mu) };
+    }
+
+    const evalLam = (lam) => {
+      const g = mu.map((v) => lam * v);
+      const w = solveCappedQP(covReg, g, wMax, minRes.weights, 600, 1e-10);
+      const vol = Math.sqrt(portfolioVariance(covReg, w));
+      return { w, vol, r: dot(w, mu) };
+    };
+
+    let lo = 0.0;
+    let hi = Math.max(0.05, Math.max(1e-5, minRes.variance) / muSpan);
+    let hiRes = evalLam(hi);
+    let guard = 0;
+    while (hiRes.vol < targetVol - 1e-6 && guard < 36) {
+      hi *= 2.5;
+      hiRes = evalLam(hi);
+      guard += 1;
+    }
+
+    let best = hiRes;
+    for (let it = 0; it < 38; it += 1) {
+      const mid = 0.5 * (lo + hi);
+      const cur = evalLam(mid);
+      if (cur.vol <= targetVol + 1e-5) {
+        best = cur;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+      if (Math.abs(cur.vol - targetVol) < 1e-5) {
+        best = cur;
+        break;
+      }
+    }
+
+    return { ok: true, weights: best.w, variance: best.vol * best.vol, vol: best.vol, expReturn: best.r };
+  }
+
+  /**
+   * Resolve max_w (mu^T w - (delta/2) w^T Sigma w) no capped simplex.
+   */
+  function solveMarkowitzUtility(cov, mu, riskFree, delta, wMax) {
+    const covReg = regularizeCov(cov);
+    const d = Math.max(0.05, Number(delta || 2.5));
+    const H = covReg.map((row) => row.map((v) => d * v));
+    const g = mu.map((v) => v - riskFree);
+    const weights = solveCappedQP(H, g, wMax, null, 700, 1e-11);
+    const variance = portfolioVariance(covReg, weights);
+    return { ok: true, weights, variance, vol: Math.sqrt(variance), expReturn: dot(weights, mu) };
+  }
+
+  /**
+   * Carteira de Máximo Sharpe (tangência) sobre a fronteira eficiente com teto wMax.
+   * Varre diretamente o multiplicador dual lambda (monótono ao longo da fronteira)
+   * com warm-start e refina por seção áurea.
+   */
+  function solveMarkowitzMaxSharpe(cov, mu, riskFree, wMax) {
+    const covReg = regularizeCov(cov);
+    const minRes = solveMarkowitzMinVol(covReg, wMax);
+    const rMinVol = dot(minRes.weights, mu);
+    const rMaxFeas = maxFeasibleReturn(mu, wMax);
+
+    let bestW = minRes.weights;
+    let bestVol = minRes.vol;
+    let bestRet = rMinVol;
+    let bestSharpe = bestVol > 1e-8 ? (bestRet - riskFree) / bestVol : -Infinity;
+    let bestLogLam = null;
+
+    if (rMaxFeas > rMinVol + 1e-6) {
+      const muSpan = Math.max(1e-4, rMaxFeas - rMinVol);
+      const baseVar = Math.max(1e-5, minRes.variance);
+      const lamScale = Math.max(1e-4, baseVar / muSpan);
+      const logMin = Math.log(lamScale * 1e-2);
+      const logMax = Math.log(lamScale * 1e5);
+      const nGrid = 30;
+      let prevW = minRes.weights;
+
+      const evalLogLam = (logLam, wInit) => {
+        const lam = Math.exp(logLam);
+        const g = mu.map((v) => lam * v);
+        const w = solveCappedQP(covReg, g, wMax, wInit, 500, 1e-10);
+        const vol = Math.sqrt(portfolioVariance(covReg, w));
+        const ret = dot(w, mu);
+        const sh = vol > 1e-8 ? (ret - riskFree) / vol : -Infinity;
+        return { w, vol, ret, sh };
+      };
+
+      const stepLog = (logMax - logMin) / (nGrid - 1);
+      let bestIdx = 0;
+      for (let i = 0; i < nGrid; i += 1) {
+        const ll = logMin + i * stepLog;
+        const cur = evalLogLam(ll, prevW);
+        prevW = cur.w;
+        if (cur.sh > bestSharpe) {
+          bestSharpe = cur.sh;
+          bestW = cur.w;
+          bestVol = cur.vol;
+          bestRet = cur.ret;
+          bestLogLam = ll;
+          bestIdx = i;
+        }
+      }
+
+      if (bestLogLam !== null) {
+        // Refinamento por seção áurea em torno do melhor log(lambda)
+        let a = logMin + Math.max(0, bestIdx - 1) * stepLog;
+        let b = logMin + Math.min(nGrid - 1, bestIdx + 1) * stepLog;
+        const phi = 0.61803398875;
+        let c = b - phi * (b - a);
+        let d = a + phi * (b - a);
+        let fc = evalLogLam(c, bestW);
+        let fd = evalLogLam(d, bestW);
+        for (const cand of [fc, fd]) {
+          if (cand.sh > bestSharpe) {
+            bestSharpe = cand.sh;
+            bestW = cand.w;
+            bestVol = cand.vol;
+            bestRet = cand.ret;
+          }
+        }
+        for (let k = 0; k < 10; k += 1) {
+          if (fc.sh >= fd.sh) {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - phi * (b - a);
+            fc = evalLogLam(c, bestW);
+            if (fc.sh > bestSharpe) {
+              bestSharpe = fc.sh;
+              bestW = fc.w;
+              bestVol = fc.vol;
+              bestRet = fc.ret;
+            }
+          } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + phi * (b - a);
+            fd = evalLogLam(d, bestW);
+            if (fd.sh > bestSharpe) {
+              bestSharpe = fd.sh;
+              bestW = fd.w;
+              bestVol = fd.vol;
+              bestRet = fd.ret;
+            }
+          }
+        }
+      }
+    }
+
+    return { ok: true, weights: bestW, variance: bestVol * bestVol, vol: bestVol, expReturn: bestRet, sharpe: bestSharpe };
+  }
+
+  /**
+   * Wrapper Black-Litterman + Markowitz permitindo escolher o objetivo final sobre
+   * a distribuição posterior (mu_BL, Sigma_BL).
+   */
+  function solveMarkowitzBlackLitterman(cov, wMkt, qTotalViews, confidences, riskFree, delta, tauBl, wMax, objective = 'max_utility', targetVal = null) {
+    const covReg = regularizeCov(cov);
+    const bl = solveBlackLittermanIdzorek(covReg, wMkt, qTotalViews, confidences, riskFree, delta, tauBl, wMax);
+    let opt;
+    if (objective === 'min_vol') {
+      opt = solveMarkowitzMinVolForReturn(bl.sigmaBl, bl.muBlTotal, targetVal, wMax);
+    } else if (objective === 'max_return_vol') {
+      opt = solveMarkowitzMaxReturnForVol(bl.sigmaBl, bl.muBlTotal, targetVal, wMax);
+    } else if (objective === 'max_sharpe') {
+      opt = solveMarkowitzMaxSharpe(bl.sigmaBl, bl.muBlTotal, riskFree, wMax);
+    } else {
+      const variance = portfolioVariance(bl.sigmaBl, bl.weights);
+      opt = { ok: true, weights: bl.weights, variance, vol: Math.sqrt(variance), expReturn: dot(bl.weights, bl.muBlTotal) };
+    }
+    return {
+      ok: opt.ok,
+      reason: opt.reason,
+      maxFeasibleReturn: opt.maxFeasibleReturn,
+      minFeasibleVol: opt.minFeasibleVol,
+      weights: opt.weights,
+      variance: opt.variance,
+      vol: opt.vol,
+      expReturn: opt.expReturn,
+      bl,
+    };
+  }
+
   window.BRMMPortfolioEngine = {
     extractInputs,
     extractPricingInputs,
@@ -1762,6 +2117,12 @@
     maxFeasibleReturn,
     buildTsmadFrontierAndBest,
     solveBlackLittermanIdzorek,
+    solveMarkowitzMinVol,
+    solveMarkowitzMinVolForReturn,
+    solveMarkowitzMaxReturnForVol,
+    solveMarkowitzUtility,
+    solveMarkowitzMaxSharpe,
+    solveMarkowitzBlackLitterman,
     projectCappedSimplex,
     solveLinear,
     invertMatrix,
