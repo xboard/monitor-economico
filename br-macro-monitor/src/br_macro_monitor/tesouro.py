@@ -362,10 +362,11 @@ def build_tesouro_direto_data(conn: sqlite3.Connection) -> dict[str, Any]:
         meta_df = query_df(conn, "SELECT * FROM raw_tesouro_meta")
         if not meta_df.empty:
             for rec in meta_df.to_dict(orient="records"):
-                key = _norm_key(str(rec.get("bond_type") or ""), str(rec.get("maturity_date") or ""))
-                meta_map[key] = rec
-                if not api_timestamp and rec.get("api_timestamp"):
-                    api_timestamp = str(rec["api_timestamp"])
+                rec_str: dict[str, Any] = {str(k): v for k, v in rec.items()}
+                key = _norm_key(str(rec_str.get("bond_type") or ""), str(rec_str.get("maturity_date") or ""))
+                meta_map[key] = rec_str
+                if not api_timestamp and rec_str.get("api_timestamp"):
+                    api_timestamp = str(rec_str["api_timestamp"])
 
     source_mode = "api_e_csv" if meta_map else "apenas_csv"
 

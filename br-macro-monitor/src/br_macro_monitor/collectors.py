@@ -436,7 +436,8 @@ def parse_tesouro_api_json(
     if not isinstance(resp, dict):
         return [], []
 
-    mkt = resp.get("TrsrBondMkt") if isinstance(resp.get("TrsrBondMkt"), dict) else {}
+    raw_mkt = resp.get("TrsrBondMkt")
+    mkt: dict[str, Any] = raw_mkt if isinstance(raw_mkt, dict) else {}
     api_ts = str(mkt.get("qtnDtTm") or mkt.get("opngDt") or "").strip() or None
     ref_date = api_ts[:10] if (api_ts and len(api_ts) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", api_ts)) else date.today().isoformat()
 
@@ -463,9 +464,10 @@ def parse_tesouro_api_json(
 
         bond_type = _normalize_tesouro_bond_type(bond_name)
         isin_code = str(bd.get("isinCd") or "").strip() or None
-        fin_idx = bd.get("FinIndxs") if isinstance(bd.get("FinIndxs"), dict) else (
-            bd.get("finIndxs") if isinstance(bd.get("finIndxs"), dict) else {}
-        )
+        raw_fin_idx = bd.get("FinIndxs")
+        if not isinstance(raw_fin_idx, dict):
+            raw_fin_idx = bd.get("finIndxs")
+        fin_idx: dict[str, Any] = raw_fin_idx if isinstance(raw_fin_idx, dict) else {}
         indexer = str(fin_idx.get("nm") or "").strip() or None
 
         buy_rate = _safe_float(bd.get("anulInvstmtRate"))
