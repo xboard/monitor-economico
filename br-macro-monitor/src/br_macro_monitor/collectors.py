@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import io
+import json
 import logging
 import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,6 +22,7 @@ from br_macro_monitor.config import (
     FRED_SERIES,
     MARKET_TICKERS,
     SGS_SERIES,
+    TESOURO_API_URL,
     TESOURO_CSV_URL,
     Settings,
 )
@@ -29,6 +32,7 @@ from br_macro_monitor.db import (
     upsert_raw_market,
     upsert_raw_sgs,
     upsert_raw_tesouro,
+    upsert_raw_tesouro_meta,
     utc_now_iso,
 )
 
@@ -370,7 +374,15 @@ def parse_tesouro_csv(content: bytes, *, cutoff_date: date | None = None, ingest
     if not (c_tipo and c_venc and c_base):
         raise ValueError(f"Colunas obrigatórias ausentes no CSV do Tesouro: {list(df.columns)}")
 
-    allowed_prefixes = ("Tesouro Prefixado", "Tesouro IPCA+", "Tesouro Selic")
+    allowed_prefixes = (
+        "Tesouro Prefixado",
+        "Tesouro IPCA+",
+        "Tesouro Selic",
+        "Tesouro RendA+",
+        "Tesouro Renda+",
+        "Tesouro Educa+",
+        "Tesouro IGPM+",
+    )
     cutoff_iso = cutoff_date.isoformat() if cutoff_date else None
     rows: list[tuple[Any, ...]] = []
 
@@ -404,26 +416,162 @@ def parse_tesouro_csv(content: bytes, *, cutoff_date: date | None = None, ingest
     return rows
 
 
+def _normalize_tesouro_bond_type(name: str) -> str:
+    """Converte o nome completo da API (ex.: 'Tesouro IPCA+ 2035') para a chave do CSV."""
+    cleaned = " ".join(str(name or "").split()).strip()
+    if not cleaned:
+        return ""
+    # Remove ano final (ex.: 'Tesouro Renda+ Aposentadoria Extra 2065' -> 'Tesouro Renda+ Aposentadoria Extra')
+    return re.sub(r"\s+(?:19|20)\d{2}$", "", cleaned).strip()
+
+
+def parse_tesouro_api_json(
+    payload: dict[str, Any],
+    *,
+    ingested_at: str | None = None,
+) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """Extrai metadados e snapshot do JSON oficial treasurybondsinfo.json do Tesouro Direto."""
+    now_iso = ingested_at or utc_now_iso()
+    resp = payload.get("response") if isinstance(payload.get("response"), dict) else payload
+    if not isinstance(resp, dict):
+        return [], []
+
+    mkt = resp.get("TrsrBondMkt") if isinstance(resp.get("TrsrBondMkt"), dict) else {}
+    api_ts = str(mkt.get("qtnDtTm") or mkt.get("opngDt") or "").strip() or None
+    ref_date = api_ts[:10] if (api_ts and len(api_ts) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", api_ts)) else date.today().isoformat()
+
+    tradg_list = resp.get("TrsrBdTradgList")
+    if not isinstance(tradg_list, list):
+        return [], []
+
+    meta_rows: list[tuple[Any, ...]] = []
+    hist_rows: list[tuple[Any, ...]] = []
+
+    for item in tradg_list:
+        if not isinstance(item, dict):
+            continue
+        bd = item.get("TrsrBd")
+        if not isinstance(bd, dict):
+            continue
+        bond_name = " ".join(str(bd.get("nm") or "").split()).strip()
+        raw_mat = str(bd.get("mtrtyDt") or "").strip()
+        if not bond_name or len(raw_mat) < 10:
+            continue
+        mat_dt = raw_mat[:10]
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", mat_dt):
+            continue
+
+        bond_type = _normalize_tesouro_bond_type(bond_name)
+        isin_code = str(bd.get("isinCd") or "").strip() or None
+        fin_idx = bd.get("FinIndxs") if isinstance(bd.get("FinIndxs"), dict) else (
+            bd.get("finIndxs") if isinstance(bd.get("finIndxs"), dict) else {}
+        )
+        indexer = str(fin_idx.get("nm") or "").strip() or None
+
+        buy_rate = _safe_float(bd.get("anulInvstmtRate"))
+        sell_rate = _safe_float(bd.get("anulRedRate"))
+        buy_pu = _safe_float(bd.get("untrInvstmtVal"))
+        sell_pu = _safe_float(bd.get("untrRedVal"))
+        min_inv_amt = _safe_float(bd.get("minInvstmtAmt"))
+        min_red_qty = _safe_float(bd.get("minRedQty"))
+
+        raw_conv = str(bd.get("convDt") or "").strip()
+        conv_date = raw_conv[:10] if (len(raw_conv) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", raw_conv)) else None
+
+        # Na API oficial, títulos apenas de resgate vêm com preço/taxa de compra zerados ou ausentes
+        available_buy = 1 if (buy_pu is not None and buy_pu > 0.0 and buy_rate is not None) else 0
+        available_sell = 1 if (sell_pu is not None and sell_pu > 0.0) else 0
+
+        features_payload = {
+            "featrs": bd.get("featrs"),
+            "wdwlDt": bd.get("wdwlDt"),
+            "bal": bd.get("bal"),
+            "rcvg": bd.get("rcvg"),
+        }
+        features_json = json.dumps(features_payload, ensure_ascii=False)
+
+        meta_rows.append(
+            (
+                bond_type,
+                mat_dt,
+                ref_date,
+                bond_name,
+                isin_code,
+                indexer,
+                available_buy,
+                available_sell,
+                buy_rate,
+                sell_rate,
+                buy_pu,
+                sell_pu,
+                min_inv_amt,
+                min_red_qty,
+                conv_date,
+                api_ts,
+                features_json,
+                now_iso,
+            )
+        )
+        # Só grava no histórico diário se houver cotação válida
+        if (buy_pu is not None and buy_pu > 0.0) or (sell_pu is not None and sell_pu > 0.0):
+            hist_rows.append(
+                (
+                    bond_type,
+                    mat_dt,
+                    ref_date,
+                    buy_rate if available_buy else None,
+                    sell_rate,
+                    buy_pu if available_buy else None,
+                    sell_pu if available_sell else None,
+                    now_iso,
+                )
+            )
+
+    return meta_rows, hist_rows
+
+
 def collect_tesouro(conn: Any, settings: Settings) -> SourceResult:
-    """Coleta taxas indicativas e PUs do Tesouro Direto."""
+    """Coleta taxas indicativas e PUs do Tesouro Direto (CSV oficial + API treasurybondsinfo.json)."""
     res = SourceResult(source="tesouro_direto", status="ok")
     cutoff = date.today() - timedelta(days=settings.tesouro_retention_days)
+    now_iso = utc_now_iso()
     try:
         with httpx.Client(timeout=max(settings.http_timeout_seconds, 45.0), follow_redirects=True) as client:
-            def _download() -> bytes:
+            def _download_csv() -> bytes:
                 r = client.get(TESOURO_CSV_URL)
                 r.raise_for_status()
                 return r.content
 
             content = _retry_call(
-                _download,
+                _download_csv,
                 retries=settings.http_max_retries,
                 backoff_base=settings.http_backoff_base,
                 label="Tesouro Direto CSV",
             )
-        rows = parse_tesouro_csv(content, cutoff_date=cutoff, ingested_at=utc_now_iso())
-        res.rows_upserted = upsert_raw_tesouro(conn, rows)
-        res.details["rows_parsed"] = len(rows)
+            rows = parse_tesouro_csv(content, cutoff_date=cutoff, ingested_at=now_iso)
+            res.rows_upserted = upsert_raw_tesouro(conn, rows)
+            res.details["rows_parsed"] = len(rows)
+
+            # Enriquecimento oficial opcional via API JSON do Tesouro Direto (resiliente a bloqueios)
+            try:
+                api_resp = client.get(
+                    TESOURO_API_URL,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (compatible; br-macro-monitor/1.0)",
+                        "Accept": "application/json",
+                    },
+                    timeout=min(max(settings.http_timeout_seconds, 15.0), 30.0),
+                )
+                api_resp.raise_for_status()
+                api_payload = api_resp.json()
+                meta_rows, _ = parse_tesouro_api_json(api_payload, ingested_at=now_iso)
+                meta_upserted = upsert_raw_tesouro_meta(conn, meta_rows)
+                res.details["api_status"] = "ok"
+                res.details["api_bonds"] = meta_upserted
+            except Exception as api_exc:  # noqa: BLE001
+                res.details["api_status"] = "fallback_csv"
+                res.details["api_error"] = str(api_exc)
+                logger.info("API Tesouro Direto indisponível; mantendo fallback CSV oficial: %s", api_exc)
     except Exception as exc:  # noqa: BLE001
         res.status = "error"
         res.errors.append(str(exc))

@@ -26,6 +26,7 @@ from br_macro_monitor.features import compute_focus_revisions
 from br_macro_monitor.global_outlook import build_global_scenarios
 from br_macro_monitor.outlook import load_latest_run
 from br_macro_monitor.portfolio import build_calculator_data, build_portfolio_analysis
+from br_macro_monitor.tesouro import build_tesouro_direto_data
 
 
 def _sanitize_json(value: Any) -> Any:
@@ -789,6 +790,9 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     )
     calculadora_data = build_calculator_data(daily_df=daily_calc_df, monthly_df=monthly_df)
     _write_json(out_dir / "calculadora.json", calculadora_data)
+
+    tesouro_direto_data = build_tesouro_direto_data(conn)
+    _write_json(out_dir / "tesouro_direto.json", tesouro_direto_data)
 
     report_md = generate_markdown_report(
         conn,

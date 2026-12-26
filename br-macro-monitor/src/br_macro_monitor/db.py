@@ -62,6 +62,28 @@ CREATE TABLE IF NOT EXISTS raw_tesouro (
 );
 CREATE INDEX IF NOT EXISTS idx_raw_tesouro_date ON raw_tesouro (ref_date, bond_type);
 
+CREATE TABLE IF NOT EXISTS raw_tesouro_meta (
+    bond_type TEXT NOT NULL,
+    maturity_date TEXT NOT NULL,
+    ref_date TEXT NOT NULL,
+    bond_name TEXT,
+    isin_code TEXT,
+    indexer TEXT,
+    available_buy INTEGER NOT NULL DEFAULT 0,
+    available_sell INTEGER NOT NULL DEFAULT 1,
+    buy_rate REAL,
+    sell_rate REAL,
+    buy_pu REAL,
+    sell_pu REAL,
+    min_inv_amt REAL,
+    min_red_qty REAL,
+    conv_date TEXT,
+    api_timestamp TEXT,
+    features_json TEXT,
+    ingested_at TEXT NOT NULL,
+    PRIMARY KEY (bond_type, maturity_date)
+);
+
 CREATE TABLE IF NOT EXISTS raw_fred (
     series_id TEXT NOT NULL,
     ref_date TEXT NOT NULL,
@@ -614,7 +636,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '4', ?)
+        VALUES ('schema_version', '5', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),
@@ -680,6 +702,41 @@ def upsert_raw_tesouro(conn: sqlite3.Connection, rows: Iterable[tuple[Any, ...]]
             sell_rate = excluded.sell_rate,
             buy_pu = excluded.buy_pu,
             sell_pu = excluded.sell_pu,
+            ingested_at = excluded.ingested_at
+        """,
+        data,
+    )
+    return len(data)
+
+
+def upsert_raw_tesouro_meta(conn: sqlite3.Connection, rows: Iterable[tuple[Any, ...]]) -> int:
+    data = list(rows)
+    if not data:
+        return 0
+    conn.executemany(
+        """
+        INSERT INTO raw_tesouro_meta (
+            bond_type, maturity_date, ref_date, bond_name, isin_code, indexer,
+            available_buy, available_sell, buy_rate, sell_rate, buy_pu, sell_pu,
+            min_inv_amt, min_red_qty, conv_date, api_timestamp, features_json, ingested_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(bond_type, maturity_date) DO UPDATE SET
+            ref_date = excluded.ref_date,
+            bond_name = excluded.bond_name,
+            isin_code = excluded.isin_code,
+            indexer = excluded.indexer,
+            available_buy = excluded.available_buy,
+            available_sell = excluded.available_sell,
+            buy_rate = excluded.buy_rate,
+            sell_rate = excluded.sell_rate,
+            buy_pu = excluded.buy_pu,
+            sell_pu = excluded.sell_pu,
+            min_inv_amt = excluded.min_inv_amt,
+            min_red_qty = excluded.min_red_qty,
+            conv_date = excluded.conv_date,
+            api_timestamp = excluded.api_timestamp,
+            features_json = excluded.features_json,
             ingested_at = excluded.ingested_at
         """,
         data,

@@ -2,14 +2,22 @@
 {% block page_scripts %}
 <script defer src="static/js/portfolio_engine.js?v={{ asset_version }}"></script>
 <script defer src="static/js/charts_calculadora.js?v={{ asset_version }}"></script>
+<script defer src="static/js/tesouro_engine.js?v={{ asset_version }}"></script>
+<script defer src="static/js/charts_tesouro.js?v={{ asset_version }}"></script>
 {% endblock %}
 {% block content %}
 <section class="page-head">
-  <p class="kicker">Simulador Client-Side · Retornos Previstos Livres &amp; Histórico Mensal (máx. 10 anos)</p>
-  <h1 class="page-title">Calculadora de Portfólio Ótimo TS-MAD</h1>
+  <p class="kicker" id="calc-page-kicker">Simulador Client-Side · Retornos Previstos Livres &amp; Histórico Mensal (máx. 10 anos)</p>
+  <h1 class="page-title" id="calc-page-title">Calculadora de Portfólio Ótimo TS-MAD</h1>
   <p class="page-meta" id="calc-meta">Carregando histórico mensal dos 22 ativos e taxa Selic atual…</p>
 </section>
 
+<nav class="calc-submenu" aria-label="Submenu da Calculadora" role="tablist">
+  <button type="button" class="calc-submenu-btn is-active" id="calc-tab-portfolio" data-calc-tab="portfolio" role="tab" aria-selected="true" aria-controls="calc-panel-portfolio">Portfólio</button>
+  <button type="button" class="calc-submenu-btn" id="calc-tab-tesouro" data-calc-tab="tesouro" role="tab" aria-selected="false" aria-controls="calc-panel-tesouro">Tesouro Direto</button>
+</nav>
+
+<div id="calc-panel-portfolio" role="tabpanel" aria-labelledby="calc-tab-portfolio">
 <section class="panel" id="calc-unavailable" hidden>
   <p class="page-meta" id="calc-unavailable-msg">Histórico mensal indisponível para execução da calculadora.</p>
 </section>
@@ -380,5 +388,413 @@
       <strong>Nota metodológica:</strong> o backtest usa os retornos mensais históricos realizados e é <em>in-sample</em> quando os retornos previstos (padrão: últimos 12 meses) ou a matriz de cenários utilizam o mesmo período. Rentabilidade passada não garante retorno futuro. Conteúdo exclusivamente educacional.
     </p>
   </section>
+</div>
+</div>
+
+<div id="calc-panel-tesouro" role="tabpanel" aria-labelledby="calc-tab-tesouro" hidden>
+  <section class="panel" id="td-unavailable" hidden>
+    <p class="page-meta" id="td-unavailable-msg">Dados oficiais do Tesouro Direto indisponíveis. Execute o pipeline de coleta para gerar data/tesouro_direto.json.</p>
+  </section>
+
+  <div id="td-workspace" hidden>
+    <section class="td-source-bar" aria-label="Origem oficial dos dados">
+      <span id="td-source-summary">Carregando metadados oficiais do Tesouro Nacional…</span>
+      <span id="td-custody-brief" class="td-muted-inline">Custódia B3: 0,20% a.a. (provisionada diária, cobrada no evento) · Selic isento até R$ 10.000/CPF</span>
+    </section>
+
+    <section class="kpi-grid" id="td-summary-kpis" aria-label="Indicadores do mercado soberano"></section>
+
+    <section class="split-grid">
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <h2>Curvas Oficiais do Tesouro Direto</h2>
+            <button type="button" class="info-tip" aria-label="Sobre as curvas oficiais">i<span class="info-tip-box">Exibe as taxas indicativas de resgate/venda por prazo em anos (base 252 DU) diretamente do Tesouro Nacional, comparando o fechamento atual com 1 semana e 1 mês atrás. A inflação implícita (breakeven) é derivada via relação de Fisher entre Prefixado e IPCA+.</span></button>
+          </div>
+          <div class="td-seg" role="tablist" aria-label="Selecionar curva">
+            <button type="button" class="td-seg-btn is-active" data-td-curve="ipca">IPCA+</button>
+            <button type="button" class="td-seg-btn" data-td-curve="prefixado">Prefixado</button>
+            <button type="button" class="td-seg-btn" data-td-curve="breakeven">Inflação implícita</button>
+          </div>
+        </div>
+        <div id="chart-td-curves" class="chart-box chart-sm"></div>
+      </article>
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <h2 id="td-hist-title">Histórico de Taxa e PU</h2>
+            <button type="button" class="info-tip info-tip-right" aria-label="Sobre o histórico do título">i<span class="info-tip-box">Série histórica oficial do título selecionado (até 3 anos armazenados). Mostra onde a taxa atual se posiciona frente à mínima, mediana e máxima do período (percentil).</span></button>
+          </div>
+          <span class="panel-sub" id="td-hist-sub">Selecione um título na tabela</span>
+        </div>
+        <div id="chart-td-history" class="chart-box chart-sm"></div>
+      </article>
+    </section>
+
+    <section class="panel" aria-label="Catálogo completo de títulos vigentes do Tesouro Direto">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Catálogo de Títulos Vigentes</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Sobre o catálogo do Tesouro Direto">i<span class="info-tip-box">Reúne todos os títulos vigentes do Tesouro Nacional (abertos para compra e títulos apenas de resgate/venda). As métricas de risco (Duration, Convexidade, DV01) são calculadas exatas em base 252 DU. Clique em <strong>Simular</strong>, <strong>Comparar</strong> ou <strong>+ Cesta</strong> para enviar o papel ao simulador.</span></button>
+        </div>
+        <div class="table-controls">
+          <div class="td-seg" role="group" aria-label="Filtro de disponibilidade">
+            <button type="button" class="td-seg-btn is-active" data-td-status="all">Todos vigentes</button>
+            <button type="button" class="td-seg-btn" data-td-status="compra_e_resgate">Abertos p/ compra</button>
+            <button type="button" class="td-seg-btn" data-td-status="apenas_resgate">Apenas resgate</button>
+          </div>
+          <input id="td-search" class="input" type="search" placeholder="Buscar título, ano ou ISIN…" aria-label="Buscar título" />
+          <button id="td-catalog-export" class="btn-secondary" type="button">Exportar CSV</button>
+        </div>
+      </div>
+
+      <div class="td-family-bar" id="td-family-bar" role="group" aria-label="Filtro por tipo de título">
+        <button type="button" class="td-seg-btn is-active" data-td-family="all">Todas famílias</button>
+        <button type="button" class="td-seg-btn" data-td-family="selic">Selic</button>
+        <button type="button" class="td-seg-btn" data-td-family="prefixado">Prefixado</button>
+        <button type="button" class="td-seg-btn" data-td-family="ipca">IPCA+</button>
+        <button type="button" class="td-seg-btn" data-td-family="renda_mais">RendA+</button>
+        <button type="button" class="td-seg-btn" data-td-family="educa_mais">Educa+</button>
+        <button type="button" class="td-seg-btn" data-td-family="igpm">IGPM+</button>
+      </div>
+
+      <div id="td-catalog-table" class="table-wrap td-catalog-wrap"></div>
+      <p class="page-meta" id="td-catalog-foot" style="margin-top: 8px;">—</p>
+    </section>
+
+    <div class="global-section-head">
+      <h2>Simulador, Marcação a Mercado e Gestão de Risco</h2>
+      <p>Motor client-side exato (252 DU) com IOF, IR regressivo por evento, custódia B3 2025/2026, carry + roll-down e choques de juros e inflação.</p>
+    </div>
+
+    <section class="panel" aria-label="Cenários e premissas macroeconômicas">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Premissas Globais &amp; Choques de Cenário</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Sobre as premissas e choques">i<span class="info-tip-box"><strong>Base:</strong> Selic e IPCA usados para acúmulo (carry) e projeção do VNA (padrões livres).<br /><br /><strong>Choques:</strong> deslocamento paralelo nominal (LTN/NTN-F), inclinação/twist (pivô 3,5 anos), juro real (IPCA+/RendA+/Educa+/IGPM+), choque de IPCA e spread LFT. Opcionalmente, o choque da Selic se propaga ao vértice curto prefixado.</span></button>
+        </div>
+        <div class="td-preset-bar" role="group" aria-label="Cenários prontos">
+          <button type="button" class="btn-secondary td-preset-btn is-active" data-td-preset="base">Base (0 bps)</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="corte_selic">Corte Selic −200</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="alta_juros">Alta Juros +200</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="twist">Twist +150</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="choque_ipca">IPCA +2 p.p.</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="replay_1m">Pior 1m hist.</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="replay_3m">Pior 3m hist.</button>
+        </div>
+      </div>
+
+      <div class="td-params-grid">
+        <div class="field">
+          <label for="td-base-selic">Selic base (% a.a.)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-base-selic-range" class="pf-range" min="2" max="22" step="0.25" value="12.5" />
+            <span class="pf-num-wrap"><input type="number" id="td-base-selic" class="input pf-num-input" min="0" max="35" step="0.25" value="12.5" /><span class="pf-num-unit">%</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-base-ipca">IPCA base (% a.a.)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-base-ipca-range" class="pf-range" min="0" max="15" step="0.1" value="4.5" />
+            <span class="pf-num-wrap"><input type="number" id="td-base-ipca" class="input pf-num-input" min="-2" max="25" step="0.1" value="4.5" /><span class="pf-num-unit">%</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-broker-fee">Taxa corretora (% a.a.)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-broker-fee-range" class="pf-range" min="0" max="1.5" step="0.05" value="0" />
+            <span class="pf-num-wrap"><input type="number" id="td-broker-fee" class="input pf-num-input" min="0" max="5" step="0.05" value="0" /><span class="pf-num-unit">%</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-min-wage">Salário mínimo ref. (R$)</label>
+          <div class="pf-param-inline">
+            <input type="number" id="td-min-wage" class="input" min="500" max="5000" step="1" value="1518" />
+          </div>
+          <span class="calc-param-state">Isenção RendA+ (6 SM) / Educa+ (4 SM)</span>
+        </div>
+
+        <div class="field">
+          <label for="td-shock-selic">Choque Selic (bps)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-shock-selic-range" class="pf-range" min="-500" max="500" step="25" value="0" />
+            <span class="pf-num-wrap"><input type="number" id="td-shock-selic" class="input pf-num-input" min="-1000" max="1000" step="25" value="0" /><span class="pf-num-unit">bp</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-shock-nom">Choque paralelo nominal (bps)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-shock-nom-range" class="pf-range" min="-500" max="500" step="25" value="0" />
+            <span class="pf-num-wrap"><input type="number" id="td-shock-nom" class="input pf-num-input" min="-1000" max="1000" step="25" value="0" /><span class="pf-num-unit">bp</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-shock-real">Choque juro real IPCA+ (bps)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-shock-real-range" class="pf-range" min="-400" max="400" step="25" value="0" />
+            <span class="pf-num-wrap"><input type="number" id="td-shock-real" class="input pf-num-input" min="-800" max="800" step="25" value="0" /><span class="pf-num-unit">bp</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-shock-ipca">Choque IPCA projetado (p.p.)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-shock-ipca-range" class="pf-range" min="-4" max="6" step="0.25" value="0" />
+            <span class="pf-num-wrap"><input type="number" id="td-shock-ipca" class="input pf-num-input" min="-6" max="15" step="0.25" value="0" /><span class="pf-num-unit">pp</span></span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="td-shock-twist">Inclinação / Twist da curva (bps)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-shock-twist-range" class="pf-range" min="-300" max="300" step="25" value="0" />
+            <span class="pf-num-wrap"><input type="number" id="td-shock-twist" class="input pf-num-input" min="-600" max="600" step="25" value="0" /><span class="pf-num-unit">bp</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-shock-lft">Choque ágio/deságio Selic (bps)</label>
+          <div class="pf-param-inline">
+            <input type="range" id="td-shock-lft-range" class="pf-range" min="-50" max="100" step="5" value="0" />
+            <span class="pf-num-wrap"><input type="number" id="td-shock-lft" class="input pf-num-input" min="-100" max="300" step="5" value="0" /><span class="pf-num-unit">bp</span></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="td-reinvest">Reinvestimento de cupons (% a.a.)</label>
+          <div class="pf-param-inline">
+            <input type="number" id="td-reinvest" class="input" min="0" max="35" step="0.25" placeholder="Selic efetiva" />
+          </div>
+          <span class="calc-param-state">Vazio = acompanha Selic efetiva</span>
+        </div>
+        <div class="field td-toggle-field">
+          <label class="model-toggle">
+            <input type="checkbox" id="td-transmit-selic" checked />
+            Transmitir choque Selic ao trecho curto Prefixado
+          </label>
+          <span class="calc-param-state" id="td-replay-note">Replay histórico carregado</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="td-mode-tabs" role="tablist" aria-label="Modos de simulação do Tesouro Direto">
+      <button type="button" class="td-mode-btn is-active" data-td-mode="individual" role="tab" aria-selected="true">Título Individual</button>
+      <button type="button" class="td-mode-btn" data-td-mode="comparator" role="tab" aria-selected="false">Comparador (2–4 títulos)</button>
+      <button type="button" class="td-mode-btn" data-td-mode="basket" role="tab" aria-selected="false">Cesta Personalizada</button>
+    </div>
+
+    <!-- MODO 1: TÍTULO INDIVIDUAL -->
+    <div id="td-view-individual">
+      <section class="panel">
+        <div class="td-ind-controls">
+          <div class="field">
+            <label for="td-ind-bond">Título selecionado</label>
+            <select id="td-ind-bond" class="select"></select>
+          </div>
+          <div class="field">
+            <label for="td-ind-amount">Valor investido (R$)</label>
+            <input type="number" id="td-ind-amount" class="input" min="1" step="100" value="10000" />
+          </div>
+          <div class="field">
+            <label for="td-ind-exit-preset">Horizonte de resgate</label>
+            <select id="td-ind-exit-preset" class="select">
+              <option value="1m">1 mês (30d)</option>
+              <option value="6m">6 meses (181d)</option>
+              <option value="1y" selected>1 ano (365d)</option>
+              <option value="2y">2 anos (721d)</option>
+              <option value="3y">3 anos</option>
+              <option value="5y">5 anos</option>
+              <option value="maturity">Até o vencimento</option>
+              <option value="custom">Data personalizada</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="td-ind-exit-date">Data de resgate</label>
+            <input type="date" id="td-ind-exit-date" class="input" />
+          </div>
+        </div>
+        <p class="page-meta" id="td-ind-meta" style="margin-top: 10px;">—</p>
+      </section>
+
+      <section class="kpi-grid" id="td-ind-kpis" aria-label="Resultados líquidos e métricas de risco"></section>
+      <section class="kpi-grid" id="td-ind-risk-kpis" aria-label="Métricas avançadas de sensibilidade e break-even"></section>
+
+      <section class="split-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Evolução Acumulada: Bruto × Líquido × Selic</h2>
+            <span class="panel-sub" id="td-evol-sub">Reinvestimento líquido</span>
+          </div>
+          <div id="chart-td-evol" class="chart-box chart-sm"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Decomposição do Retorno (R$)</h2>
+            <span class="panel-sub">Carry · Roll-Down · MtM · Custos · IR/IOF</span>
+          </div>
+          <div id="chart-td-decomp" class="chart-box chart-sm"></div>
+        </article>
+      </section>
+
+      <section class="split-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-title-row">
+              <h2>Curva de Payoff &amp; Convexidade</h2>
+              <button type="button" class="info-tip" aria-label="Sobre convexidade e payoff">i<span class="info-tip-box">Compara o retorno líquido exato (linha sólida, com convexidade) frente à aproximação linear por Duration (tracejada) para choques de −400 a +400 bps no horizonte escolhido.</span></button>
+            </div>
+            <span class="panel-sub" id="td-payoff-sub">Choque de taxa (bps)</span>
+          </div>
+          <div id="chart-td-payoff" class="chart-box chart-sm"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-title-row">
+              <h2>Matriz de Cenários 2D (Retorno Líquido)</h2>
+              <button type="button" class="info-tip info-tip-right" aria-label="Sobre a matriz de cenários">i<span class="info-tip-box">Cruza dois fatores simultaneamente e exibe o retorno líquido no cenário escolhido (total %, anualizado % a.a. ou lucro em R$).</span></button>
+            </div>
+            <div class="table-controls">
+              <select id="td-heatmap-axes" class="select" aria-label="Eixos da matriz de cenários">
+                <option value="horizon_shock">Horizonte × Choque de taxa</option>
+                <option value="ipca_real">IPCA × Choque de taxa</option>
+              </select>
+              <select id="td-heatmap-metric" class="select" aria-label="Métrica exibida">
+                <option value="netPct">Líq. %</option>
+                <option value="netAaPct">% a.a.</option>
+                <option value="netProfit">Lucro R$</option>
+              </select>
+            </div>
+          </div>
+          <div id="chart-td-heatmap" class="chart-box chart-sm"></div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Cronograma de Fluxos de Caixa, Custódia B3 e Impostos</h2>
+          <button id="td-flows-export" class="btn-secondary" type="button">Exportar CSV</button>
+        </div>
+        <div id="td-flows-table" class="table-wrap"></div>
+      </section>
+    </div>
+
+    <!-- MODO 2: COMPARADOR LADO A LADO -->
+    <div id="td-view-comparator" hidden>
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Selecione de 2 a 4 títulos para comparar</h2>
+          <div class="table-controls">
+            <label for="td-cmp-amount" class="panel-sub">Aporte (R$):</label>
+            <input type="number" id="td-cmp-amount" class="input" style="width: 120px;" min="100" step="500" value="10000" />
+            <label for="td-cmp-horizon" class="panel-sub">Horizonte:</label>
+            <select id="td-cmp-horizon" class="select">
+              <option value="6m">6 meses</option>
+              <option value="1y">1 ano</option>
+              <option value="2y" selected>2 anos</option>
+              <option value="3y">3 anos</option>
+              <option value="5y">5 anos</option>
+            </select>
+          </div>
+        </div>
+        <div id="td-cmp-selectors" class="td-cmp-selectors"></div>
+      </section>
+
+      <section class="split-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Retorno Líquido Acumulado por Horizonte (%)</h2>
+            <span class="panel-sub">Inclui IR, IOF e custódia B3</span>
+          </div>
+          <div id="chart-td-cmp-evol" class="chart-box chart-sm"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Sensibilidade a Choque de Taxa (−300 a +300 bps)</h2>
+            <span class="panel-sub">Retorno líquido no horizonte</span>
+          </div>
+          <div id="chart-td-cmp-sens" class="chart-box chart-sm"></div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <h2>Indiferença de Inflação (Breakeven Líquido Prefixado × IPCA+)</h2>
+            <button type="button" class="info-tip" aria-label="Sobre o breakeven líquido">i<span class="info-tip-box">Compara automaticamente o primeiro título Prefixado e o primeiro IPCA+ da seleção ao longo de diferentes médias anuais de IPCA (0% a 12% a.a.), identificando o ponto exato de empate líquido de IR e custódia.</span></button>
+          </div>
+          <span class="panel-sub" id="td-cmp-be-sub">—</span>
+        </div>
+        <div id="chart-td-cmp-be" class="chart-box chart-sm"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Comparativo Tabular Lado a Lado</h2>
+        </div>
+        <div id="td-cmp-table" class="table-wrap"></div>
+      </section>
+    </div>
+
+    <!-- MODO 3: CESTA PERSONALIZADA -->
+    <div id="td-view-basket" hidden>
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <h2>Composição da Cesta do Tesouro</h2>
+            <button type="button" class="info-tip" aria-label="Sobre a cesta personalizada">i<span class="info-tip-box">Monte sua carteira combinando títulos em reais (R$). A isenção de R$ 10.000/CPF no Tesouro Selic é aplicada de forma unificada sobre a soma dos títulos Selic da cesta. Use os atalhos estruturais (Escada, Barbell, Bullet, Reserva) para testar formatos clássicos.</span></button>
+          </div>
+          <div class="td-preset-bar">
+            <button type="button" class="btn-secondary td-basket-preset" data-basket-preset="ladder">Escada / Ladder</button>
+            <button type="button" class="btn-secondary td-basket-preset" data-basket-preset="barbell">Barbell</button>
+            <button type="button" class="btn-secondary td-basket-preset" data-basket-preset="bullet">Bullet IPCA+</button>
+            <button type="button" class="btn-secondary td-basket-preset" data-basket-preset="reserva">Reserva Selic</button>
+            <button type="button" class="btn-secondary td-basket-preset" data-basket-preset="clear">Limpar</button>
+          </div>
+        </div>
+        <div class="td-basket-toolbar">
+          <select id="td-basket-add-select" class="select" aria-label="Escolher título para adicionar"></select>
+          <input type="number" id="td-basket-add-amt" class="input" style="width: 130px;" min="100" step="500" value="10000" aria-label="Valor em reais" />
+          <button type="button" id="td-basket-add-btn" class="btn-primary">Adicionar título</button>
+          <label for="td-basket-horizon" class="panel-sub" style="margin-left: auto;">Horizonte:</label>
+          <select id="td-basket-horizon" class="select">
+            <option value="6m">6 meses</option>
+            <option value="1y" selected>1 ano</option>
+            <option value="2y">2 anos</option>
+            <option value="3y">3 anos</option>
+            <option value="5y">5 anos</option>
+          </select>
+        </div>
+        <div id="td-basket-table" class="table-wrap" style="margin-top: 12px;"></div>
+      </section>
+
+      <section class="kpi-grid" id="td-basket-kpis" aria-label="Métricas consolidadas da cesta"></section>
+
+      <section class="split-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Key-Rate Duration por Vértice</h2>
+            <span class="panel-sub">Contribuição ponderada em anos</span>
+          </div>
+          <div id="chart-td-basket-krd" class="chart-box chart-sm"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Replay de Estresse Histórico (1m &amp; 3m)</h2>
+            <span class="panel-sub">Impacto estimado em R$ e %</span>
+          </div>
+          <div id="chart-td-basket-replay" class="chart-box chart-sm"></div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Calendário Consolidado de Fluxos de Caixa (Cupons, Amortizações e Resgate)</h2>
+          <button id="td-basket-export" class="btn-secondary" type="button">Exportar CSV</button>
+        </div>
+        <div id="chart-td-basket-cal" class="chart-box chart-sm"></div>
+      </section>
+    </div>
+
+    <p class="page-meta" style="margin-top: 14px;">
+      <strong>Fontes oficiais &amp; nota metodológica:</strong> dados obtidos exclusivamente do Tesouro Transparente (<code>precotaxatesourodireto.csv</code>) e, quando acessível na coleta, da API pública do Tesouro Direto (<code>treasurybondsinfo.json</code>). A precificação usa fluxos exatos em base 252 DU calibrados ao PU oficial. Regras de custódia B3 (2025/2026): provisão diária pro-rata com cobrança no evento; isenção até R$ 10.000/CPF no Tesouro Selic; isenção até 6 SM/mês (RendA+) e 4 SM/mês (Educa+) na fase de renda, com 0,10% a.a. no excedente. Conteúdo exclusivamente educacional.
+    </p>
+  </div>
 </div>
 {% endblock %}

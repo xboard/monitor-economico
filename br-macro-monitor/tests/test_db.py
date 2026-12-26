@@ -91,4 +91,6 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "imf_food_yoy",
         } <= monthly_cols
         assert conn.execute("SELECT selic_meta FROM macro_panel_daily WHERE ref_date = '2025-01-02'").fetchone()[0] == 12.25
-        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "4"
+        meta_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(raw_tesouro_meta)").fetchall()}
+        assert {"bond_type", "maturity_date", "isin_code", "available_buy", "min_inv_amt", "conv_date"} <= meta_cols
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "5"

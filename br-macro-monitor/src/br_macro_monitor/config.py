@@ -229,6 +229,11 @@ TESOURO_CSV_URL = (
     "796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv"
 )
 
+TESOURO_API_URL = (
+    "https://www.tesourodireto.com.br/json/br/com/b3/tesourodireto/"
+    "service/api/treasurybondsinfo.json"
+)
+
 
 class Settings(BaseSettings):
     """Configurações carregadas do ambiente (.env opcional) ou valores padrão."""
