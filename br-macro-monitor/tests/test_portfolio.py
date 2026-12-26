@@ -61,7 +61,7 @@ def _sample_inputs() -> tuple[list[dict[str, object]], list[dict[str, object]], 
     return regra, ml, bvar
 
 
-def test_expected_eighteen_assets_present() -> None:
+def test_expected_twenty_two_assets_present() -> None:
     expected = {
         "LFTB11",
         "LFIN11",
@@ -73,6 +73,8 @@ def test_expected_eighteen_assets_present() -> None:
         "B5P211",
         "IMAB11",
         "IB5M11",
+        "BOVA11",
+        "SMAL11",
         "DIVO11",
         "NDIV11",
         "USDB11",
@@ -80,12 +82,14 @@ def test_expected_eighteen_assets_present() -> None:
         "IVVB11",
         "NASD11",
         "GOLD11",
+        "CMDB11",
+        "AGRI11",
         "HASH11",
     }
-    removed = {"NTFB11", "NTNF11", "SELIC", "BOVA11", "USD"}
+    removed = {"NTFB11", "NTNF11", "SELIC", "USD"}
     assert set(ASSET_TICKERS) == expected
     assert not (set(ASSET_TICKERS) & removed)
-    assert N_ASSETS == 18
+    assert N_ASSETS == 22
 
 
 def test_idzorek_boundary_limits() -> None:
@@ -107,9 +111,9 @@ def test_idzorek_boundary_limits() -> None:
 def test_target_semi_mad_respects_bounds_and_monotonicity() -> None:
     ret_mat = np.vstack(
         [
-            np.array([0.12, 0.13, 0.11, 0.08, -0.02, -0.03, -0.04, 0.06, -0.06, -0.10, -0.14, -0.14, 0.12, -0.08, -0.09, -0.16, 0.14, -0.35]),
-            np.array([0.13, 0.13, 0.13, 0.13, 0.12, 0.12, 0.11, 0.12, 0.12, 0.13, 0.08, 0.08, 0.03, 0.09, 0.09, 0.11, 0.08, 0.14]),
-            np.array([0.12, 0.12, 0.12, 0.14, 0.18, 0.18, 0.16, 0.14, 0.22, 0.28, 0.24, 0.24, -0.06, 0.18, 0.19, 0.26, 0.04, 0.42]),
+            np.array([0.12, 0.13, 0.11, 0.08, -0.02, -0.03, -0.04, 0.06, -0.06, -0.10, -0.16, -0.22, -0.14, -0.14, 0.12, -0.08, -0.09, -0.16, 0.14, 0.06, 0.05, -0.35]),
+            np.array([0.13, 0.13, 0.13, 0.13, 0.12, 0.12, 0.11, 0.12, 0.12, 0.13, 0.08, 0.09, 0.08, 0.08, 0.03, 0.09, 0.09, 0.11, 0.08, 0.06, 0.07, 0.14]),
+            np.array([0.12, 0.12, 0.12, 0.14, 0.18, 0.18, 0.16, 0.14, 0.22, 0.28, 0.26, 0.34, 0.24, 0.24, -0.06, 0.18, 0.19, 0.26, 0.04, 0.03, 0.04, 0.42]),
         ]
     )
     probs = np.array([0.25, 0.55, 0.20], dtype=float)
@@ -140,31 +144,31 @@ def test_build_portfolio_analysis_and_strict_json(tmp_path: Path) -> None:
         monthly_df=monthly_df,
         daily_df=pd.DataFrame(),
     )
-    assert len(payload["assets"]) == 18
+    assert len(payload["assets"]) == 22
     assert set(payload["scenario_matrices"].keys()) == {"combinado", "regra", "ml_bvar"}
     assert len(payload["scenario_matrices"]["regra"]["rows"]) == 3
     assert len(payload["scenario_matrices"]["ml_bvar"]["rows"]) == 6
     assert len(payload["scenario_matrices"]["combinado"]["rows"]) == 9
     assert len(payload["configs"]) == 3 * 3 * 3 * 2
     inputs = payload["inputs"]
-    assert len(inputs["tickers"]) == 18
-    assert len(inputs["w_mkt"]) == 18
+    assert len(inputs["tickers"]) == 22
+    assert len(inputs["w_mkt"]) == 22
     assert abs(sum(inputs["w_mkt"]) - 1.0) < 1e-6
-    assert len(inputs["cov"]) == 18 and all(len(row) == 18 for row in inputs["cov"])
-    assert len(inputs["ret_matrix"]) == 9 and all(len(row) == 18 for row in inputs["ret_matrix"])
+    assert len(inputs["cov"]) == 22 and all(len(row) == 22 for row in inputs["cov"])
+    assert len(inputs["ret_matrix"]) == 9 and all(len(row) == 22 for row in inputs["ret_matrix"])
     assert set(inputs["target_values"].keys()) == {"selic", "ipca", "nominal_0"}
     assert set(inputs["cap_values"].keys()) == {"diversificado", "flexivel"}
     p_in = payload["pricing_inputs"]
     assert p_in["horizon_du"] == 252
     assert len(p_in["macro_scenarios"]) == 9
-    assert len(p_in["asset_specs"]) == 18
+    assert len(p_in["asset_specs"]) == 22
     assert "y_real_long_0" in p_in["initial_state"] and "us_rf_0" in p_in["initial_state"]
     for cfg in payload["configs"].values():
         allocs = cfg["allocations"]
         assert abs(sum(a["tsmad_pct"] for a in allocs) - 100.0) < 0.2
         assert abs(sum(a["bl_pct"] for a in allocs) - 100.0) < 0.2
         assert abs(sum(a["consenso_pct"] for a in allocs) - 100.0) < 0.2
-        assert len(cfg["asset_points"]) == 18
+        assert len(cfg["asset_points"]) == 22
         assert isinstance(cfg["frontier_degenerate"], bool)
 
     out_json = tmp_path / "portfolio.json"
@@ -198,9 +202,13 @@ def test_duration_pricing_sign_coherence() -> None:
     # Queda de juros favorece ativos longos; alta do dólar favorece USDB11 e GOLD11
     assert rally["IB5M11"] > stress["IB5M11"]
     assert rally["IRFM11"] > stress["IRFM11"]
+    assert rally["BOVA11"] > stress["BOVA11"]
+    assert rally["SMAL11"] > rally["BOVA11"]
     assert rally["DIVO11"] > stress["DIVO11"]
     assert stress["USDB11"] > rally["USDB11"]
     assert stress["GOLD11"] > rally["GOLD11"]
+    assert stress["CMDB11"] > 0.0 or rally["CMDB11"] > -0.5
+    assert stress["AGRI11"] > 0.0 or rally["AGRI11"] > -0.5
 
 
 def test_six_month_backtest_data_structure_and_fallback() -> None:

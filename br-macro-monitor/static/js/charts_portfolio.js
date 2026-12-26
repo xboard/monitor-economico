@@ -38,7 +38,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const engine = window.BRMMPortfolioEngine || null;
     const jsInputs = engine ? engine.extractInputs(data) : null;
     const pricingInputs = engine && engine.extractPricingInputs ? engine.extractPricingInputs(data) : null;
-    const minCapPct = jsInputs && jsInputs.tickers.length ? Math.ceil(100 / jsInputs.tickers.length) : 6;
+    const minCapPct = jsInputs && jsInputs.tickers.length ? Math.ceil(100 / jsInputs.tickers.length) : 5;
     if (capRange) capRange.min = String(minCapPct);
     if (capInput) capInput.min = String(minCapPct);
 

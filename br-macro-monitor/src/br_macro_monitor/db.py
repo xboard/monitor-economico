@@ -148,6 +148,8 @@ CREATE TABLE IF NOT EXISTS macro_panel_daily (
     ndiv11 REAL,
     ib5m11 REAL,
     gold11 REAL,
+    cmdb11 REAL,
+    agri11 REAL,
     hash11 REAL
 );
 
@@ -577,7 +579,7 @@ DAILY_MIGRATION_COLS: tuple[str, ...] = (
     "gold_silver_ratio", "copper_gold_ratio",
     "debb11", "lfin11", "kncr11", "kdif11", "juro11",
     "usdb11", "wrld11", "nasd11", "divo11", "ndiv11",
-    "ib5m11", "gold11", "hash11",
+    "ib5m11", "gold11", "cmdb11", "agri11", "hash11",
 )
 
 MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
@@ -612,7 +614,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '3', ?)
+        VALUES ('schema_version', '4', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),

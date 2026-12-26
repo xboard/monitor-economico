@@ -178,6 +178,8 @@ MARKET_TICKERS: tuple[MarketTickerSpec, ...] = (
     MarketTickerSpec("NDIV11.SA", "NDIV11", "ETF Nu IDIV", "BRL"),
     MarketTickerSpec("IB5M11.SA", "IB5M11", "ETF IMA-B 5+", "BRL"),
     MarketTickerSpec("GOLD11.SA", "GOLD11", "ETF Ouro (BRL)", "BRL"),
+    MarketTickerSpec("CMDB11.SA", "CMDB11", "ETF Commodities (BRL)", "BRL"),
+    MarketTickerSpec("AGRI11.SA", "AGRI11", "ETF Agronegócio (BRL)", "BRL"),
     MarketTickerSpec("HASH11.SA", "HASH11", "ETF Cripto (BRL)", "BRL"),
 )
 

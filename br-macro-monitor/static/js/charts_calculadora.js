@@ -529,7 +529,7 @@
 
   function updateSelectedCountLabel() {
     const lbl = document.getElementById('calc-selected-count');
-    const total = (calcData && calcData.assets ? calcData.assets.length : 18);
+    const total = (calcData && calcData.assets ? calcData.assets.length : 22);
     if (lbl) lbl.textContent = `${state.selected.size} de ${total} selecionados`;
   }
 
@@ -554,10 +554,34 @@
     const cardMax = document.getElementById('calc-mode-card-max');
     const fieldMin = document.getElementById('calc-min-ret-field');
     const fieldMax = document.getElementById('calc-max-tsmad-field');
+    const stateMin = document.getElementById('calc-min-ret-state');
+    const stateMax = document.getElementById('calc-max-tsmad-state');
+
     if (cardMin) cardMin.classList.toggle('is-active', isMin);
     if (cardMax) cardMax.classList.toggle('is-active', !isMin);
-    if (fieldMin) fieldMin.hidden = !isMin;
-    if (fieldMax) fieldMax.hidden = isMin;
+
+    if (fieldMin) {
+      fieldMin.hidden = false;
+      fieldMin.classList.toggle('is-disabled', !isMin);
+      fieldMin.setAttribute('aria-disabled', String(!isMin));
+    }
+    if (fieldMax) {
+      fieldMax.hidden = false;
+      fieldMax.classList.toggle('is-disabled', isMin);
+      fieldMax.setAttribute('aria-disabled', String(isMin));
+    }
+
+    ['calc-min-ret-range', 'calc-min-ret-input', 'calc-min-ret-default'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !isMin;
+    });
+    ['calc-max-tsmad-range', 'calc-max-tsmad-input', 'calc-max-tsmad-default'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = isMin;
+    });
+
+    if (stateMin) stateMin.textContent = isMin ? 'Ativo neste modo' : 'Inativo neste modo';
+    if (stateMax) stateMax.textContent = isMin ? 'Inativo neste modo' : 'Ativo neste modo';
   }
 
   function setAlert(message, fixAction = null) {
@@ -1675,12 +1699,14 @@
     const maxVal = opts.max ?? Number(inp.max ?? 100);
 
     rng.addEventListener('input', () => {
+      if (rng.disabled || (opts.isEnabled && !opts.isEnabled())) return;
       const v = clamp(Number(rng.value), Number(rng.min), Number(rng.max));
       setter(v, true);
       inp.value = opts.digits !== undefined ? v.toFixed(opts.digits) : String(v);
       scheduleCompute(50);
     });
     inp.addEventListener('input', () => {
+      if (inp.disabled || (opts.isEnabled && !opts.isEnabled())) return;
       const parsed = Number(inp.value);
       if (!Number.isFinite(parsed)) return;
       const v = clamp(parsed, minVal, maxVal);
@@ -1689,6 +1715,7 @@
       scheduleCompute(180);
     });
     inp.addEventListener('change', () => {
+      if (inp.disabled || (opts.isEnabled && !opts.isEnabled())) return;
       const parsed = Number(inp.value);
       const fallback = getter();
       const v = Number.isFinite(parsed) ? clamp(parsed, minVal, maxVal) : fallback;
@@ -1795,15 +1822,16 @@
       });
     });
 
-    bindRangePair('calc-min-ret-range', 'calc-min-ret-input', () => state.minRetPct, (v) => { state.minRetPct = v; }, { min: -50, max: 150, digits: 2 });
-    bindRangePair('calc-max-tsmad-range', 'calc-max-tsmad-input', () => state.maxTsmadPct, (v) => { state.maxTsmadAuto = false; state.maxTsmadPct = v; }, { min: 0, max: 80, digits: 2 });
+    bindRangePair('calc-min-ret-range', 'calc-min-ret-input', () => state.minRetPct, (v) => { state.minRetPct = v; }, { min: -50, max: 150, digits: 2, isEnabled: () => state.mode === 'min_tsmad' });
+    bindRangePair('calc-max-tsmad-range', 'calc-max-tsmad-input', () => state.maxTsmadPct, (v) => { state.maxTsmadAuto = false; state.maxTsmadPct = v; }, { min: 0, max: 80, digits: 2, isEnabled: () => state.mode === 'max_return' });
     bindRangePair('calc-tau-range', 'calc-tau-input', () => state.tauPct, (v) => { state.tauPct = v; }, { min: -20, max: 50, digits: 2 });
     bindRangePair('calc-wmax-range', 'calc-wmax-input', () => state.wMaxPct, (v) => {
       const minCap = minCapForCount(Math.max(1, state.selected.size));
       state.wMaxPct = Math.round(clamp(v, minCap, 100));
-    }, { min: 6, max: 100, digits: 0 });
+    }, { min: 5, max: 100, digits: 0 });
 
     document.getElementById('calc-min-ret-default')?.addEventListener('click', () => {
+      if (state.mode !== 'min_tsmad') return;
       const selic = Number(calcData.selic_today_pct ?? 13.0);
       state.minRetPct = selic;
       const inp = document.getElementById('calc-min-ret-input');
@@ -1813,6 +1841,7 @@
       computeAndRender();
     });
     document.getElementById('calc-max-tsmad-default')?.addEventListener('click', () => {
+      if (state.mode !== 'max_return') return;
       state.maxTsmadAuto = true;
       computeAndRender();
     });

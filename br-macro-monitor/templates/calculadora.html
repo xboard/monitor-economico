@@ -7,7 +7,7 @@
 <section class="page-head">
   <p class="kicker">Simulador Client-Side · Retornos Previstos Livres &amp; Histórico Mensal (máx. 10 anos)</p>
   <h1 class="page-title">Calculadora de Portfólio Ótimo TS-MAD</h1>
-  <p class="page-meta" id="calc-meta">Carregando histórico mensal dos 18 ativos e taxa Selic atual…</p>
+  <p class="page-meta" id="calc-meta">Carregando histórico mensal dos 22 ativos e taxa Selic atual…</p>
 </section>
 
 <section class="panel" id="calc-unavailable" hidden>
@@ -19,10 +19,10 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>1. Selecione os ativos da carteira</h2>
-        <button type="button" class="info-tip info-tip-left" aria-label="Sobre seleção de ativos">i<span class="info-tip-box">Por padrão, todos os 18 ativos começam selecionados. A matriz de risco/correlação usa a interseção mensal comum dos ativos marcados (máximo de 120 meses / 10 anos). Ativos marcados com <em>proxy</em> completam meses anteriores ao lançamento do ETF com séries equivalentes documentadas.</span></button>
+        <button type="button" class="info-tip info-tip-left" aria-label="Sobre seleção de ativos">i<span class="info-tip-box">Por padrão, todos os 22 ativos começam selecionados. A matriz de risco/correlação usa a interseção mensal comum dos ativos marcados (máximo de 120 meses / 10 anos). Ativos marcados com <em>proxy</em> completam meses anteriores ao lançamento do ETF com séries equivalentes documentadas.</span></button>
       </div>
       <div class="calc-inline-actions">
-        <span class="panel-sub" id="calc-selected-count">18 de 18 selecionados</span>
+        <span class="panel-sub" id="calc-selected-count">22 de 22 selecionados</span>
         <button type="button" id="calc-select-all" class="btn-secondary">Selecionar todos</button>
         <button type="button" id="calc-clear-all" class="btn-secondary">Limpar</button>
       </div>
@@ -90,7 +90,7 @@
       <div class="field" id="calc-min-ret-field">
         <div class="field-label-row">
           <label for="calc-min-ret-input">Retorno mínimo desejado (% a.a.)</label>
-          <button type="button" class="info-tip" aria-label="Sobre retorno mínimo">i<span class="info-tip-box">Retorno anualizado composto mínimo exigido para a carteira ótima. Por padrão usa a <strong>Selic do dia</strong>, mas você pode digitar ou deslizar qualquer valor.</span></button>
+          <button type="button" class="info-tip" aria-label="Sobre retorno mínimo">i<span class="info-tip-box">Retorno anualizado composto mínimo exigido para a carteira ótima. Ativo apenas no modo <strong>Minimizar TS-MAD</strong>; por padrão usa a <strong>Selic do dia</strong>.</span></button>
         </div>
         <div class="pf-param-inline">
           <input type="range" id="calc-min-ret-range" class="pf-range" min="-5" max="40" step="0.25" value="13" aria-label="Ajustar retorno mínimo (% a.a.)" />
@@ -99,22 +99,28 @@
             <span class="pf-num-unit">%</span>
           </span>
         </div>
-        <button type="button" id="calc-min-ret-default" class="calc-link-btn">Usar Selic do dia</button>
+        <div class="calc-param-foot">
+          <button type="button" id="calc-min-ret-default" class="calc-link-btn">Usar Selic do dia</button>
+          <span class="calc-param-state" id="calc-min-ret-state">Ativo neste modo</span>
+        </div>
       </div>
 
-      <div class="field" id="calc-max-tsmad-field" hidden>
+      <div class="field is-disabled" id="calc-max-tsmad-field">
         <div class="field-label-row">
           <label for="calc-max-tsmad-input">Teto máximo de TS-MAD (% a.a.)</label>
-          <button type="button" class="info-tip" aria-label="Sobre teto de TS-MAD">i<span class="info-tip-box">Limite máximo aceitável para o Target Semi-MAD anualizado (12 × média mensal de <code>max(0, τ<sub>m</sub> − R<sub>p,m</sub>)</code>). Por padrão usa o TS-MAD calculado com os pesos de <strong>equilíbrio de mercado</strong> renormalizados nos ativos selecionados.</span></button>
+          <button type="button" class="info-tip" aria-label="Sobre teto de TS-MAD">i<span class="info-tip-box">Limite máximo aceitável para o Target Semi-MAD anualizado (12 × média mensal de <code>max(0, τ<sub>m</sub> − R<sub>p,m</sub>)</code>). Ativo apenas no modo <strong>Maximizar retorno esperado</strong>; por padrão usa o TS-MAD do <strong>equilíbrio de mercado</strong>.</span></button>
         </div>
         <div class="pf-param-inline">
-          <input type="range" id="calc-max-tsmad-range" class="pf-range" min="0" max="20" step="0.05" value="2" aria-label="Ajustar teto máximo de TS-MAD (% a.a.)" />
+          <input type="range" id="calc-max-tsmad-range" class="pf-range" min="0" max="20" step="0.05" value="2" disabled aria-label="Ajustar teto máximo de TS-MAD (% a.a.)" />
           <span class="pf-num-wrap">
-            <input type="number" id="calc-max-tsmad-input" class="input pf-num-input" min="0" max="80" step="0.05" value="2" aria-label="Valor exato do teto de TS-MAD (% a.a.)" />
+            <input type="number" id="calc-max-tsmad-input" class="input pf-num-input" min="0" max="80" step="0.05" value="2" disabled aria-label="Valor exato do teto de TS-MAD (% a.a.)" />
             <span class="pf-num-unit">%</span>
           </span>
         </div>
-        <button type="button" id="calc-max-tsmad-default" class="calc-link-btn">Usar TS-MAD do equilíbrio</button>
+        <div class="calc-param-foot">
+          <button type="button" id="calc-max-tsmad-default" class="calc-link-btn" disabled>Usar TS-MAD do equilíbrio</button>
+          <span class="calc-param-state" id="calc-max-tsmad-state">Inativo neste modo</span>
+        </div>
       </div>
 
       <div class="field">
@@ -129,7 +135,10 @@
             <span class="pf-num-unit">%</span>
           </span>
         </div>
-        <button type="button" id="calc-tau-default" class="calc-link-btn">Usar Selic do dia</button>
+        <div class="calc-param-foot">
+          <button type="button" id="calc-tau-default" class="calc-link-btn">Usar Selic do dia</button>
+          <span class="calc-param-state">Ambos os modos</span>
+        </div>
       </div>
 
       <div class="field">
@@ -138,13 +147,16 @@
           <button type="button" class="info-tip info-tip-right" aria-label="Sobre teto por ativo">i<span class="info-tip-box">Peso máximo permitido em cada ativo individual (carteira comprada, soma 100%). Use <strong>100%</strong> para otimização irrestrita ou reduza (ex.: 35%) para forçar diversificação.</span></button>
         </div>
         <div class="pf-param-inline">
-          <input type="range" id="calc-wmax-range" class="pf-range" min="6" max="100" step="1" value="100" aria-label="Ajustar teto máximo por ativo (%)" />
+          <input type="range" id="calc-wmax-range" class="pf-range" min="5" max="100" step="1" value="100" aria-label="Ajustar teto máximo por ativo (%)" />
           <span class="pf-num-wrap">
-            <input type="number" id="calc-wmax-input" class="input pf-num-input" min="6" max="100" step="1" value="100" aria-label="Valor exato do teto por ativo (%)" />
+            <input type="number" id="calc-wmax-input" class="input pf-num-input" min="5" max="100" step="1" value="100" aria-label="Valor exato do teto por ativo (%)" />
             <span class="pf-num-unit">%</span>
           </span>
         </div>
-        <button type="button" id="calc-wmax-35" class="calc-link-btn">Atalho: diversificado (35%)</button>
+        <div class="calc-param-foot">
+          <button type="button" id="calc-wmax-35" class="calc-link-btn">Atalho: diversificado (35%)</button>
+          <span class="calc-param-state">Ambos os modos</span>
+        </div>
       </div>
     </div>
 

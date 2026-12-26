@@ -52,13 +52,13 @@
   <div class="field">
     <div class="field-label-row">
       <label for="pf-cap-mode">Teto máximo por ativo (w<sub>max</sub>)</label>
-      <button type="button" class="info-tip info-tip-right" aria-label="Sobre teto por ativo">i<span class="info-tip-box">Limite superior de alocação individual em cada ativo (sem venda a descoberto, <code>0% ≤ w<sub>i</sub> ≤ w<sub>max</sub></code>). Com 18 ativos, o mínimo factível é <strong>6%</strong>. Ajuste o controle deslizante ou digite o percentual exato.</span></button>
+      <button type="button" class="info-tip info-tip-right" aria-label="Sobre teto por ativo">i<span class="info-tip-box">Limite superior de alocação individual em cada ativo (sem venda a descoberto, <code>0% ≤ w<sub>i</sub> ≤ w<sub>max</sub></code>). Com 22 ativos, o mínimo factível é <strong>5%</strong>. Ajuste o controle deslizante ou digite o percentual exato.</span></button>
     </div>
     <select id="pf-cap-mode" class="select"></select>
     <div class="pf-param-inline">
-      <input type="range" id="pf-cap-range" class="pf-range" min="6" max="100" step="1" value="35" aria-label="Ajustar teto máximo por ativo (%)" />
+      <input type="range" id="pf-cap-range" class="pf-range" min="5" max="100" step="1" value="35" aria-label="Ajustar teto máximo por ativo (%)" />
       <span class="pf-num-wrap">
-        <input type="number" id="pf-cap-input" class="input pf-num-input" min="6" max="100" step="1" value="35" aria-label="Valor exato do teto máximo por ativo (%)" />
+        <input type="number" id="pf-cap-input" class="input pf-num-input" min="5" max="100" step="1" value="35" aria-label="Valor exato do teto máximo por ativo (%)" />
         <span class="pf-num-unit">%</span>
       </span>
     </div>
@@ -112,7 +112,7 @@
   <h3 class="pf-assumptions-sub">3. Memória de Cálculo Passo a Passo por Ativo</h3>
   <div class="pf-detail-controls">
     <div class="field">
-      <label for="pf-detail-asset">Ativo (18 papéis)</label>
+      <label for="pf-detail-asset">Ativo (22 papéis)</label>
       <select id="pf-detail-asset" class="select"></select>
     </div>
     <div class="field">
@@ -125,7 +125,7 @@
   <div id="pf-asset-scen-detail-table" class="table-wrap"></div>
 
   <div class="panel-head" style="margin-top: 18px;">
-    <h3 class="pf-assumptions-sub" style="margin: 0;">4. Resumo das Premissas e Fórmulas — Todos os 18 Ativos</h3>
+    <h3 class="pf-assumptions-sub" style="margin: 0;">4. Resumo das Premissas e Fórmulas — Todos os 22 Ativos</h3>
     <button id="pf-assumptions-export" class="btn-secondary" type="button">Exportar CSV</button>
   </div>
   <div id="pf-assumptions-all-table" class="table-wrap"></div>
@@ -221,8 +221,8 @@
 <section class="panel" id="pf-return-matrix-section">
   <div class="panel-head">
     <div class="panel-title-row">
-      <h2>Matriz de Retornos <em>R</em> — Etapa 2 (Cenários × 18 Ativos, % em 252 DU)</h2>
-      <button type="button" class="info-tip" aria-label="Sobre a matriz de retornos da etapa 2">i<span class="info-tip-box">Exibe exatamente a matriz <strong>R<sub>s,i</sub></strong> usada pelo Target Semi-MAD (linhas = cenários ativos para a fonte selecionada; colunas = os 18 ativos) com as probabilidades <strong>π<sub>s</sub></strong> e a linha final <strong>μ = πᵀR</strong>. Valores em vermelho ficam <strong>abaixo do alvo τ</strong> e geram a penalidade <code>d<sub>s</sub> = τ − R<sub>s,i</sub></code>.</span></button>
+      <h2>Matriz de Retornos <em>R</em> — Etapa 2 (Cenários × 22 Ativos, % em 252 DU)</h2>
+      <button type="button" class="info-tip" aria-label="Sobre a matriz de retornos da etapa 2">i<span class="info-tip-box">Exibe exatamente a matriz <strong>R<sub>s,i</sub></strong> usada pelo Target Semi-MAD (linhas = cenários ativos para a fonte selecionada; colunas = os 22 ativos) com as probabilidades <strong>π<sub>s</sub></strong> e a linha final <strong>μ = πᵀR</strong>. Valores em vermelho ficam <strong>abaixo do alvo τ</strong> e geram a penalidade <code>d<sub>s</sub> = τ − R<sub>s,i</sub></code>.</span></button>
     </div>
     <button id="pf-ret-matrix-export" class="btn-secondary" type="button">Exportar CSV</button>
   </div>

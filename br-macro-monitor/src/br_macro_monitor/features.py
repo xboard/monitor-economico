@@ -253,6 +253,8 @@ def build_macro_panels(
         "ndiv11": "NDIV11.SA",
         "ib5m11": "IB5M11.SA",
         "gold11": "GOLD11.SA",
+        "cmdb11": "CMDB11.SA",
+        "agri11": "AGRI11.SA",
         "hash11": "HASH11.SA",
     }
     for col, tk in mkt_map.items():
@@ -543,7 +545,7 @@ def build_macro_panels(
         "gold_silver_ratio", "copper_gold_ratio",
         "debb11", "lfin11", "kncr11", "kdif11", "juro11",
         "usdb11", "wrld11", "nasd11", "divo11", "ndiv11",
-        "ib5m11", "gold11", "hash11",
+        "ib5m11", "gold11", "cmdb11", "agri11", "hash11",
     ]
     daily_out = daily_out[daily_cols]
 

@@ -1,7 +1,7 @@
 /**
  * Motor quantitativo client-side (JS puro, zero dependências externas e zero Node.js)
  * para otimização Target Semi-MAD (Two-Phase Simplex) e Black–Litterman com Idzorek
- * (álgebra linear 18×18 + FISTA com projeção exata no capped simplex).
+ * (álgebra linear N×N + FISTA com projeção exata no capped simplex).
  */
 (function () {
   'use strict';
@@ -1292,6 +1292,20 @@
       defaultConv: 115.0,
       defaultFeePct: 0.25,
     },
+    BOVA11: {
+      method: 'RV Brasil (Ibovespa direto)',
+      formula: 'clip(r_bvsp − 0,10%; −60%; +85%)',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.10,
+    },
+    SMAL11: {
+      method: 'RV Brasil Small Caps (Beta + sensibilidade a Selic)',
+      formula: 'clip(1,18 × r_bvsp − 1,20% × ΔSelic_pp − 0,50%; −65%; +100%)',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.50,
+    },
     DIVO11: {
       method: 'RV Brasil Dividendos (Beta Ibovespa)',
       formula: 'clip(0,88 × r_bvsp + 1,20% − 0,50%; −55%; +85%)',
@@ -1340,6 +1354,20 @@
       defaultDur: 0.0,
       defaultConv: 0.0,
       defaultFeePct: 0.30,
+    },
+    CMDB11: {
+      method: 'Commodities globais em USD (proteção inflacionária) em BRL',
+      formula: '(1 + r_fx) × (1 + clip(5,50% + 1,00%×ΔIPCA_pp − 2,80%×Δrisco_global; −35%; +55%)) − 1 − 0,40%',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.40,
+    },
+    AGRI11: {
+      method: 'Agronegócio/commodities agrícolas em USD convertidas para BRL',
+      formula: '(1 + r_fx) × (1 + clip(6,00% + 1,20%×ΔIPCA_pp − 2,20%×Δrisco_global; −35%; +55%)) − 1 − 0,50%',
+      defaultDur: 0.0,
+      defaultConv: 0.0,
+      defaultFeePct: 0.50,
     },
     HASH11: {
       method: 'Cripto NCI em USD (alto beta risco global + BR) em BRL',
@@ -1556,6 +1584,50 @@
     if (ticker === 'IMAB11') return bondRes(yRealM, f.dyRealM, 6.5, 60.0, f.ipcaExp, 0.0025, 'Δy_real_m');
     if (ticker === 'IB5M11') return bondRes(yRealL, f.dyRealL, 9.2, 115.0, f.ipcaExp, 0.0025, 'Δy_real_l');
 
+    if (ticker === 'BOVA11') {
+      const fee = 0.0010;
+      const raw = f.rBvsp - fee;
+      const ret = clamp(raw, -0.60, 0.85);
+      return {
+        ticker, method: info.method, formula: info.formula,
+        carry_pct: 0,
+        effect_label: 'Retorno Ibovespa (1,00×)',
+        effect_pct: f.rBvsp * 100,
+        spread_pct: 0,
+        fee_pct: -fee * 100,
+        ret_pct: ret * 100,
+        clipped: Math.abs(ret - raw) > 1e-9,
+        steps: [
+          `Retorno projetado do Ibovespa: (${f.bvspT.toFixed(0)} / ${f.bvsp0.toFixed(0)}) − 1 = ${fmtS(f.rBvsp)}`,
+          `Taxa anual: −${fmtP(fee)} ⇒ Retorno líquido 252 DU = ${fmtP(ret)}`,
+        ],
+      };
+    }
+
+    if (ticker === 'SMAL11') {
+      const fee = 0.0050;
+      const dSelicPp = f.dSelic * 100.0;
+      const selicImpact = -0.012 * dSelicPp;
+      const raw = 1.18 * f.rBvsp + selicImpact - fee;
+      const ret = clamp(raw, -0.65, 1.00);
+      return {
+        ticker, method: info.method, formula: info.formula,
+        carry_pct: selicImpact * 100,
+        effect_label: 'Beta 1,18 × Ibovespa',
+        effect_pct: 1.18 * f.rBvsp * 100,
+        spread_pct: 0,
+        fee_pct: -fee * 100,
+        ret_pct: ret * 100,
+        clipped: Math.abs(ret - raw) > 1e-9,
+        steps: [
+          `Retorno projetado do Ibovespa: (${f.bvspT.toFixed(0)} / ${f.bvsp0.toFixed(0)}) − 1 = ${fmtS(f.rBvsp)}`,
+          `Parcela beta: 1,18 × ${fmtS(f.rBvsp)} = ${fmtS(1.18 * f.rBvsp)}`,
+          `Sensibilidade à Selic (ΔSelic = ${dSelicPp >= 0 ? '+' : ''}${dSelicPp.toFixed(2)} p.p.): −1,20% × (${dSelicPp.toFixed(2)}) = ${fmtS(selicImpact)}`,
+          `Taxa anual: −${fmtP(fee)} ⇒ Retorno líquido 252 DU = ${fmtP(ret)}`,
+        ],
+      };
+    }
+
     if (ticker === 'DIVO11' || ticker === 'NDIV11') {
       const beta = ticker === 'DIVO11' ? 0.88 : 0.86;
       const carryDiv = ticker === 'DIVO11' ? 0.012 : 0.010;
@@ -1632,6 +1704,20 @@
       loBrl = -0.45;
       hiBrl = 0.85;
       usdDesc = `5,50% + 2,00%×max(0, ${f.dRiskGlobal.toFixed(2)}) + 0,60%×(${(f.dIpca * 100).toFixed(2)}) = ${fmtS(rUsd)}`;
+    } else if (ticker === 'CMDB11') {
+      rUsdRaw = 0.055 + 0.010 * (f.dIpca * 100.0) - 0.028 * f.dRiskGlobal;
+      rUsd = clamp(rUsdRaw, -0.35, 0.55);
+      fee = 0.0040;
+      loBrl = -0.50;
+      hiBrl = 0.90;
+      usdDesc = `5,50% + 1,00%×(${(f.dIpca * 100).toFixed(2)}) − 2,80%×(${f.dRiskGlobal.toFixed(2)}) = ${fmtS(rUsd)}`;
+    } else if (ticker === 'AGRI11') {
+      rUsdRaw = 0.060 + 0.012 * (f.dIpca * 100.0) - 0.022 * f.dRiskGlobal;
+      rUsd = clamp(rUsdRaw, -0.35, 0.55);
+      fee = 0.0050;
+      loBrl = -0.50;
+      hiBrl = 0.90;
+      usdDesc = `6,00% + 1,20%×(${(f.dIpca * 100).toFixed(2)}) − 2,20%×(${f.dRiskGlobal.toFixed(2)}) = ${fmtS(rUsd)}`;
     } else {
       rUsdRaw = 0.140 - 0.110 * f.dRiskGlobal + 0.18 * f.rBvsp;
       rUsd = clamp(rUsdRaw, -0.65, 0.95);
