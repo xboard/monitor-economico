@@ -13,6 +13,7 @@ from br_macro_monitor.db import init_db
 from br_macro_monitor.portfolio import (
     ASSET_TICKERS,
     N_ASSETS,
+    build_calculator_data,
     build_portfolio_analysis,
     build_six_month_backtest_data,
     estimate_asset_covariance,
@@ -230,4 +231,54 @@ def test_six_month_backtest_data_structure_and_fallback() -> None:
     for tk in ASSET_TICKERS:
         assert len(bt["daily_returns"][tk]) == bt["trading_days"]
         assert all(np.isfinite(bt["daily_returns"][tk]))
+
+
+def test_build_calculator_data_and_strict_json(tmp_path: Path) -> None:
+    empty_calc = build_calculator_data(pd.DataFrame())
+    assert empty_calc["available"] is False
+    assert len(empty_calc["assets"]) == N_ASSETS
+
+    # Gera ~11 anos de pregões para validar teto máximo de 120 meses
+    dates = pd.bdate_range("2015-01-01", "2026-01-31")
+    n = len(dates)
+    rng = np.random.default_rng(7)
+    daily_df = pd.DataFrame(
+        {
+            "ref_date": [d.date().isoformat() for d in dates],
+            "cdi_anual": np.full(n, 11.75),
+            "selic_meta": np.full(n, 12.25),
+            "imab11": 80.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.005, n)),
+            "b5p211": 70.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.002, n)),
+            "lftb11": 100.0 * np.cumprod(1.0 + rng.normal(0.00045, 0.001, n)),
+            "bova11": 100.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.012, n)),
+            "usdbrl_spot": 4.0 * np.cumprod(1.0 + rng.normal(0.0002, 0.007, n)),
+            "sp500": 2100.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.010, n)),
+            "gld": 120.0 * np.cumprod(1.0 + rng.normal(0.0003, 0.008, n)),
+        }
+    )
+    # HASH11 existe apenas nos últimos ~600 pregões (sem proxy pré-lançamento)
+    hash_vals = np.full(n, np.nan)
+    hash_vals[-600:] = 30.0 * np.cumprod(1.0 + rng.normal(0.001, 0.03, 600))
+    daily_df["hash11"] = hash_vals
+
+    calc = build_calculator_data(daily_df)
+    assert calc["available"] is True
+    assert calc["total_months"] == 120
+    assert len(calc["months"]) == 120
+    assert calc["selic_today_pct"] == 12.25
+    assert calc["cdi_today_pct"] == 11.75
+    assert calc["benchmark_label"] == "CDI"
+    assert abs(sum(a["mkt_weight"] for a in calc["assets"]) - 1.0) < 1e-6
+    assert len(calc["benchmark_monthly"]) == 120
+    for tk in ASSET_TICKERS:
+        assert len(calc["monthly_returns"][tk]) == 120
+        assert len(calc["is_real_mask"][tk]) == 120
+    # HASH11 deve ter meses nulos pré-lançamento e meses reais recentes
+    assert calc["asset_sources"]["HASH11"]["missing_months"] > 0
+    assert calc["asset_sources"]["HASH11"]["real_months"] > 0
+
+    out_json = tmp_path / "calculadora.json"
+    _write_json(out_json, calc)
+    json.loads(out_json.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+
 

@@ -1223,6 +1223,263 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     }
 
 
+def build_calculator_data(
+    daily_df: pd.DataFrame,
+    monthly_df: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """Exporta histórico mensal (até 120 meses / 10 anos) dos 18 ativos para a Calculadora client-side."""
+    w_mkt_raw = np.array([a.mkt_weight for a in PORTFOLIO_ASSETS], dtype=float)
+    w_mkt_norm = w_mkt_raw / np.sum(w_mkt_raw)
+    assets_meta: list[dict[str, Any]] = [
+        {
+            "ticker": a.ticker,
+            "label_pt": a.label_pt,
+            "asset_class": a.asset_class,
+            "mkt_weight": round(float(w_mkt_norm[i]), 8),
+            "mkt_weight_pct": round(float(w_mkt_norm[i]) * 100.0, 2),
+            "annual_fee_pct": round(a.annual_fee * 100.0, 2),
+            "proxy_note": a.proxy_note,
+        }
+        for i, a in enumerate(PORTFOLIO_ASSETS)
+    ]
+
+    # Extrai Selic e CDI mais recentes disponíveis (taxa anual % a.a.)
+    selic_today_pct = 13.0
+    selic_ref_date: str | None = None
+    cdi_today_pct: float | None = None
+    if monthly_df is not None and not monthly_df.empty and "selic_meta" in monthly_df.columns:
+        m_sel = pd.to_numeric(monthly_df["selic_meta"], errors="coerce").dropna()
+        if not m_sel.empty:
+            selic_today_pct = _safe_float(m_sel.iloc[-1], selic_today_pct)
+            if "ref_month" in monthly_df.columns:
+                selic_ref_date = str(monthly_df.loc[m_sel.index[-1], "ref_month"])
+
+    if not daily_df.empty and "ref_date" in daily_df.columns:
+        d_sorted = daily_df.sort_values("ref_date")
+        if "cdi_anual" in d_sorted.columns:
+            c_valid = pd.to_numeric(d_sorted["cdi_anual"], errors="coerce").dropna()
+            if not c_valid.empty:
+                cdi_today_pct = round(_safe_float(c_valid.iloc[-1], selic_today_pct), 2)
+        if "selic_meta" in d_sorted.columns:
+            s_valid = pd.to_numeric(d_sorted["selic_meta"], errors="coerce").dropna()
+            if not s_valid.empty:
+                selic_today_pct = _safe_float(s_valid.iloc[-1], selic_today_pct)
+                selic_ref_date = str(d_sorted.loc[s_valid.index[-1], "ref_date"])
+        elif cdi_today_pct is not None:
+            selic_today_pct = cdi_today_pct
+
+    if daily_df.empty or "ref_date" not in daily_df.columns:
+        return {
+            "available": False,
+            "reason": "Sem histórico diário disponível na base local.",
+            "selic_today_pct": round(selic_today_pct, 2),
+            "selic_ref_date": selic_ref_date,
+            "cdi_today_pct": cdi_today_pct,
+            "assets": assets_meta,
+        }
+
+    work = daily_df.sort_values("ref_date").copy()
+    work["ref_dt"] = pd.to_datetime(work["ref_date"], errors="coerce")
+    work = work.dropna(subset=["ref_dt"]).drop_duplicates(subset=["ref_dt"]).set_index("ref_dt")
+    if len(work) < 40:
+        return {
+            "available": False,
+            "reason": "Histórico insuficiente para formar retornos mensais (mínimo ~2 meses).",
+            "selic_today_pct": round(selic_today_pct, 2),
+            "selic_ref_date": selic_ref_date,
+            "cdi_today_pct": cdi_today_pct,
+            "assets": assets_meta,
+        }
+
+    # Reamostra para fechamento de fim de mês; guarda até 121 fechamentos para 120 retornos mensais
+    monthly = work.resample("ME").last()
+    if len(monthly) > 121:
+        monthly = monthly.tail(121)
+
+    empty_s = pd.Series(np.nan, index=monthly.index, dtype=float)
+
+    def _mret(col: str) -> pd.Series[Any]:
+        if col not in monthly.columns:
+            return empty_s.copy()
+        s = pd.to_numeric(monthly[col], errors="coerce")
+        return s.pct_change(fill_method=None)
+
+    def _mrate(col: str) -> pd.Series[Any]:
+        if col not in monthly.columns:
+            return empty_s.copy()
+        s = pd.to_numeric(monthly[col], errors="coerce").ffill()
+        return ((1.0 + np.maximum(s, 0.0) / 100.0) ** (1.0 / 12.0)) - 1.0
+
+    r_cdi = _mrate("cdi_anual")
+    r_selic = _mrate("selic_meta")
+    if int(r_cdi.notna().sum()) >= 6:
+        bench_m = r_cdi.combine_first(r_selic)
+        bench_label = "CDI"
+    elif int(r_selic.notna().sum()) >= 6:
+        bench_m = r_selic
+        bench_label = "SELIC"
+    else:
+        bench_m = pd.Series((1.0 + max(selic_today_pct, 0.0) / 100.0) ** (1.0 / 12.0) - 1.0, index=monthly.index, dtype=float)
+        bench_label = "SELIC (est.)"
+
+    selic_m = r_selic.combine_first(r_cdi).combine_first(bench_m)
+
+    r_imab = _mret("imab11")
+    r_b5p2 = _mret("b5p211")
+    r_lftb = _mret("lftb11")
+    r_irfm = _mret("irfm11")
+    r_bova = _mret("bova11")
+    r_bvsp = _mret("bvsp")
+    r_usd = _mret("usdbrl_spot")
+    r_ptax = _mret("ptax_venda")
+    r_ivvb = _mret("ivvb11")
+    r_sp500 = _mret("sp500")
+    r_ezu = _mret("ezu")
+    r_gld = _mret("gld")
+    r_gcf = _mret("gold_fut")
+
+    def _brl(r_asset_usd: pd.Series[Any], fx: pd.Series[Any]) -> pd.Series[Any]:
+        return (1.0 + r_asset_usd) * (1.0 + fx) - 1.0
+
+    fx_m = r_usd.combine_first(r_ptax)
+    eq_br_fb = r_bova.combine_first(r_bvsp) * 0.90
+    eq_br_lbl = "BOVA11×0,90" if int(r_bova.notna().sum()) >= 6 else ("^BVSP×0,90" if int(r_bvsp.notna().sum()) >= 6 else "sem proxy")
+
+    lftb_fb = (0.90 * selic_m + 0.10 * r_imab.fillna(0.0)).where(selic_m.notna(), np.nan)
+    lftb_comb = r_lftb.combine_first(lftb_fb)
+
+    infra_fb = (r_b5p2 * 1.15).combine_first(r_imab * 0.72)
+    irfm_fb = r_imab * 0.65
+    b5p2_fb = (0.35 * r_imab + 0.65 * selic_m).where(r_imab.notna() & selic_m.notna(), np.nan)
+    ib5m_fb = r_imab * 1.42
+
+    divo_raw = _mret("divo11")
+    divo_comb = divo_raw.combine_first(eq_br_fb)
+    ivvb_fb = _brl(r_sp500, fx_m)
+    ivvb_comb = r_ivvb.combine_first(ivvb_fb)
+    wrld_usd = (0.70 * r_sp500 + 0.30 * r_ezu).combine_first(r_sp500)
+    wrld_fb = (r_ivvb * 0.92).combine_first(_brl(wrld_usd, fx_m))
+    nasd_fb = ivvb_comb * 1.25
+    gold_fb = _brl(r_gld.combine_first(r_gcf), fx_m)
+
+    # Mapeamento (real, proxy_preenchimento, rótulo_proxy)
+    spec_series: dict[str, tuple[pd.Series[Any], pd.Series[Any], str]] = {
+        "LFTB11": (r_lftb, lftb_fb, "90% Selic + 10% IMA-B"),
+        "LFIN11": (_mret("lfin11"), selic_m, "Selic/CDI"),
+        "DEBB11": (_mret("debb11"), lftb_comb.combine_first(selic_m), "LFTB11/Selic"),
+        "KNCR11": (_mret("kncr11"), lftb_comb.combine_first(selic_m), "LFTB11/Selic"),
+        "KDIF11": (_mret("kdif11"), infra_fb, "B5P211×1,15 / IMA-B×0,72"),
+        "JURO11": (_mret("juro11"), infra_fb, "B5P211×1,15 / IMA-B×0,72"),
+        "IRFM11": (r_irfm, irfm_fb, "IMA-B×0,65"),
+        "B5P211": (r_b5p2, b5p2_fb, "IMA-B duration curta"),
+        "IMAB11": (r_imab, empty_s, "sem proxy"),
+        "IB5M11": (_mret("ib5m11"), ib5m_fb, "IMA-B×1,42"),
+        "DIVO11": (divo_raw, eq_br_fb, eq_br_lbl),
+        "NDIV11": (_mret("ndiv11"), divo_comb, f"DIVO11/{eq_br_lbl}"),
+        "USDB11": (_mret("usdb11"), fx_m, "USDBRL=X/PTAX"),
+        "WRLD11": (_mret("wrld11"), wrld_fb, "IVVB11×0,92 / S&P+EZU BRL"),
+        "IVVB11": (r_ivvb, ivvb_fb, "^GSPC em BRL"),
+        "NASD11": (_mret("nasd11"), nasd_fb, "IVVB11×1,25"),
+        "GOLD11": (_mret("gold11"), gold_fb, "GLD/GC=F em BRL"),
+        "HASH11": (_mret("hash11"), empty_s, "sem proxy (apenas real)"),
+    }
+
+    # Descarta o primeiro mês (sem pct_change) e mantém no máximo 120 meses
+    valid_idx = monthly.index[1:]
+    if len(valid_idx) > 120:
+        valid_idx = valid_idx[-120:]
+    if len(valid_idx) < 3:
+        return {
+            "available": False,
+            "reason": "Menos de 3 retornos mensais disponíveis na base local.",
+            "selic_today_pct": round(selic_today_pct, 2),
+            "selic_ref_date": selic_ref_date,
+            "cdi_today_pct": cdi_today_pct,
+            "assets": assets_meta,
+        }
+
+    months_iso = [d.strftime("%Y-%m") for d in valid_idx]
+    monthly_returns: dict[str, list[float | None]] = {}
+    is_real_mask: dict[str, str] = {}
+    asset_sources: dict[str, dict[str, Any]] = {}
+
+    for tk in ASSET_TICKERS:
+        real_s, proxy_s, proxy_lbl = spec_series[tk]
+        real_sub = real_s.reindex(valid_idx).clip(-0.75, 1.50)
+        proxy_sub = proxy_s.reindex(valid_idx).clip(-0.75, 1.50)
+        combined = real_sub.combine_first(proxy_sub)
+
+        vals_out: list[float | None] = []
+        mask_chars: list[str] = []
+        real_count = 0
+        proxy_count = 0
+        missing_count = 0
+        first_real_month: str | None = None
+
+        for i, (rv_raw, cv_raw) in enumerate(zip(real_sub.tolist(), combined.tolist(), strict=True)):
+            rv = _safe_float(rv_raw, float("nan"))
+            cv = _safe_float(cv_raw, float("nan"))
+            if math.isfinite(rv):
+                vals_out.append(round(rv, 6))
+                mask_chars.append("1")
+                real_count += 1
+                if first_real_month is None:
+                    first_real_month = months_iso[i]
+            elif math.isfinite(cv):
+                vals_out.append(round(cv, 6))
+                mask_chars.append("0")
+                proxy_count += 1
+            else:
+                vals_out.append(None)
+                mask_chars.append("0")
+                missing_count += 1
+
+        if real_count > 0 and proxy_count == 0:
+            src_label = f"real ({tk}.SA)"
+        elif real_count > 0 and proxy_count > 0:
+            src_label = f"real ({tk}.SA) + proxy ({proxy_lbl})"
+        elif proxy_count > 0:
+            src_label = f"proxy ({proxy_lbl})"
+        else:
+            src_label = "indisponível"
+
+        monthly_returns[tk] = vals_out
+        is_real_mask[tk] = "".join(mask_chars)
+        asset_sources[tk] = {
+            "source": src_label,
+            "real_months": real_count,
+            "proxy_months": proxy_count,
+            "missing_months": missing_count,
+            "first_real_month": first_real_month,
+            "proxy_label": proxy_lbl,
+        }
+
+    bench_sub = bench_m.reindex(valid_idx).clip(-0.10, 0.25)
+    bench_out: list[float | None] = []
+    for v_raw in bench_sub.tolist():
+        vf = _safe_float(v_raw, float("nan"))
+        bench_out.append(round(vf, 6) if math.isfinite(vf) else None)
+
+    return {
+        "available": True,
+        "start_month": months_iso[0],
+        "end_month": months_iso[-1],
+        "total_months": len(months_iso),
+        "max_months": 120,
+        "benchmark_label": bench_label,
+        "selic_today_pct": round(selic_today_pct, 2),
+        "selic_ref_date": selic_ref_date,
+        "cdi_today_pct": cdi_today_pct,
+        "tickers": list(ASSET_TICKERS),
+        "assets": assets_meta,
+        "asset_sources": asset_sources,
+        "months": months_iso,
+        "monthly_returns": monthly_returns,
+        "is_real_mask": is_real_mask,
+        "benchmark_monthly": bench_out,
+    }
+
+
 def build_portfolio_analysis(
     conn: sqlite3.Connection,
     latest_run: dict[str, Any] | None,

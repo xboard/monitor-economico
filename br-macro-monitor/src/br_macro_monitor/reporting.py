@@ -25,7 +25,7 @@ from br_macro_monitor.db import query_df
 from br_macro_monitor.features import compute_focus_revisions
 from br_macro_monitor.global_outlook import build_global_scenarios
 from br_macro_monitor.outlook import load_latest_run
-from br_macro_monitor.portfolio import build_portfolio_analysis
+from br_macro_monitor.portfolio import build_calculator_data, build_portfolio_analysis
 
 
 def _sanitize_json(value: Any) -> Any:
@@ -777,6 +777,18 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         daily_df=daily_cov_df,
     )
     _write_json(out_dir / "portfolio.json", portfolio_data)
+
+    # Calculadora TS-MAD (até 10 anos de retornos mensais: ~2650 DU de pregões)
+    daily_calc_df = query_df(
+        conn,
+        """
+        SELECT * FROM (
+            SELECT * FROM macro_panel_daily ORDER BY ref_date DESC LIMIT 2650
+        ) ORDER BY ref_date ASC
+        """,
+    )
+    calculadora_data = build_calculator_data(daily_df=daily_calc_df, monthly_df=monthly_df)
+    _write_json(out_dir / "calculadora.json", calculadora_data)
 
     report_md = generate_markdown_report(
         conn,

@@ -235,16 +235,21 @@
     const piv = tab[row][col];
     const pivRow = tab[row];
     const invPiv = 1.0 / piv;
+    const nzCols = [];
     for (let j = 0; j <= totalCols; j += 1) {
-      pivRow[j] *= invPiv;
+      const val = pivRow[j] * invPiv;
+      pivRow[j] = val;
+      if (val !== 0) nzCols.push(j);
     }
     pivRow[col] = 1.0;
+    const nzLen = nzCols.length;
     for (let i = 0; i <= m; i += 1) {
       if (i === row) continue;
       const r = tab[i];
       const f = r[col];
       if (f === 0) continue;
-      for (let j = 0; j <= totalCols; j += 1) {
+      for (let k = 0; k < nzLen; k += 1) {
+        const j = nzCols[k];
         r[j] -= f * pivRow[j];
       }
       r[col] = 0.0;
@@ -444,16 +449,22 @@
 
     // Nota: em nosso tableau de minimização, tab[m][nCols] guarda (-z),
     // então na otimização paramos quando todos os custos reduzidos obj[j] >= -eps.
-    const p1 = runSimplexPhase(tab, basis, m, totalP1Cols, 2500);
+    const p1 = runSimplexPhase(tab, basis, m, totalP1Cols, 3500);
     const p1Obj = -tab[m][totalP1Cols];
 
     if (!p1.ok || p1Obj > 1e-5) {
-      // Fallback uniforme seguro se factibilidade falhar numericamente
+      // Fallback uniforme seguro se factibilidade falhar numericamente ou restrição for infactível
       const wFb = new Array(nAssets).fill(1 / nAssets);
       const portR = matVec(retMatrix, wFb);
       let smFb = 0;
       for (let s = 0; s < nScen; s += 1) smFb += pi[s] * Math.max(0, targetTau - portR[s]);
-      return { weights: wFb, expReturn: dot(mu, wFb), tsmad: smFb, ok: false };
+      return {
+        weights: wFb,
+        expReturn: dot(mu, wFb),
+        tsmad: smFb,
+        ok: false,
+        reason: p1Obj > 1e-5 ? 'infeasible' : (p1.reason || 'phase1_failed'),
+      };
     }
 
     // Remove artificiais residuais da base (caso degenerado)
@@ -502,7 +513,7 @@
     }
     activeRows.push(obj2);
 
-    const p2 = runSimplexPhase(activeRows, basis2, m2, nReal, 2500);
+    const p2 = runSimplexPhase(activeRows, basis2, m2, nReal, 3500);
     const wRaw = new Array(nAssets).fill(0);
     for (let i = 0; i < m2; i += 1) {
       const vIdx = basis2[i];
@@ -522,6 +533,195 @@
       expReturn: dot(mu, weights),
       tsmad,
       ok: Boolean(p2.ok),
+      reason: p2.ok ? null : (p2.reason || 'phase2_failed'),
+    };
+  }
+
+  /**
+   * Maximiza retorno esperado sujeito a teto de Target Semi-MAD via Programação Linear:
+   *   max  mu^T w - tieEps * sum_s pi_s * d_s   (min -mu^T w + tieEps * sum_s pi_s * d_s)
+   *   s.a. R_s w + d_s - e_s = targetTau
+   *        sum_s pi_s * d_s + s_mad = maxTsmad
+   *        sum_i w_i = 1
+   *        0 <= w_i <= effCap,  d_s, e_s, s_mad >= 0
+   */
+  function solveMaxReturnGivenTsmad(retMatrix, probs, targetTau, maxTsmad, wMax = 1.0) {
+    const nScen = retMatrix.length;
+    const nAssets = nScen ? retMatrix[0].length : 0;
+    if (!nScen || !nAssets) {
+      return { weights: [], expReturn: 0, tsmad: 0, ok: false, reason: 'empty' };
+    }
+    const pSum = sumVec(probs) || 1;
+    const pi = probs.map((v) => v / pSum);
+    const mu = vecMat(pi, retMatrix);
+    const effCap = Math.max(wMax, 1.0 / nAssets + 1e-4);
+    const tieEps = 1e-4;
+    const capMad = Math.max(0, Number(maxTsmad));
+
+    // Ordem das variáveis reais:
+    //   [0..N-1]: w_i
+    //   [N..N+S-1]: d_s
+    //   [N+S..N+2S-1]: e_s
+    //   [N+2S]: s_mad (folga sum pi_s d_s + s_mad = capMad)
+    //   [N+2S+1..N+2S+N]: u_i (folga w_i + u_i = effCap)
+    const sMadIdx = nAssets + 2 * nScen;
+    const slackStart = sMadIdx + 1;
+    const nReal = slackStart + nAssets;
+
+    const rows = [];
+    const artCols = [];
+    const initBasis = [];
+
+    // 1) Restrições de cenário: R_s w + d_s - e_s = targetTau
+    for (let s = 0; s < nScen; s += 1) {
+      const r = new Array(nReal).fill(0);
+      const isNeg = targetTau < 0;
+      const sign = isNeg ? -1 : 1;
+      for (let i = 0; i < nAssets; i += 1) r[i] = sign * retMatrix[s][i];
+      r[nAssets + s] = sign * 1.0;
+      r[nAssets + nScen + s] = sign * -1.0;
+      rows.push({ coeffs: r, rhs: Math.abs(targetTau) });
+      if (isNeg) {
+        initBasis.push(nAssets + nScen + s);
+      } else {
+        artCols.push(rows.length - 1);
+        initBasis.push(-1);
+      }
+    }
+
+    // 2) Teto de TS-MAD: sum_s pi_s d_s + s_mad = capMad
+    {
+      const r = new Array(nReal).fill(0);
+      for (let s = 0; s < nScen; s += 1) r[nAssets + s] = pi[s];
+      r[sMadIdx] = 1.0;
+      rows.push({ coeffs: r, rhs: capMad });
+      initBasis.push(sMadIdx);
+    }
+
+    // 3) Soma dos pesos: sum w_i = 1
+    {
+      const r = new Array(nReal).fill(0);
+      for (let i = 0; i < nAssets; i += 1) r[i] = 1.0;
+      rows.push({ coeffs: r, rhs: 1.0 });
+      artCols.push(rows.length - 1);
+      initBasis.push(-1);
+    }
+
+    // 4) Tetos individuais: w_i + u_i = effCap
+    for (let i = 0; i < nAssets; i += 1) {
+      const r = new Array(nReal).fill(0);
+      r[i] = 1.0;
+      r[slackStart + i] = 1.0;
+      rows.push({ coeffs: r, rhs: effCap });
+      initBasis.push(slackStart + i);
+    }
+
+    const m = rows.length;
+    const nArt = artCols.length;
+    const totalP1Cols = nReal + nArt;
+
+    const tab = Array.from({ length: m + 1 }, () => new Array(totalP1Cols + 1).fill(0));
+    const basis = initBasis.slice();
+
+    for (let i = 0; i < m; i += 1) {
+      const src = rows[i].coeffs;
+      for (let j = 0; j < nReal; j += 1) tab[i][j] = src[j];
+      tab[i][totalP1Cols] = rows[i].rhs;
+    }
+
+    for (let k = 0; k < nArt; k += 1) {
+      const rowIdx = artCols[k];
+      const artCol = nReal + k;
+      tab[rowIdx][artCol] = 1.0;
+      basis[rowIdx] = artCol;
+      tab[m][artCol] = 1.0;
+    }
+
+    for (let k = 0; k < nArt; k += 1) {
+      const rowIdx = artCols[k];
+      for (let j = 0; j <= totalP1Cols; j += 1) {
+        tab[m][j] -= tab[rowIdx][j];
+      }
+    }
+
+    const p1 = runSimplexPhase(tab, basis, m, totalP1Cols, 3500);
+    const p1Obj = -tab[m][totalP1Cols];
+
+    if (!p1.ok || p1Obj > 1e-5) {
+      const minRes = solveTargetSemiMAD(retMatrix, pi, targetTau, effCap, null);
+      return {
+        weights: minRes.weights,
+        expReturn: minRes.expReturn,
+        tsmad: minRes.tsmad,
+        minFeasibleTsmad: minRes.tsmad,
+        ok: false,
+        reason: p1Obj > 1e-5 ? 'infeasible' : (p1.reason || 'phase1_failed'),
+      };
+    }
+
+    for (let i = 0; i < m; i += 1) {
+      if (basis[i] >= nReal) {
+        let swapped = false;
+        for (let j = 0; j < nReal; j += 1) {
+          if (Math.abs(tab[i][j]) > 1e-9) {
+            pivotTableau(tab, basis, i, j, m, totalP1Cols);
+            swapped = true;
+            break;
+          }
+        }
+        if (!swapped) basis[i] = -1;
+      }
+    }
+
+    const activeRows = [];
+    const basis2 = [];
+    for (let i = 0; i < m; i += 1) {
+      if (basis[i] !== -1) {
+        const nr = tab[i].slice(0, nReal);
+        nr.push(Math.max(0, tab[i][totalP1Cols]));
+        activeRows.push(nr);
+        basis2.push(basis[i]);
+      }
+    }
+
+    const m2 = activeRows.length;
+    const c2 = new Array(nReal).fill(0);
+    for (let i = 0; i < nAssets; i += 1) c2[i] = -mu[i];
+    for (let s = 0; s < nScen; s += 1) c2[nAssets + s] = tieEps * pi[s];
+
+    const obj2 = new Array(nReal + 1).fill(0);
+    for (let j = 0; j < nReal; j += 1) obj2[j] = c2[j];
+    for (let i = 0; i < m2; i += 1) {
+      const cb = c2[basis2[i]];
+      if (cb === 0) continue;
+      const row = activeRows[i];
+      for (let j = 0; j <= nReal; j += 1) {
+        obj2[j] -= cb * row[j];
+      }
+    }
+    activeRows.push(obj2);
+
+    const p2 = runSimplexPhase(activeRows, basis2, m2, nReal, 3500);
+    const wRaw = new Array(nAssets).fill(0);
+    for (let i = 0; i < m2; i += 1) {
+      const vIdx = basis2[i];
+      if (vIdx >= 0 && vIdx < nAssets) {
+        wRaw[vIdx] = activeRows[i][nReal];
+      }
+    }
+
+    const wClipped = wRaw.map((v) => clamp(v, 0, effCap));
+    const wSum = sumVec(wClipped);
+    const weights = wSum > 1e-12 ? wClipped.map((v) => v / wSum) : new Array(nAssets).fill(1 / nAssets);
+    const portR = matVec(retMatrix, weights);
+    let tsmad = 0;
+    for (let s = 0; s < nScen; s += 1) tsmad += pi[s] * Math.max(0, targetTau - portR[s]);
+    return {
+      weights,
+      expReturn: dot(mu, weights),
+      tsmad,
+      ok: Boolean(p2.ok),
+      reason: p2.ok ? null : (p2.reason || 'phase2_failed'),
     };
   }
 
@@ -1468,6 +1668,8 @@
     computeAutoConfidence,
     calibrateConfidenceVector,
     solveTargetSemiMAD,
+    solveMaxReturnGivenTsmad,
+    maxFeasibleReturn,
     buildTsmadFrontierAndBest,
     solveBlackLittermanIdzorek,
     projectCappedSimplex,
