@@ -911,11 +911,379 @@
     };
   }
 
+  const VALUATION_SHORT_HIST_DAYS = 180;
+  const VALUATION_MIN_OBS = 5;
+
+  function calcMedian(arr) {
+    if (!arr || !arr.length) return null;
+    const s = arr.slice().sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 === 1 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
+  }
+
+  function calcStd(arr, avg) {
+    if (!arr || arr.length < 2) return 0;
+    let sumSq = 0;
+    for (let i = 0; i < arr.length; i += 1) {
+      const d = arr[i] - avg;
+      sumSq += d * d;
+    }
+    return Math.sqrt(sumSq / (arr.length - 1));
+  }
+
+  function getHistoryMeta(bond, refDateIso) {
+    const pts = Array.isArray(bond.hist_points) ? bond.hist_points : [];
+    const valid = pts.filter((p) => Array.isArray(p) && p[0] && Number.isFinite(Number(p[1])));
+    const rates = valid.map((p) => Number(p[1]));
+    let spanDays = 0;
+    let firstDate = null;
+    let lastDate = null;
+    if (valid.length >= 2) {
+      firstDate = String(valid[0][0]).slice(0, 10);
+      lastDate = String(valid[valid.length - 1][0]).slice(0, 10);
+      spanDays = Math.max(0, dcBetween(firstDate, lastDate));
+    } else if (valid.length === 1) {
+      firstDate = String(valid[0][0]).slice(0, 10);
+      lastDate = refDateIso ? String(refDateIso).slice(0, 10) : firstDate;
+      spanDays = Math.max(0, dcBetween(firstDate, lastDate));
+    }
+    const obsCount = Math.max(Number(bond.hist_obs || 0), valid.length);
+    return { spanDays, obsCount, rates, firstDate, lastDate };
+  }
+
+  function leaveOneOutCurveRate(bond, curves) {
+    if (!curves || !curves.length || bond.family === 'selic') return null;
+    const snap = curves[0];
+    let raw = [];
+    if (bond.family === 'prefixado') raw = snap.prefixado || [];
+    else if (bond.family === 'ipca') raw = snap.ipca || [];
+    else if (bond.family === 'renda_mais') raw = snap.renda_mais || [];
+    else if (bond.family === 'educa_mais') raw = snap.educa_mais || [];
+    if (!raw.length) return null;
+
+    const targetYears = Number(bond.years_remaining);
+    if (!Number.isFinite(targetYears) || targetYears <= 0) return null;
+
+    const isSelf = (p) => (
+      p.maturity_date === bond.maturity_date
+      && p.cashflow_type === bond.cashflow_type
+    );
+    const sameTypePeers = raw.filter((p) => p.cashflow_type === bond.cashflow_type && !isSelf(p) && Number.isFinite(Number(p.years)) && Number.isFinite(Number(p.rate_pct)));
+    const allPeers = raw.filter((p) => !isSelf(p) && Number.isFinite(Number(p.years)) && Number.isFinite(Number(p.rate_pct)));
+    const peers = sameTypePeers.length >= 2 ? sameTypePeers : allPeers;
+    if (peers.length < 2) return null;
+
+    const sorted = peers.slice().sort((a, b) => Number(a.years) - Number(b.years));
+    const minY = Number(sorted[0].years);
+    const maxY = Number(sorted[sorted.length - 1].years);
+    // Evita extrapolação agressiva fora da faixa dos pares da própria curva
+    if (targetYears < minY - 0.75 || targetYears > maxY + 0.75) return null;
+
+    const est = interpCurve(sorted, targetYears);
+    if (est === null || !Number.isFinite(est)) return null;
+    return {
+      expectedRate: est,
+      peerCount: sorted.length,
+      method: sameTypePeers.length >= 2 ? 'mesma_estrutura' : 'familia_completa',
+    };
+  }
+
+  function getFamilyMedianSpread(bond, allBonds) {
+    if (!Array.isArray(allBonds) || !allBonds.length) return null;
+    const spreads = allBonds
+      .filter((b) => b.family === bond.family && b.available_buy && Number.isFinite(Number(b.spread_bps)))
+      .map((b) => Number(b.spread_bps));
+    if (!spreads.length) return null;
+    return calcMedian(spreads);
+  }
+
+  function classifyValuation(score, thresholdPct) {
+    const t = clamp(Math.round(Number.isFinite(Number(thresholdPct)) ? Number(thresholdPct) : 20), 10, 40);
+    const cheapCutoff = 100 - t;
+    const expensiveCutoff = t;
+    if (score === null || score === undefined || !Number.isFinite(Number(score))) {
+      return { key: 'sem_base', label: 'Sem base', marker: '○', thresholdPct: t, cheapCutoff, expensiveCutoff };
+    }
+    const n = Number(score);
+    if (n >= cheapCutoff) {
+      return { key: 'barato', label: 'Barato', marker: '▲', thresholdPct: t, cheapCutoff, expensiveCutoff };
+    }
+    if (n <= expensiveCutoff) {
+      return { key: 'caro', label: 'Caro', marker: '▼', thresholdPct: t, cheapCutoff, expensiveCutoff };
+    }
+    return { key: 'neutro', label: 'Neutro', marker: '—', thresholdPct: t, cheapCutoff, expensiveCutoff };
+  }
+
+  function computeValuation(bond, allBonds, curves, refDateIso, thresholdPct) {
+    const t = clamp(Math.round(Number.isFinite(Number(thresholdPct)) ? Number(thresholdPct) : 20), 10, 40);
+    const curRate = (bond.sell_rate !== null && bond.sell_rate !== undefined && Number.isFinite(Number(bond.sell_rate)))
+      ? Number(bond.sell_rate)
+      : ((bond.buy_rate !== null && bond.buy_rate !== undefined && Number.isFinite(Number(bond.buy_rate))) ? Number(bond.buy_rate) : null);
+
+    const hist = getHistoryMeta(bond, refDateIso || bond.ref_date);
+    const shortHistory = hist.spanDays < VALUATION_SHORT_HIST_DAYS || hist.obsCount < VALUATION_MIN_OBS;
+
+    if (curRate === null) {
+      const cls = classifyValuation(null, t);
+      return {
+        bondId: bond.id,
+        score: null,
+        scoreRaw: null,
+        key: cls.key,
+        label: cls.label,
+        marker: cls.marker,
+        cheapCutoff: cls.cheapCutoff,
+        expensiveCutoff: cls.expensiveCutoff,
+        thresholdPct: t,
+        shortHistory,
+        historyDays: hist.spanDays,
+        obsCount: hist.obsCount,
+        isSelicSpreadRule: bond.family === 'selic',
+        curRate: null,
+        pctRank: null,
+        curveDiffBps: null,
+        expectedCurveRate: null,
+        spreadBps: null,
+        familyMedianSpreadBps: null,
+        components: [],
+        summaryReason: 'Sem taxa oficial disponível para avaliação relativa.',
+      };
+    }
+
+    const components = [];
+    let pctRankVal = (bond.rate_pct_rank !== null && bond.rate_pct_rank !== undefined && Number.isFinite(Number(bond.rate_pct_rank)))
+      ? Number(bond.rate_pct_rank)
+      : null;
+    if (pctRankVal === null && hist.rates.length >= VALUATION_MIN_OBS) {
+      const le = hist.rates.filter((r) => r <= curRate).length;
+      pctRankVal = (le / hist.rates.length) * 100.0;
+    }
+
+    // Regra dedicada para Tesouro Selic: avalia exclusivamente ágio/deságio
+    if (bond.family === 'selic') {
+      // Nível do spread LFT: 0,00% -> 50 | +0,10% -> 90 | -0,05% -> 30
+      const levelScore = clamp(50.0 + curRate * 400.0, 0.0, 100.0);
+      if (hist.obsCount >= VALUATION_MIN_OBS && pctRankVal !== null) {
+        const wHist = shortHistory ? 0.35 : 0.60;
+        const wLvl = 1.0 - wHist;
+        components.push({
+          id: 'hist_spread',
+          label: 'Percentil do spread LFT',
+          weight: wHist,
+          score: pctRankVal,
+          detail: `Percentil ${Math.round(pctRankVal)}% (${hist.obsCount} obs.)`,
+        });
+        components.push({
+          id: 'spread_level',
+          label: 'Nível do ágio/deságio',
+          weight: wLvl,
+          score: levelScore,
+          detail: `${curRate >= 0 ? '+' : ''}${curRate.toFixed(4).replace('.', ',')}% a.a. (ref. 0,00%)`,
+        });
+      } else {
+        components.push({
+          id: 'spread_level',
+          label: 'Nível do ágio/deságio',
+          weight: 1.0,
+          score: levelScore,
+          detail: `${curRate >= 0 ? '+' : ''}${curRate.toFixed(4).replace('.', ',')}% a.a. (ref. 0,00%)`,
+        });
+      }
+
+      const totalW = components.reduce((s, c) => s + c.weight, 0);
+      const rawScore = totalW > 0 ? components.reduce((s, c) => s + c.score * c.weight, 0) / totalW : null;
+      const roundedScore = rawScore !== null ? Math.round(clamp(rawScore, 0, 100)) : null;
+      const cls = classifyValuation(roundedScore, t);
+      const parts = [`Ágio/deságio Selic em ${curRate >= 0 ? '+' : ''}${curRate.toFixed(4).replace('.', ',')}% a.a.`];
+      if (pctRankVal !== null && hist.obsCount >= VALUATION_MIN_OBS) parts.push(`percentil ${Math.round(pctRankVal)}% no histórico`);
+      if (shortHistory) parts.push(`aviso: histórico curto (${hist.spanDays}d)`);
+
+      return {
+        bondId: bond.id,
+        score: roundedScore,
+        scoreRaw: rawScore,
+        key: cls.key,
+        label: cls.label,
+        marker: cls.marker,
+        cheapCutoff: cls.cheapCutoff,
+        expensiveCutoff: cls.expensiveCutoff,
+        thresholdPct: t,
+        shortHistory,
+        historyDays: hist.spanDays,
+        obsCount: hist.obsCount,
+        isSelicSpreadRule: true,
+        curRate,
+        pctRank: pctRankVal,
+        curveDiffBps: null,
+        expectedCurveRate: null,
+        spreadBps: bond.spread_bps !== null && bond.spread_bps !== undefined ? Number(bond.spread_bps) : null,
+        familyMedianSpreadBps: null,
+        components: components.map((c) => Object.assign({}, c, { weightPct: totalW > 0 ? (c.weight / totalW) * 100.0 : 0 })),
+        summaryReason: parts.join(' · ') + '.',
+      };
+    }
+
+    // Demais famílias (Prefixado, IPCA+, RendA+, Educa+, IGPM+): histórico + curva + spread
+    if (hist.obsCount >= VALUATION_MIN_OBS && pctRankVal !== null) {
+      let histScore = pctRankVal;
+      let zDetail = '';
+      if (hist.rates.length >= VALUATION_MIN_OBS) {
+        const med = (bond.rate_median_hist !== null && bond.rate_median_hist !== undefined && Number.isFinite(Number(bond.rate_median_hist)))
+          ? Number(bond.rate_median_hist)
+          : calcMedian(hist.rates);
+        const avg = hist.rates.reduce((s, r) => s + r, 0) / hist.rates.length;
+        const std = calcStd(hist.rates, avg);
+        if (med !== null && std > 1e-4) {
+          const z = clamp((curRate - med) / std, -2.5, 2.5);
+          const zScore = clamp(50.0 + z * 22.0, 0.0, 100.0);
+          histScore = 0.65 * pctRankVal + 0.35 * zScore;
+          zDetail = ` · ${z >= 0 ? '+' : ''}${z.toFixed(2).replace('.', ',')}σ vs. mediana`;
+        }
+      }
+      components.push({
+        id: 'history',
+        label: shortHistory ? 'Posição histórica (peso reduzido)' : 'Posição histórica',
+        weight: shortHistory ? 0.275 : 0.55,
+        score: histScore,
+        detail: `Percentil ${Math.round(pctRankVal)}%${zDetail} (${hist.spanDays}d / ${hist.obsCount} obs.)`,
+      });
+    }
+
+    let curveDiffBps = null;
+    let expectedCurveRate = null;
+    const curveEst = leaveOneOutCurveRate(bond, curves);
+    if (curveEst !== null) {
+      expectedCurveRate = curveEst.expectedRate;
+      curveDiffBps = (curRate - expectedCurveRate) * 100.0;
+      const curveScore = clamp(50.0 + (curveDiffBps / 40.0) * 50.0, 0.0, 100.0);
+      components.push({
+        id: 'curve',
+        label: 'Desvio vs. curva oficial',
+        weight: 0.30,
+        score: curveScore,
+        detail: `${curveDiffBps >= 0 ? '+' : ''}${Math.round(curveDiffBps)} bps vs. ${expectedCurveRate.toFixed(2).replace('.', ',')}% (${curveEst.peerCount} pares)`,
+      });
+    }
+
+    let spreadBps = null;
+    let familyMedianSpreadBps = null;
+    if (bond.available_buy && bond.spread_bps !== null && bond.spread_bps !== undefined && Number.isFinite(Number(bond.spread_bps))) {
+      spreadBps = Number(bond.spread_bps);
+      familyMedianSpreadBps = getFamilyMedianSpread(bond, allBonds);
+      if (familyMedianSpreadBps !== null) {
+        const diffSp = spreadBps - familyMedianSpreadBps;
+        const spreadScore = clamp(50.0 - (diffSp / 15.0) * 35.0, 0.0, 100.0);
+        components.push({
+          id: 'spread',
+          label: 'Spread compra/venda',
+          weight: 0.15,
+          score: spreadScore,
+          detail: `${spreadBps.toFixed(1).replace('.', ',')} bps vs. mediana ${familyMedianSpreadBps.toFixed(1).replace('.', ',')} bps`,
+        });
+      }
+    }
+
+    const totalW = components.reduce((s, c) => s + c.weight, 0);
+    if (totalW <= 0) {
+      const cls = classifyValuation(null, t);
+      return {
+        bondId: bond.id,
+        score: null,
+        scoreRaw: null,
+        key: cls.key,
+        label: cls.label,
+        marker: cls.marker,
+        cheapCutoff: cls.cheapCutoff,
+        expensiveCutoff: cls.expensiveCutoff,
+        thresholdPct: t,
+        shortHistory,
+        historyDays: hist.spanDays,
+        obsCount: hist.obsCount,
+        isSelicSpreadRule: false,
+        curRate,
+        pctRank: pctRankVal,
+        curveDiffBps,
+        expectedCurveRate,
+        spreadBps,
+        familyMedianSpreadBps,
+        components: [],
+        summaryReason: 'Base histórica e pares na curva insuficientes para pontuar este título.',
+      };
+    }
+
+    const rawScore = components.reduce((s, c) => s + c.score * c.weight, 0) / totalW;
+    const roundedScore = Math.round(clamp(rawScore, 0, 100));
+    const cls = classifyValuation(roundedScore, t);
+
+    const reasons = [];
+    if (pctRankVal !== null && hist.obsCount >= VALUATION_MIN_OBS) {
+      reasons.push(`percentil ${Math.round(pctRankVal)}% no histórico`);
+    }
+    if (curveDiffBps !== null) {
+      reasons.push(`${curveDiffBps >= 0 ? '+' : ''}${Math.round(curveDiffBps)} bps ${curveDiffBps >= 0 ? 'acima' : 'abaixo'} da curva oficial`);
+    }
+    if (spreadBps !== null && familyMedianSpreadBps !== null && Math.abs(spreadBps - familyMedianSpreadBps) >= 3) {
+      reasons.push(`spread ${spreadBps < familyMedianSpreadBps ? 'abaixo' : 'acima'} da mediana da família`);
+    }
+    if (shortHistory) {
+      reasons.push(`aviso: histórico curto (${hist.spanDays}d)`);
+    }
+
+    return {
+      bondId: bond.id,
+      score: roundedScore,
+      scoreRaw: rawScore,
+      key: cls.key,
+      label: cls.label,
+      marker: cls.marker,
+      cheapCutoff: cls.cheapCutoff,
+      expensiveCutoff: cls.expensiveCutoff,
+      thresholdPct: t,
+      shortHistory,
+      historyDays: hist.spanDays,
+      obsCount: hist.obsCount,
+      isSelicSpreadRule: false,
+      curRate,
+      pctRank: pctRankVal,
+      curveDiffBps,
+      expectedCurveRate,
+      spreadBps,
+      familyMedianSpreadBps,
+      components: components.map((c) => Object.assign({}, c, { weightPct: (c.weight / totalW) * 100.0 })),
+      summaryReason: reasons.length ? reasons.join(' · ') + '.' : 'Sinal composto calculado com os dados oficiais disponíveis.',
+    };
+  }
+
+  function computeAllValuations(bonds, curves, refDateIso, thresholdPct) {
+    const t = clamp(Math.round(Number.isFinite(Number(thresholdPct)) ? Number(thresholdPct) : 20), 10, 40);
+    const list = Array.isArray(bonds) ? bonds : [];
+    const map = {};
+    const counts = { barato: 0, neutro: 0, caro: 0, sem_base: 0, shortHistory: 0 };
+    for (let i = 0; i < list.length; i += 1) {
+      const b = list[i];
+      const v = computeValuation(b, list, curves, refDateIso, t);
+      map[b.id] = v;
+      if (v.key === 'barato') counts.barato += 1;
+      else if (v.key === 'caro') counts.caro += 1;
+      else if (v.key === 'neutro') counts.neutro += 1;
+      else counts.sem_base += 1;
+      if (v.shortHistory) counts.shortHistory += 1;
+    }
+    return {
+      map,
+      counts,
+      thresholdPct: t,
+      cheapCutoff: 100 - t,
+      expensiveCutoff: t,
+    };
+  }
+
   const api = {
     B3_CUSTODY_STD,
     B3_CUSTODY_EXCESS_RE,
     B3_SELIC_EXEMPT_BRL,
     DEFAULT_MIN_WAGE_BRL,
+    VALUATION_SHORT_HIST_DAYS,
     KRD_BUCKETS,
     parseIsoDate,
     toIsoDate,
@@ -937,6 +1305,9 @@
     solveBreakevenShockBps,
     solveBreakevenInflation,
     simulateBasket,
+    classifyValuation,
+    computeValuation,
+    computeAllValuations,
   };
 
   root.TesouroEngine = api;

@@ -15,6 +15,8 @@
     curveTab: 'ipca',
     statusFilter: 'all',
     familyFilter: 'all',
+    valuationFilter: 'all',
+    valuationThresholdPct: loadValuationThreshold(),
     searchQuery: '',
     sortKey: 'maturity_date',
     sortDir: 'asc',
@@ -55,6 +57,42 @@
   let lastIndSim = null;
   let lastBasketSim = null;
   let lastCatalogRows = [];
+  let valuationBundle = { map: {}, counts: { barato: 0, neutro: 0, caro: 0, sem_base: 0, shortHistory: 0 }, thresholdPct: 20, cheapCutoff: 80, expensiveCutoff: 20 };
+
+  function loadValuationThreshold() {
+    try {
+      const raw = Number(window.localStorage.getItem('brmm_td_val_threshold'));
+      if (Number.isFinite(raw) && raw >= 10 && raw <= 40) return Math.round(raw / 5) * 5;
+    } catch (_) {}
+    return 20;
+  }
+
+  function saveValuationThreshold(val) {
+    try {
+      window.localStorage.setItem('brmm_td_val_threshold', String(val));
+    } catch (_) {}
+  }
+
+  function recomputeValuations() {
+    if (!tdData || !tdData.bonds || !ENGINE || typeof ENGINE.computeAllValuations !== 'function') return;
+    valuationBundle = ENGINE.computeAllValuations(
+      tdData.bonds,
+      tdData.curves || [],
+      tdData.ref_date,
+      state.valuationThresholdPct,
+    );
+  }
+
+  function getValuation(bondId) {
+    return (valuationBundle && valuationBundle.map && valuationBundle.map[bondId]) || null;
+  }
+
+  function valuationColorToken(key, pal) {
+    if (key === 'barato') return pal.ok || '#16a34a';
+    if (key === 'caro') return pal.err || '#dc2626';
+    if (key === 'neutro') return pal.warn || pal.muted;
+    return pal.muted;
+  }
 
   function escHtml(s) {
     return String(s ?? '')
@@ -305,6 +343,7 @@
   }
 
   function renderSourceAndKpis() {
+    recomputeValuations();
     const srcEl = document.getElementById('td-source-summary');
     const sum = tdData.summary || {};
     if (srcEl) {
@@ -316,6 +355,7 @@
 
     const kpiEl = document.getElementById('td-summary-kpis');
     if (!kpiEl) return;
+    const vc = valuationBundle.counts || { barato: 0, neutro: 0, caro: 0, shortHistory: 0 };
     const cards = [
       {
         label: 'Títulos vigentes',
@@ -337,11 +377,17 @@
         value: `${sum.implied_ipca_2y_pct !== null ? fmtPct(sum.implied_ipca_2y_pct, 2) : '—'} / ${sum.implied_ipca_5y_pct !== null ? fmtPct(sum.implied_ipca_5y_pct, 2) : '—'}`,
         sub: 'Breakeven Fisher (Prefixado vs. IPCA+)',
       },
+      {
+        label: 'Valuation (Bar · Neu · Car)',
+        isHtml: true,
+        valueHtml: `<span class="td-val-barato">${vc.barato}</span> <span class="td-kpi-sep">·</span> <span class="td-val-neutro">${vc.neutro}</span> <span class="td-kpi-sep">·</span> <span class="td-val-caro">${vc.caro}</span>`,
+        sub: `Extremos ${valuationBundle.thresholdPct}% (≥${valuationBundle.cheapCutoff} / ≤${valuationBundle.expensiveCutoff})${vc.shortHistory ? ` · ${vc.shortHistory} hist. curto` : ''}`,
+      },
     ];
     kpiEl.innerHTML = cards.map((c) => `
       <div class="kpi-card">
         <span class="kpi-label">${escHtml(c.label)}</span>
-        <strong class="kpi-value">${escHtml(c.value)}</strong>
+        <strong class="kpi-value">${c.isHtml ? c.valueHtml : escHtml(c.value)}</strong>
         <span class="kpi-sub">${escHtml(c.sub)}</span>
       </div>`).join('');
 
@@ -397,17 +443,35 @@
     const key = state.curveTab === 'prefixado' ? 'prefixado' : 'ipca';
     const colors = [pal.primary, pal.muted, pal.warn];
     const dash = ['solid', 'dashed', 'dotted'];
+    const famName = key;
+    const findCurveBond = (pt) => (tdData.bonds || []).find(
+      (b) => b.family === famName && b.maturity_date === pt.maturity_date && b.cashflow_type === pt.cashflow_type,
+    );
     const series = snaps.map((sn, idx) => {
       const pts = (sn[key] || []).filter((p) => p.cashflow_type === 'bullet');
       const usePts = pts.length >= 2 ? pts : (sn[key] || []);
+      const data = usePts.map((p) => {
+        if (idx !== 0) return [p.years, p.rate_pct, p.name, null];
+        const b = findCurveBond(p);
+        const v = b ? getValuation(b.id) : null;
+        return {
+          value: [p.years, p.rate_pct, p.name, v ? v.bondId : null],
+          symbolSize: 10,
+          itemStyle: {
+            color: v ? valuationColorToken(v.key, pal) : pal.primary,
+            borderColor: pal.bg || '#ffffff',
+            borderWidth: 1.5,
+          },
+        };
+      });
       return {
         name: `${sn.label} (${fmtDateBr(sn.ref_date)})`,
         type: 'line',
         smooth: true,
-        symbolSize: idx === 0 ? 7 : 5,
+        symbolSize: idx === 0 ? 9 : 5,
         lineStyle: { width: idx === 0 ? 2.5 : 1.5, type: dash[idx] || 'dotted', color: colors[idx] || pal.muted },
         itemStyle: { color: colors[idx] || pal.muted },
-        data: usePts.map((p) => [p.years, p.rate_pct, p.name]),
+        data,
       };
     });
 
@@ -415,7 +479,23 @@
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'item',
-        formatter: (p) => `<strong>${escHtml(p.data[2] || p.seriesName)}</strong><br/>Prazo: ${fmtNum(p.data[0], 2)} anos<br/>Taxa venda: <b>${fmtPct(p.data[1], 2)}</b><br/><span style="opacity:.8">${escHtml(p.seriesName)}</span>`,
+        formatter: (p) => {
+          const arr = Array.isArray(p.data) ? p.data : (p.data && p.data.value) || [];
+          const name = escHtml(arr[2] || p.seriesName);
+          const yrs = arr[0];
+          const rate = arr[1];
+          const bId = arr[3];
+          const v = bId ? getValuation(bId) : null;
+          let extra = '';
+          if (v) {
+            const scTxt = v.score !== null ? `${v.score}/100` : '—';
+            const cvTxt = v.curveDiffBps !== null ? `<br/>Curva: ${fmtSignedBps(v.curveDiffBps)}` : '';
+            const prTxt = v.pctRank !== null ? `<br/>Percentil hist.: ${Math.round(v.pctRank)}%` : '';
+            const shTxt = v.shortHistory ? '<br/><em>Histórico curto (&lt;180d)</em>' : '';
+            extra = `<br/>Valuation: <b>${escHtml(v.marker)} ${escHtml(v.label)} (${scTxt})</b>${cvTxt}${prTxt}${shTxt}`;
+          }
+          return `<strong>${name}</strong><br/>Prazo: ${fmtNum(yrs, 2)} anos<br/>Taxa venda: <b>${fmtPct(rate, 2)}</b>${extra}<br/><span style="opacity:.8">${escHtml(p.seriesName)}</span>`;
+        },
       },
       legend: { bottom: 0, textStyle: { color: pal.muted, fontSize: 11 } },
       grid: { left: 48, right: 20, top: 20, bottom: 52 },
@@ -473,6 +553,126 @@
     });
   }
 
+  function renderValuationDetail() {
+    const titleEl = document.getElementById('td-val-detail-title');
+    const subEl = document.getElementById('td-val-detail-sub');
+    const bodyEl = document.getElementById('td-val-detail-body');
+    if (!bodyEl || !tdData) return;
+
+    const bond = getBondById(state.indBondId) || tdData.bonds[0];
+    if (!bond) {
+      bodyEl.innerHTML = '<p class="page-meta">Selecione um título para visualizar o diagnóstico de valuation.</p>';
+      return;
+    }
+    const v = getValuation(bond.id);
+    if (!v) {
+      bodyEl.innerHTML = '<p class="page-meta">Valuation indisponível para este título.</p>';
+      return;
+    }
+
+    if (titleEl) titleEl.textContent = `Diagnóstico de Valuation — ${bond.display_name}`;
+    if (subEl) subEl.textContent = `Faixas ativas: Caro ≤ ${v.expensiveCutoff} · Neutro ${v.expensiveCutoff + 1}–${v.cheapCutoff - 1} · Barato ≥ ${v.cheapCutoff}`;
+
+    const clsMap = { barato: 'td-val-barato', neutro: 'td-val-neutro', caro: 'td-val-caro', sem_base: 'td-val-sem-base' };
+    const sigCls = clsMap[v.key] || 'td-val-sem-base';
+    const scoreTxt = v.score !== null ? `${v.score}` : '—';
+    const posPct = v.score !== null ? Math.max(0, Math.min(100, v.score)) : 50;
+
+    const notes = [];
+    if (v.isSelicSpreadRule) {
+      notes.push('Regra dedicada do Tesouro Selic: avaliado exclusivamente pelo ágio/deságio (spread LFT), sem usar nível absoluto da Selic.');
+    }
+    if (v.shortHistory) {
+      notes.push(`Aviso de histórico curto: apenas ${v.historyDays} dias corridos (${v.obsCount} obs.) armazenados; o componente histórico tem peso reduzido até completar 180 dias.`);
+    }
+
+    const expW = v.expensiveCutoff;
+    const neuW = Math.max(0, v.cheapCutoff - v.expensiveCutoff);
+    const barW = Math.max(0, 100 - v.cheapCutoff);
+
+    const compHtml = v.components.length
+      ? v.components.map((c) => `
+        <div class="td-val-comp-row">
+          <div class="td-val-comp-info">
+            <span class="td-val-comp-label">${escHtml(c.label)}</span>
+            <span class="td-val-comp-detail">${escHtml(c.detail)}</span>
+          </div>
+          <div class="td-val-comp-weight">${fmtNum(c.weightPct, 0)}%</div>
+          <div class="td-val-comp-bar-wrap">
+            <div class="td-val-comp-track">
+              <div class="td-val-comp-fill" style="width:${Math.max(2, Math.min(100, Math.round(c.score)))}%"></div>
+            </div>
+            <span class="td-val-comp-score">${Math.round(c.score)}</span>
+          </div>
+        </div>`).join('')
+      : '<p class="page-meta">Sem componentes suficientes para decompor a nota deste título.</p>';
+
+    const histRange = bond.rate_min_hist !== null
+      ? `Mín. ${fmtPct(bond.rate_min_hist, bond.family === 'selic' ? 4 : 2)} · Mediana ${fmtPct(bond.rate_median_hist, bond.family === 'selic' ? 4 : 2)} · Máx. ${fmtPct(bond.rate_max_hist, bond.family === 'selic' ? 4 : 2)}`
+      : 'Sem faixa histórica registrada';
+
+    bodyEl.innerHTML = `
+      <div class="td-val-detail-grid">
+        <div class="td-val-detail-summary">
+          <div class="td-val-verdict-row">
+            <span class="td-val-verdict ${sigCls}">${escHtml(v.marker)} ${escHtml(v.label)}</span>
+            <span class="td-val-score-big">${scoreTxt}<span class="td-val-score-den">/100</span></span>
+          </div>
+          <p class="td-val-reason">${escHtml(v.summaryReason)}</p>
+          <p class="td-val-hist-range">${escHtml(histRange)}</p>
+          ${notes.length ? `<div class="td-val-notes">${notes.map((n) => `<p>${escHtml(n)}</p>`).join('')}</div>` : ''}
+
+          <div class="td-val-scale" aria-label="Escala de valuation de 0 a 100">
+            <div class="td-val-scale-bar">
+              <div class="td-val-zone-caro" style="width:${expW}%"></div>
+              <div class="td-val-zone-neutro" style="width:${neuW}%"></div>
+              <div class="td-val-zone-barato" style="width:${barW}%"></div>
+              ${v.score !== null ? `<div class="td-val-marker" style="left:${posPct}%" title="Score ${v.score}/100"></div>` : ''}
+            </div>
+            <div class="td-val-scale-labels">
+              <span>0 · Caro (≤${v.expensiveCutoff})</span>
+              <span>Neutro</span>
+              <span>Barato (≥${v.cheapCutoff}) · 100</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="td-val-comps">
+          <div class="td-val-comp-head">
+            <span>Componente (fonte oficial Tesouro)</span>
+            <span>Peso</span>
+            <span>Nota</span>
+          </div>
+          ${compHtml}
+        </div>
+      </div>
+      <p class="page-meta td-val-disclaimer">Sinal relativo educacional construído apenas com séries e curvas oficiais do Tesouro Nacional (sem fontes externas). Um título "barato" pode abrir ainda mais taxa em ciclos de estresse; não representa recomendação de compra ou venda.</p>`;
+  }
+
+  function refreshValuationViews() {
+    recomputeValuations();
+    syncValuationControls();
+    renderSourceAndKpis();
+    renderCurvesChart();
+    renderCatalog();
+    renderValuationDetail();
+  }
+
+  function syncValuationControls() {
+    const rng = document.getElementById('td-val-threshold-range');
+    if (rng) rng.value = String(state.valuationThresholdPct);
+    const lbl = document.getElementById('td-val-cutoff-label');
+    if (lbl) lbl.textContent = `Barato ≥ ${100 - state.valuationThresholdPct} · Caro ≤ ${state.valuationThresholdPct}`;
+    document.querySelectorAll('[data-td-val-preset]').forEach((b) => {
+      const on = Number(b.getAttribute('data-td-val-preset')) === state.valuationThresholdPct;
+      b.classList.toggle('is-on', on);
+    });
+    document.querySelectorAll('[data-td-val-filter]').forEach((b) => {
+      const on = b.getAttribute('data-td-val-filter') === state.valuationFilter;
+      b.classList.toggle('is-active', on);
+    });
+  }
+
   function renderCatalog() {
     const wrap = document.getElementById('td-catalog-table');
     const foot = document.getElementById('td-catalog-foot');
@@ -481,16 +681,28 @@
     const q = state.searchQuery.trim().toLowerCase();
     const rows = tdData.bonds.map((b) => {
       const risk = ENGINE.computeRiskMetrics(b, 10000, tdData.ref_date);
+      const val = getValuation(b.id) || { key: 'sem_base', label: 'Sem base', marker: '○', score: null, shortHistory: false, isSelicSpreadRule: false, summaryReason: '' };
+      const rankMap = { barato: 3, neutro: 2, caro: 1, sem_base: 0 };
       return Object.assign({}, b, {
         eff_dur: risk.effDuration,
         convexity: risk.convexity,
         dv01_unit: risk.dv01Unit,
+        val_key: val.key,
+        val_label: val.label,
+        val_marker: val.marker,
+        val_score: val.score,
+        val_rank: rankMap[val.key] ?? 0,
+        val_short_hist: val.shortHistory ? 'Sim (<180d)' : 'Não',
+        val_short_bool: Boolean(val.shortHistory),
+        val_selic_rule: Boolean(val.isSelicSpreadRule),
+        val_reason: val.summaryReason || '',
       });
     }).filter((b) => {
       if (state.statusFilter !== 'all' && b.status !== state.statusFilter) return false;
       if (state.familyFilter !== 'all' && b.family !== state.familyFilter) return false;
+      if (state.valuationFilter !== 'all' && b.val_key !== state.valuationFilter) return false;
       if (q) {
-        const hay = `${b.display_name} ${b.bond_type} ${b.maturity_date} ${b.isin_code || ''} ${b.family_label}`.toLowerCase();
+        const hay = `${b.display_name} ${b.bond_type} ${b.maturity_date} ${b.isin_code || ''} ${b.family_label} ${b.val_label}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -511,6 +723,8 @@
     const cols = [
       { key: 'display_name', label: 'Título' },
       { key: 'family_label', label: 'Tipo' },
+      { key: 'val_rank', label: 'Valuation' },
+      { key: 'val_score', label: 'Score', num: true },
       { key: 'status', label: 'Status' },
       { key: 'maturity_date', label: 'Vencimento' },
       { key: 'du_remaining', label: 'DU', num: true },
@@ -549,9 +763,15 @@
       const durTitle = b.family === 'selic' ? ' title="Duration de spread (ágio/deságio LFT)"' : '';
       const retCls = b.ret_12m_pct !== null ? (b.ret_12m_pct >= 0 ? 'td-pos' : 'td-neg') : '';
       const inCmp = state.cmpBondIds.includes(b.id);
-      return `<tr${selCls}>
+      const valCls = `td-val-${b.val_key}`;
+      const valSub = b.val_short_bool
+        ? '<div class="td-sub-cell td-val-warn">Hist. curto</div>'
+        : (b.val_selic_rule ? '<div class="td-sub-cell">Spread LFT</div>' : '');
+      return `<tr${selCls} data-td-row-id="${escHtml(b.id)}" style="cursor:pointer" title="${escHtml(b.val_reason)}">
         <td><strong>${escHtml(b.display_name)}</strong>${isinNote}</td>
         <td>${escHtml(b.family_label)}${b.cashflow_type === 'cupom_semestral' ? '<div class="td-sub-cell">c/ juros sem.</div>' : (b.cashflow_type === 'renda_mensal' ? `<div class="td-sub-cell">${b.amortization_months}m renda</div>` : '')}</td>
+        <td><span class="td-val-text ${valCls}">${escHtml(b.val_marker)} ${escHtml(b.val_label)}</span>${valSub}</td>
+        <td class="num">${b.val_score !== null ? b.val_score : '—'}</td>
         <td>${statusTxt}</td>
         <td class="num">${fmtDateBr(b.maturity_date)}${convNote}</td>
         <td class="num">${b.du_remaining.toLocaleString('pt-BR')}</td>
@@ -577,15 +797,34 @@
 
     wrap.innerHTML = `<table class="data-table td-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
     if (foot) {
-      foot.textContent = `Exibindo ${rows.length} de ${tdData.bonds.length} títulos vigentes · Clique no cabeçalho para ordenar · Passe o mouse em "IR venc." para ver a regra oficial de custódia B3.`;
+      foot.textContent = `Exibindo ${rows.length} de ${tdData.bonds.length} títulos vigentes · Clique em qualquer linha para ver o diagnóstico de valuation abaixo · Cabeçalhos ordenáveis.`;
     }
 
     wrap.querySelectorAll('th[data-td-sort]').forEach((th) => {
       th.addEventListener('click', () => {
         const k = th.getAttribute('data-td-sort');
         if (state.sortKey === k) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
-        else { state.sortKey = k; state.sortDir = 'asc'; }
+        else { state.sortKey = k; state.sortDir = (k === 'val_score' || k === 'val_rank') ? 'desc' : 'asc'; }
         renderCatalog();
+      });
+    });
+
+    wrap.querySelectorAll('tbody tr[data-td-row-id]').forEach((tr) => {
+      tr.addEventListener('click', (ev) => {
+        if (ev.target && ev.target.closest('button')) return;
+        const id = tr.getAttribute('data-td-row-id');
+        const bond = getBondById(id);
+        if (!bond) return;
+        state.indBondId = bond.id;
+        state.indExitDate = getHorizonExitDate(bond, state.indExitPreset, tdData.ref_date);
+        const sel = document.getElementById('td-ind-bond');
+        if (sel) sel.value = bond.id;
+        const ed = document.getElementById('td-ind-exit-date');
+        if (ed) ed.value = state.indExitDate;
+        renderHistoryChart();
+        renderCatalog();
+        renderValuationDetail();
+        if (state.simMode === 'individual') renderIndividual();
       });
     });
 
@@ -604,6 +843,7 @@
           if (ed) ed.value = state.indExitDate;
           renderHistoryChart();
           renderCatalog();
+          renderValuationDetail();
           setSimMode('individual');
         } else if (act === 'cmp') {
           if (state.cmpBondIds.includes(id)) {
@@ -1382,6 +1622,33 @@
       });
     });
 
+    document.querySelectorAll('[data-td-val-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.valuationFilter = btn.getAttribute('data-td-val-filter');
+        document.querySelectorAll('[data-td-val-filter]').forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderCatalog();
+      });
+    });
+
+    const valRange = document.getElementById('td-val-threshold-range');
+    if (valRange) {
+      valRange.addEventListener('input', (e) => {
+        const nextVal = Math.max(10, Math.min(40, Number(e.target.value || 20)));
+        state.valuationThresholdPct = nextVal;
+        saveValuationThreshold(nextVal);
+        refreshValuationViews();
+      });
+    }
+
+    document.querySelectorAll('[data-td-val-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextVal = Math.max(10, Math.min(40, Number(btn.getAttribute('data-td-val-preset') || 20)));
+        state.valuationThresholdPct = nextVal;
+        saveValuationThreshold(nextVal);
+        refreshValuationViews();
+      });
+    });
+
     const srch = document.getElementById('td-search');
     if (srch) srch.addEventListener('input', (e) => { state.searchQuery = e.target.value; renderCatalog(); });
 
@@ -1391,6 +1658,10 @@
         const cols = [
           { key: 'display_name', label: 'Titulo' },
           { key: 'family_label', label: 'Familia' },
+          { key: 'val_label', label: 'Valuation' },
+          { key: 'val_score', label: 'Score_Valuation' },
+          { key: 'val_short_hist', label: 'Hist_Curto' },
+          { key: 'val_reason', label: 'Motivo_Valuation' },
           { key: 'status', label: 'Status' },
           { key: 'isin_code', label: 'ISIN' },
           { key: 'maturity_date', label: 'Vencimento' },
@@ -1454,6 +1725,7 @@
       if (b && state.indExitPreset !== 'custom') state.indExitDate = getHorizonExitDate(b, state.indExitPreset, tdData.ref_date);
       renderHistoryChart();
       renderCatalog();
+      renderValuationDetail();
       renderIndividual();
     });
     const indAmt = document.getElementById('td-ind-amount');
@@ -1540,10 +1812,13 @@
   }
 
   function renderAll() {
+    recomputeValuations();
+    syncValuationControls();
     renderSourceAndKpis();
     renderCurvesChart();
     renderHistoryChart();
     renderCatalog();
+    renderValuationDetail();
     renderActiveSimView();
   }
 

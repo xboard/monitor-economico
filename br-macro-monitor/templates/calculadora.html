@@ -402,14 +402,14 @@
       <span id="td-custody-brief" class="td-muted-inline">Custódia B3: 0,20% a.a. (provisionada diária, cobrada no evento) · Selic isento até R$ 10.000/CPF</span>
     </section>
 
-    <section class="kpi-grid" id="td-summary-kpis" aria-label="Indicadores do mercado soberano"></section>
+    <section class="kpi-grid-5" id="td-summary-kpis" aria-label="Indicadores do mercado soberano"></section>
 
     <section class="split-grid">
       <article class="panel">
         <div class="panel-head">
           <div class="panel-title-row">
             <h2>Curvas Oficiais do Tesouro Direto</h2>
-            <button type="button" class="info-tip" aria-label="Sobre as curvas oficiais">i<span class="info-tip-box">Exibe as taxas indicativas de resgate/venda por prazo em anos (base 252 DU) diretamente do Tesouro Nacional, comparando o fechamento atual com 1 semana e 1 mês atrás. A inflação implícita (breakeven) é derivada via relação de Fisher entre Prefixado e IPCA+.</span></button>
+            <button type="button" class="info-tip" aria-label="Sobre as curvas oficiais">i<span class="info-tip-box">Exibe as taxas indicativas de resgate/venda por prazo em anos (base 252 DU) diretamente do Tesouro Nacional, comparando o fechamento atual com 1 semana e 1 mês atrás. Os pontos da curva <strong>Atual</strong> são coloridos conforme o sinal de valuation (verde = Barato, neutro = Neutro, vermelho = Caro). A inflação implícita (breakeven) é derivada via relação de Fisher entre Prefixado e IPCA+.</span></button>
           </div>
           <div class="td-seg" role="tablist" aria-label="Selecionar curva">
             <button type="button" class="td-seg-btn is-active" data-td-curve="ipca">IPCA+</button>
@@ -458,8 +458,38 @@
         <button type="button" class="td-seg-btn" data-td-family="igpm">IGPM+</button>
       </div>
 
+      <div class="td-val-toolbar">
+        <div class="td-seg" role="group" aria-label="Filtro por sinal de valuation">
+          <button type="button" class="td-seg-btn is-active" data-td-val-filter="all">Todos sinais</button>
+          <button type="button" class="td-seg-btn" data-td-val-filter="barato">Baratos</button>
+          <button type="button" class="td-seg-btn" data-td-val-filter="neutro">Neutros</button>
+          <button type="button" class="td-seg-btn" data-td-val-filter="caro">Caros</button>
+        </div>
+        <div class="td-val-threshold">
+          <label for="td-val-threshold-range">Sensibilidade dos extremos:</label>
+          <input type="range" id="td-val-threshold-range" class="pf-range" min="10" max="40" step="5" value="20" aria-label="Limiar percentual para classificar barato e caro" />
+          <span class="td-val-cutoff" id="td-val-cutoff-label">Barato ≥ 80 · Caro ≤ 20</span>
+          <div class="td-val-presets" role="group" aria-label="Perfis rápidos de sensibilidade">
+            <button type="button" class="td-row-btn is-on" data-td-val-preset="20">20%</button>
+            <button type="button" class="td-row-btn" data-td-val-preset="30">30%</button>
+            <button type="button" class="td-row-btn" data-td-val-preset="35">35%</button>
+          </div>
+        </div>
+      </div>
+
       <div id="td-catalog-table" class="table-wrap td-catalog-wrap"></div>
       <p class="page-meta" id="td-catalog-foot" style="margin-top: 8px;">—</p>
+    </section>
+
+    <section class="panel" id="td-valuation-panel" aria-label="Explicação do sinalizador de valuation do título selecionado">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2 id="td-val-detail-title">Diagnóstico de Valuation</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Metodologia do sinalizador de valuation">i<span class="info-tip-box">Score relativo de <strong>0 a 100</strong> (quanto maior, mais barato / maior prêmio de taxa), usando exclusivamente dados oficiais do Tesouro Nacional:<br /><br /><strong>Prefixado, IPCA+, RendA+, Educa+, IGPM+:</strong> Posição histórica (55% — percentil + z-score vs. mediana), Desvio na curva oficial <em>leave-one-out</em> em bps (30%) e Spread compra/venda frente à mediana da família (15%, apenas títulos abertos para compra).<br /><br /><strong>Tesouro Selic:</strong> avaliado exclusivamente pelo ágio/deságio (spread LFT).<br /><br /><strong>Histórico curto (&lt; 180 dias):</strong> exibido com aviso explícito e peso histórico reduzido. Não constitui recomendação de investimento.</span></button>
+        </div>
+        <span class="panel-sub" id="td-val-detail-sub">Clique em um título no catálogo para detalhar a pontuação</span>
+      </div>
+      <div id="td-val-detail-body"></div>
     </section>
 
     <div class="global-section-head">
