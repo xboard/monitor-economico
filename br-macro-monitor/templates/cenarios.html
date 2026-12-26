@@ -12,7 +12,10 @@
 <section class="panel">
   <div class="panel-head">
     <div>
-      <h2 id="fan-title">Fan Chart — Trajetória e Banda 80%</h2>
+      <div class="panel-title-row">
+        <h2 id="fan-title">Fan Chart — Trajetória e Banda 80%</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler o Fan Chart">i<span class="info-tip-box"><strong>O que mostra:</strong> projeção central de cada modelo (Regra, BVAR e ML Ridge) para os próximos 63 DU e 252 DU, mais os cenários Pessimista/Otimista e a banda de incerteza de 80% selecionada.<br /><br /><strong>Como ler:</strong> compare se os modelos convergem ou divergem no horizonte final. Quanto mais larga a faixa sombreada de 80%, maior a incerteza projetada. Use as caixas acima para isolar modelos específicos.</span></button>
+      </div>
       <div class="panel-sub" id="fan-sub">Compare trajetórias e escolha exatamente de qual modelo exibir o intervalo de 80%.</div>
     </div>
     <div class="table-controls">
@@ -40,7 +43,10 @@
 <section class="split-grid">
   <div class="panel">
     <div class="panel-head">
-      <h2>Distribuição de Probabilidades (Regra)</h2>
+      <div class="panel-title-row">
+        <h2>Distribuição de Probabilidades (Regra)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a distribuição de probabilidades">i<span class="info-tip-box"><strong>O que mostra:</strong> peso atribuído pelo modelo Regra a cada cenário macroeconômico brasileiro (Pessimista, Base e Otimista), somando 100%.<br /><br /><strong>Como ler:</strong> fatia maior indica o regime mais provável dado o estado atual da inflação, atividade, juros e ambiente externo. Não se aplica a ML nem BVAR (que geram distribuições contínuas).</span></button>
+      </div>
       <span class="panel-sub">Exclusivo dos cenários Pessimista / Base / Otimista.</span>
     </div>
     <div id="chart-prob-donut" class="chart-box chart-sm"></div>
@@ -124,14 +130,20 @@
 <section class="split-grid">
   <div class="panel">
     <div class="panel-head">
-      <h2>Probabilidade Histórica de Recessão EUA (12m · %)</h2>
+      <div class="panel-title-row">
+        <h2>Probabilidade Histórica de Recessão EUA (12m · %)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a probabilidade histórica de recessão EUA">i<span class="info-tip-box"><strong>O que mostra:</strong> evolução da chance estimada de recessão nos EUA em 12 meses usando apenas dados disponíveis em cada data (sem look-ahead bias).<br /><br /><strong>Como ler:</strong> acompanhe os cruzamentos das linhas de referência — acima de <strong>20%</strong> (Moderado), <strong>35%</strong> (Elevado) e <strong>55%</strong> (Alto risco).</span></button>
+      </div>
       <span class="panel-sub">Linhas de corte: 20% Moderado · 35% Elevado · 55% Alto</span>
     </div>
     <div id="chart-us-recession-hist" class="chart-box chart-sm"></div>
   </div>
   <div class="panel">
     <div class="panel-head">
-      <h2>Decomposição dos Drivers da Recessão EUA</h2>
+      <div class="panel-title-row">
+        <h2>Decomposição dos Drivers da Recessão EUA</h2>
+        <button type="button" class="info-tip info-tip-right" aria-label="Como ler os drivers da recessão EUA">i<span class="info-tip-box"><strong>O que mostra:</strong> sinal de risco individual (0% a 100%) de cada componente que forma o índice composto de recessão nos EUA (Curva 10Y−2Y, Sahm, High Yield, Atividade e FCI).<br /><br /><strong>Como ler:</strong> barras mais longas mostram qual fator está puxando o risco para cima hoje. Se apenas um driver estiver alto, o alerta é localizado; se vários subirem juntos, o risco sistêmico é maior.</span></button>
+      </div>
       <span class="panel-sub">Sinal individual (0–100%) e peso no índice composto</span>
     </div>
     <div id="chart-us-recession-drivers" class="chart-box chart-sm"></div>
@@ -141,14 +153,20 @@
 <section class="split-grid">
   <div class="panel">
     <div class="panel-head">
-      <h2>Quadrante Macro EUA (Crescimento × Inflação)</h2>
+      <div class="panel-title-row">
+        <h2>Quadrante Macro EUA (Crescimento × Inflação)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler o quadrante macro EUA">i<span class="info-tip-box"><strong>O que mostra:</strong> trajetória dos últimos 18 meses do ciclo econômico americano em z-scores móveis de 36m (Crescimento EUA no eixo X × Inflação EUA no eixo Y).<br /><br /><strong>Como ler:</strong> direita = crescimento acima da média; cima = inflação pressionada. Permite distinguir regimes como expansão saudável, superaquecimento, estagflação ou desaceleração desinflacionária.</span></button>
+      </div>
       <span class="panel-sub">Trajetória mensal dos últimos 18 meses</span>
     </div>
     <div id="chart-us-regime" class="chart-box chart-sm"></div>
   </div>
   <div class="panel">
     <div class="panel-head">
-      <h2>Correlação Global × Brasil (retornos mensais, até 36m)</h2>
+      <div class="panel-title-row">
+        <h2>Correlação Global × Brasil (retornos mensais, até 36m)</h2>
+        <button type="button" class="info-tip info-tip-right" aria-label="Como ler a correlação global x Brasil">i<span class="info-tip-box"><strong>O que mostra:</strong> mapa de calor com a correlação linear (de −1 a +1) entre retornos mensais de ativos externos e domésticos nos últimos 36 meses.<br /><br /><strong>Como ler:</strong> valores próximos de <strong>+1</strong> indicam ativos que andam juntos; próximos de <strong>0</strong> ou <strong>negativos</strong> indicam maior poder de diversificação e proteção em choques.</span></button>
+      </div>
       <span id="global-corr-sub" class="panel-sub">Diversificação entre ativos externos e domésticos</span>
     </div>
     <div id="chart-global-corr" class="chart-box chart-sm"></div>

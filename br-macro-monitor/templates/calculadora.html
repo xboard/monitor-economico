@@ -347,7 +347,7 @@
       <div class="panel-head">
         <div class="panel-title-row">
           <h2>Alocação Ótima vs. Equilíbrio (%)</h2>
-          <button type="button" class="info-tip" aria-label="Sobre o gráfico de alocação">i<span class="info-tip-box">Compara os pesos ótimos obtidos pela Programação Linear (Two-Phase Simplex) com o portfólio de equilíbrio de mercado renormalizado nos ativos selecionados.</span></button>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler o gráfico de alocação">i<span class="info-tip-box"><strong>O que mostra:</strong> os pesos ótimos calculados (TS-MAD ou Markowitz / Black–Litterman) comparados ao portfólio de equilíbrio de mercado renormalizado nos ativos selecionados.<br /><br /><strong>Como ler:</strong> barras ótimas maiores que as de equilíbrio indicam sobrealocação ativa (ativos com melhor relação retorno/risco sob suas premissas); barras menores ou ausentes indicam redução ou corte pelo otimizador.</span></button>
         </div>
         <span class="panel-sub" id="calc-alloc-sub">Ativos com peso &gt; 0%</span>
       </div>
@@ -357,7 +357,7 @@
       <div class="panel-head">
         <div class="panel-title-row">
           <h2>Exposição por Classe de Ativo (%)</h2>
-          <button type="button" class="info-tip info-tip-right" aria-label="Sobre exposição por classe">i<span class="info-tip-box">Agrupa os pesos da carteira ótima e do equilíbrio de mercado por classe macro (Pós-fixado, Crédito, Inflação, RV Brasil, Câmbio, RV Global, Alternativos).</span></button>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler a exposição por classe">i<span class="info-tip-box"><strong>O que mostra:</strong> a soma dos pesos da carteira ótima e do equilíbrio de mercado agrupados por classe macro (Pós-fixado, Crédito, Inflação, RV Brasil, Câmbio, RV Global e Alternativos).<br /><br /><strong>Como ler:</strong> compare as duas barras de cada classe para enxergar onde o otimizador assume apostas macro (por exemplo, mais Inflação Longa ou RV Global em troca de menos Pós-fixado).</span></button>
         </div>
         <span class="panel-sub" id="calc-class-sub">Ótima TS-MAD vs. Equilíbrio</span>
       </div>
@@ -396,7 +396,7 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2 id="calc-frontier-title">Fronteira Eficiente TS-MAD (Risco de Baixa × Retorno Previsto)</h2>
-        <button type="button" class="info-tip" aria-label="Sobre a fronteira eficiente">i<span class="info-tip-box">Curva com o menor risco possível (TS-MAD ou Volatilidade em Markowitz) para cada nível de retorno previsto factível, usando os ativos selecionados e o teto <code>w<sub>max</sub></code>.</span></button>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a fronteira eficiente">i<span class="info-tip-box"><strong>O que mostra:</strong> o menor risco possível — TS-MAD (risco abaixo de τ) ou Volatilidade em Markowitz / BL — para cada nível de retorno previsto factível com os ativos selecionados e o teto <code>w<sub>max</sub></code>.<br /><br /><strong>Como ler:</strong> quanto mais acima e à esquerda estiver um ponto, melhor a eficiência (mais retorno para menos risco). Compare o marcador da carteira ótima com o equilíbrio e os ativos individuais abaixo da curva.</span></button>
       </div>
       <span class="panel-sub" id="calc-frontier-sub">—</span>
     </div>
@@ -408,7 +408,7 @@
       <div class="panel-head">
         <div class="panel-title-row">
           <h2>Contribuição: Retorno vs. Risco (Volatilidade)</h2>
-          <button type="button" class="info-tip" aria-label="Sobre contribuição de risco e retorno">i<span class="info-tip-box">Compara a fatia de cada ativo no <strong>retorno esperado</strong> (<code>w<sub>i</sub>·μ<sub>i</sub> / μ<sub>p</sub></code>) com sua fatia de Euler no <strong>risco total</strong> (<code>w<sub>i</sub>·(Σw)<sub>i</sub> / σ<sub>p</sub>²</code>). Ajuda a identificar concentrações ocultas de risco.</span></button>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler a contribuição de retorno e risco">i<span class="info-tip-box"><strong>O que mostra:</strong> a fatia de cada ativo no <strong>retorno esperado</strong> (<code>w<sub>i</sub>·μ<sub>i</sub> / μ<sub>p</sub></code>) versus sua fatia de Euler no <strong>risco total</strong> (<code>w<sub>i</sub>·(Σw)<sub>i</sub> / σ<sub>p</sub>²</code>).<br /><br /><strong>Como ler:</strong> quando a barra de risco é muito maior que a de retorno, o ativo consome orçamento de volatilidade de forma desproporcional; o oposto indica um diversificador eficiente.</span></button>
         </div>
         <span class="panel-sub">Ativos com peso &gt; 0,05% (%)</span>
       </div>
@@ -418,7 +418,7 @@
       <div class="panel-head">
         <div class="panel-title-row">
           <h2>Distribuição dos Retornos Mensais</h2>
-          <button type="button" class="info-tip info-tip-right" aria-label="Sobre o histograma mensal">i<span class="info-tip-box">Histograma dos retornos mensais da carteira ótima nos cenários ativos (centralizados nos seus retornos previstos). As barras em vermelho ficam abaixo do alvo <code>τ<sub>m</sub></code> e compõem diretamente o TS-MAD.</span></button>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler a distribuição dos retornos mensais">i<span class="info-tip-box"><strong>O que mostra:</strong> o histograma dos retornos mensais da carteira ótima nos cenários ativos (centralizados nos seus retornos previstos).<br /><br /><strong>Como ler:</strong> barras altas à esquerda (em vermelho) ficam abaixo do alvo <code>τ<sub>m</sub></code> e compõem diretamente o TS-MAD. Distribuições mais estreitas e deslocadas para a direita indicam menor risco de cauda negativa.</span></button>
         </div>
         <span class="panel-sub" id="calc-hist-sub">Cauda abaixo de τ<sub>m</sub> destacada</span>
       </div>
@@ -430,7 +430,7 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>Matriz de Correlação Histórica Mensal</h2>
-        <button type="button" class="info-tip" aria-label="Sobre a matriz de correlação">i<span class="info-tip-box">Correlação linear de Pearson entre os retornos mensais históricos dos ativos selecionados na janela comum. Valores próximos de 0 ou negativos indicam maior potencial de diversificação.</span></button>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a matriz de correlação histórica">i<span class="info-tip-box"><strong>O que mostra:</strong> a correlação linear de Pearson entre os retornos mensais históricos dos ativos selecionados na janela comum.<br /><br /><strong>Como ler:</strong> valores próximos de +1 (azul) indicam ativos que se movem na mesma direção; próximos de 0 (branco) ou negativos (vermelho) ajudam a reduzir a volatilidade quando combinados na mesma carteira.</span></button>
       </div>
       <span class="panel-sub" id="calc-corr-sub">Janela comum dos ativos selecionados</span>
     </div>
@@ -445,14 +445,20 @@
   <section class="split-grid">
     <article class="panel">
       <div class="panel-head">
-        <h2 id="calc-sens-alloc-title">Rotação de Alocação por Classe</h2>
+        <div class="panel-title-row">
+          <h2 id="calc-sens-alloc-title">Rotação de Alocação por Classe</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler a rotação de alocação por classe">i<span class="info-tip-box"><strong>O que mostra:</strong> como a participação de cada classe de ativo muda à medida que o parâmetro principal (alvo τ, retorno mínimo, aversão λ ou volatilidade) percorre a fronteira.<br /><br /><strong>Como ler:</strong> da esquerda para a direita, identifique quais classes perdem peso e quais assumem protagonismo quando você exige mais retorno ou tolera mais risco.</span></button>
+        </div>
         <span class="panel-sub" id="calc-sens-alloc-sub">Varredura ao longo da fronteira</span>
       </div>
       <div id="chart-calc-sens-alloc" class="chart-box chart-sm"></div>
     </article>
     <article class="panel">
       <div class="panel-head">
-        <h2 id="calc-sens-metrics-title">Sensibilidade de Retorno, TS-MAD e Volatilidade</h2>
+        <div class="panel-title-row">
+          <h2 id="calc-sens-metrics-title">Sensibilidade de Retorno, TS-MAD e Volatilidade</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler a sensibilidade das métricas">i<span class="info-tip-box"><strong>O que mostra:</strong> a evolução conjunta de retorno esperado, TS-MAD (risco de baixa) e volatilidade nos 7 pontos factíveis da varredura do parâmetro principal.<br /><br /><strong>Como ler:</strong> procure pontos onde o retorno sobe mais rápido que o risco; trechos quase planos no retorno com risco disparando indicam retorno marginal decrescente.</span></button>
+        </div>
         <span class="panel-sub">7 pontos factíveis</span>
       </div>
       <div id="chart-calc-sens-metrics" class="chart-box chart-sm"></div>
@@ -471,7 +477,7 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>Teste de Estresse: Choque no Retorno Previsto (−4 a +4 p.p. a.a.)</h2>
-        <button type="button" class="info-tip" aria-label="Sobre teste de choque de retorno">i<span class="info-tip-box">Aplica choques de −4, −2, 0, +2 e +4 p.p. a.a. ao retorno previsto do ativo ou classe escolhida (mantendo os demais constantes) e re-otimiza a carteira para medir o quanto a alocação depende dessa premissa.</span></button>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler o teste de choque de retorno">i<span class="info-tip-box"><strong>O que mostra:</strong> a reação do otimizador ao aplicar choques de −4, −2, 0, +2 e +4 p.p. a.a. no retorno previsto do ativo ou classe escolhida (demais constantes).<br /><br /><strong>Como ler:</strong> curvas muito inclinadas indicam que a alocação é muito sensível a erros de estimativa nesse ativo; curvas estáveis sinalizam uma carteira mais robusta.</span></button>
       </div>
       <div class="calc-inline-actions">
         <label for="calc-shock-target" class="panel-sub">Alvo do choque:</label>
@@ -493,7 +499,7 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>Evolução Acumulada — Base 100 (últimos 12 meses)</h2>
-        <button type="button" class="info-tip" aria-label="Sobre a curva Base 100">i<span class="info-tip-box">Simula o crescimento de R$ 100 investidos com os pesos fixos (rebalanceamento mensal implícito da cesta de retornos mensais) nos últimos 12 meses reais disponíveis.</span></button>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a curva Base 100">i<span class="info-tip-box"><strong>O que mostra:</strong> a evolução hipotética de R$ 100 investidos na carteira ótima, no equilíbrio e no benchmark nos últimos 12 meses reais (com rebalanceamento mensal implícito).<br /><br /><strong>Como ler:</strong> a linha mais alta ao final venceu em retorno acumulado, enquanto quedas curtas e trajetória mais lisa indicam menor estresse durante o ano.</span></button>
       </div>
       <span class="panel-sub" id="calc-bt-period">—</span>
     </div>
@@ -503,14 +509,20 @@
   <section class="split-grid">
     <article class="panel">
       <div class="panel-head">
-        <h2>Retornos Mensais (%)</h2>
+        <div class="panel-title-row">
+          <h2>Retornos Mensais (%)</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler os retornos mensais">i<span class="info-tip-box"><strong>O que mostra:</strong> o retorno realizado em cada um dos últimos 12 meses para a carteira ótima, o equilíbrio de mercado e o benchmark.<br /><br /><strong>Como ler:</strong> avalie a frequência de meses positivos e se a carteira ótima supera o benchmark de forma consistente ou apenas em poucos meses extremos.</span></button>
+        </div>
         <span class="panel-sub">Ótima TS-MAD vs. Equilíbrio vs. Benchmark</span>
       </div>
       <div id="chart-calc-bt-monthly" class="chart-box chart-sm"></div>
     </article>
     <article class="panel">
       <div class="panel-head">
-        <h2>Drawdown Histórico (%)</h2>
+        <div class="panel-title-row">
+          <h2>Drawdown Histórico (%)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler o drawdown histórico">i<span class="info-tip-box"><strong>O que mostra:</strong> a queda percentual acumulada desde o maior pico anterior até cada mês da janela de 12 meses.<br /><br /><strong>Como ler:</strong> 0% significa novo topo; quanto mais fundo o vale, maior a perda temporária enfrentada pelo investidor. Compare profundidade e tempo de recuperação entre as carteiras.</span></button>
+        </div>
         <span class="panel-sub">Queda acumulada em relação ao pico anterior</span>
       </div>
       <div id="chart-calc-bt-dd" class="chart-box chart-sm"></div>
@@ -522,7 +534,7 @@
       <div class="panel-head">
         <div class="panel-title-row">
           <h2>Excesso Mensal vs. Benchmark</h2>
-          <button type="button" class="info-tip" aria-label="Sobre excesso mensal">i<span class="info-tip-box">Mostra em quais meses a carteira ótima superou (verde) ou ficou atrás (vermelho) do benchmark, além do excesso acumulado no período (linha).</span></button>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler o excesso mensal">i<span class="info-tip-box"><strong>O que mostra:</strong> a diferença mensal (barras) e acumulada (linha) entre o retorno da carteira ótima e o benchmark nos últimos 12 meses.<br /><br /><strong>Como ler:</strong> barras verdes indicam meses em que a carteira bateu o benchmark; vermelhas indicam perda relativa. Uma linha acumulada em alta confirma geração consistente de alfa no período.</span></button>
         </div>
         <span class="panel-sub" id="calc-bt-hitrate">—</span>
       </div>
@@ -532,7 +544,7 @@
       <div class="panel-head">
         <div class="panel-title-row">
           <h2>Atribuição de Performance (12m, p.p.)</h2>
-          <button type="button" class="info-tip info-tip-right" aria-label="Sobre atribuição de performance">i<span class="info-tip-box">Contribuição aproximada de cada ativo (<code>Σ w<sub>i</sub> · r<sub>i,m</sub></code> em p.p.) para o retorno acumulado da carteira ótima nos últimos 12 meses.</span></button>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler a atribuição de performance">i<span class="info-tip-box"><strong>O que mostra:</strong> a contribuição aproximada de cada ativo (<code>Σ w<sub>i</sub> · r<sub>i,m</sub></code>, em pontos percentuais) para o retorno acumulado da carteira ótima nos últimos 12 meses.<br /><br /><strong>Como ler:</strong> barras positivas indicam os motores de ganho e negativas os detratores. Veja se o resultado foi bem distribuído ou dependente de um único ativo.</span></button>
         </div>
         <span class="panel-sub">Principais contribuintes</span>
       </div>

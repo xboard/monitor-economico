@@ -27,7 +27,10 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Evolução da Mediana Focus vs. Top 5 e Banda Mín/Máx</h2>
+    <div class="panel-title-row">
+      <h2>Evolução da Mediana Focus vs. Top 5 e Banda Mín/Máx</h2>
+      <button type="button" class="info-tip info-tip-left" aria-label="Como ler a evolução do Focus">i<span class="info-tip-box"><strong>O que mostra:</strong> trajetória das expectativas anuais do mercado (mediana geral, mediana Top 5 das instituições mais assertivas e faixa entre mínimo e máximo).<br /><br /><strong>Como ler:</strong> faixa sombreada larga indica maior incerteza/divergência entre analistas. Quando o <strong>Top 5</strong> se descola da mediana geral, costuma antecipar revisões na direção do Top 5.</span></button>
+    </div>
   </div>
   <div id="chart-focus-evolution" class="chart-box"></div>
   <details class="how-to-read">
@@ -38,11 +41,21 @@
 
 <section class="split-grid">
   <div class="panel">
-    <div class="panel-head"><h2>Curva Selic esperada por reunião do Copom</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Curva Selic esperada por reunião do Copom</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a curva Selic esperada">i<span class="info-tip-box"><strong>O que mostra:</strong> mediana das expectativas do Boletim Focus para a taxa Selic em cada próxima reunião do Copom.<br /><br /><strong>Como ler:</strong> eixo horizontal = reuniões futuras; vertical = Selic (% a.a.). Degraus descendentes sinalizam ciclo esperado de cortes; ascendentes indicam aperto monetário; estabilidade sugere manutenção.</span></button>
+      </div>
+    </div>
     <div id="chart-focus-selic" class="chart-box chart-sm"></div>
   </div>
   <div class="panel">
-    <div class="panel-head"><h2>Câmbio mensal esperado (ExpectativaMercadoMensais)</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Câmbio mensal esperado (ExpectativaMercadoMensais)</h2>
+        <button type="button" class="info-tip info-tip-right" aria-label="Como ler o câmbio mensal esperado">i<span class="info-tip-box"><strong>O que mostra:</strong> projeção mensal do consenso Focus para a taxa de câmbio (R$/US$) nos próximos meses.<br /><br /><strong>Como ler:</strong> valores mais altos projetam real mais depreciado; mais baixos, real mais forte. Compare com a PTAX atual para ver se o mercado espera pressão ou alívio cambial.</span></button>
+      </div>
+    </div>
     <div id="chart-focus-cambio" class="chart-box chart-sm"></div>
   </div>
 </section>

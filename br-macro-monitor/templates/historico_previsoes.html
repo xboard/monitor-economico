@@ -63,7 +63,10 @@
 <section class="panel">
   <div class="panel-head">
     <div>
-      <h2>Previsto × Realizado ao Longo do Tempo</h2>
+      <div class="panel-title-row">
+        <h2>Previsto × Realizado ao Longo do Tempo</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler previsto x realizado">i<span class="info-tip-box"><strong>O que mostra:</strong> comparação temporal entre o valor efetivamente realizado e as previsões emitidas anteriormente pelos modelos selecionados (Regra, ML Ridge, BVAR e Focus), além da banda de 80%.<br /><br /><strong>Como ler:</strong> quanto mais próximas as linhas de previsão estiverem da série <strong>Realizado</strong>, menor o erro. Verifique também se o realizado permanece dentro da faixa sombreada de 80% na maior parte do tempo.</span></button>
+      </div>
       <div class="panel-sub" id="hist-compare-sub">Banda 80% ativa identificada explicitamente na legenda e no tooltip.</div>
     </div>
   </div>
@@ -73,14 +76,20 @@
 <section class="split-grid">
   <div class="panel">
     <div class="panel-head">
-      <h2>Dispersão Previsto × Real (45° = acerto perfeito)</h2>
+      <div class="panel-title-row">
+        <h2>Dispersão Previsto × Real (45° = acerto perfeito)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a dispersão previsto x real">i<span class="info-tip-box"><strong>O que mostra:</strong> cada ponto cruza uma previsão emitida (eixo X) com o valor efetivamente realizado no vencimento do horizonte (eixo Y).<br /><br /><strong>Como ler:</strong> pontos sobre a <strong>linha diagonal de 45°</strong> representam acerto perfeito. Acima da linha o modelo subestimou; abaixo, superestimou. Nuvem mais estreita ao redor da diagonal indica maior precisão.</span></button>
+      </div>
       <span class="panel-sub">Círculo: Regra · Triângulo: ML · Losango: BVAR</span>
     </div>
     <div id="chart-hist-scatter" class="chart-box"></div>
   </div>
   <div class="panel">
     <div class="panel-head">
-      <h2>Evolução das Projeções (Drift Chart) vs. Focus</h2>
+      <div class="panel-title-row">
+        <h2>Evolução das Projeções (Drift Chart) vs. Focus</h2>
+        <button type="button" class="info-tip info-tip-right" aria-label="Como ler o Drift Chart">i<span class="info-tip-box"><strong>O que mostra:</strong> como a previsão de cada modelo e a mediana do Focus evoluíram ao longo das datas de emissão (<code>as_of_date</code>).<br /><br /><strong>Como ler:</strong> curvas estáveis indicam consistência; saltos bruscos refletem reação a novos dados ou choques macro. Compare se o modelo se antecipa ou apenas acompanha as revisões do Focus.</span></button>
+      </div>
       <span class="panel-sub">Comparativo por data de emissão (<code>as_of_date</code>).</span>
     </div>
     <div id="chart-hist-drift" class="chart-box"></div>
@@ -89,7 +98,10 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Série Temporal dos Erros (Previsto − Realizado)</h2>
+    <div class="panel-title-row">
+      <h2>Série Temporal dos Erros (Previsto − Realizado)</h2>
+      <button type="button" class="info-tip info-tip-left" aria-label="Como ler a série temporal dos erros">i<span class="info-tip-box"><strong>O que mostra:</strong> erro bruto de cada previsão ao longo do tempo (<code>Previsto − Realizado</code>), agrupado por modelo.<br /><br /><strong>Como ler:</strong> barras <strong>próximas de zero</strong> indicam maior acerto. Valores positivos mostram que o modelo ficou acima do realizado; negativos, abaixo. Barras sempre do mesmo lado sinalizam viés sistemático.</span></button>
+    </div>
     <span class="panel-sub">Barras agrupadas por modelo selecionado (mesmas cores em todo o painel).</span>
   </div>
   <div id="chart-hist-errors" class="chart-box"></div>
@@ -98,7 +110,10 @@
 <section class="panel">
   <div class="panel-head">
     <div>
-      <h2>Evolução Histórica das Probabilidades (100%) — Apenas Modelo Regra</h2>
+      <div class="panel-title-row">
+        <h2>Evolução Histórica das Probabilidades (100%) — Apenas Modelo Regra</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a evolução das probabilidades">i<span class="info-tip-box"><strong>O que mostra:</strong> variação no tempo das probabilidades atribuídas pelo modelo Regra aos cenários Pessimista, Base e Otimista (sempre somando 100%).<br /><br /><strong>Como ler:</strong> faixas mais altas mostram qual regime ganhou peso em cada período. Mudanças rápidas nas áreas sinalizam deterioração ou melhora relevante nos indicadores macro.</span></button>
+      </div>
       <div class="panel-sub">Exclusivo dos cenários Pessimista / Base / Otimista do modelo Regra. ML (Ridge) e BVAR estimam previsões pontuais com intervalos probabilísticos, sem probabilidades de cenário.</div>
     </div>
   </div>

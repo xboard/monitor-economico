@@ -19,7 +19,12 @@
 
 <section id="tab-inflacao" class="tab-panel active">
   <div class="panel">
-    <div class="panel-head"><h2>IPCA 12m vs. Média dos Núcleos (est. 12m)</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>IPCA 12m vs. Média dos Núcleos (est. 12m)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler IPCA vs. núcleos">i<span class="info-tip-box"><strong>O que mostra:</strong> comparação entre o IPCA cheio acumulado em 12 meses e a média dos núcleos (EX0, MS e EX2), que excluem itens mais voláteis.<br /><br /><strong>Como ler:</strong> quando os núcleos acompanham ou superam o índice cheio, a pressão inflacionária é mais persistente e disseminada; quando caem antes do cheio, sinalizam alívio tendencial à frente.</span></button>
+      </div>
+    </div>
     <div id="chart-ipca-nucleos" class="chart-box"></div>
     <details class="how-to-read">
       <summary>Como ler este gráfico</summary>
@@ -28,11 +33,21 @@
   </div>
   <div class="split-grid">
     <div class="panel">
-      <div class="panel-head"><h2>Difusão do IPCA (%)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Difusão do IPCA (%)</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler a difusão do IPCA">i<span class="info-tip-box"><strong>O que mostra:</strong> percentual de subitens da cesta do IPCA que apresentaram alta de preços no mês.<br /><br /><strong>Como ler:</strong> acima de ~60% sugere inflação espalhada pela economia (maior pressão para política monetária); abaixo de ~50% indica altas mais concentradas e cenário mais benigno.</span></button>
+        </div>
+      </div>
       <div id="chart-difusao" class="chart-box chart-sm"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>IGP-M mensal (%)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>IGP-M mensal (%)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler o IGP-M mensal">i<span class="info-tip-box"><strong>O que mostra:</strong> variação mensal do IGP-M, muito sensível ao câmbio e às commodities por causa do peso elevado do atacado (IPA).<br /><br /><strong>Como ler:</strong> valores positivos indicam alta de preços (pressão de reajustes e custos); negativos indicam deflação no mês. Picos costumam antecipar pressões sobre preços industriais e contratos indexados.</span></button>
+        </div>
+      </div>
       <div id="chart-igpm" class="chart-box chart-sm"></div>
     </div>
   </div>
@@ -40,11 +55,21 @@
 
 <section id="tab-juros" class="tab-panel">
   <div class="panel">
-    <div class="panel-head"><h2>Selic Meta, CDI e Juro Real ex-ante</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Selic Meta, CDI e Juro Real ex-ante</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler Selic, CDI e juro real">i<span class="info-tip-box"><strong>O que mostra:</strong> evolução da taxa básica (Selic Meta), do CDI realizado e do juro real ex-ante (Selic descontada da inflação esperada pelo Focus).<br /><br /><strong>Como ler:</strong> juro real alto indica política monetária restritiva (freia atividade e favorece renda fixa pós-fixada); queda do juro real aponta afrouxamento monetário e estímulo maior a ativos de risco.</span></button>
+      </div>
+    </div>
     <div id="chart-juros" class="chart-box"></div>
   </div>
   <div class="panel">
-    <div class="panel-head"><h2>Curva do Tesouro Direto (Atual vs. 1 semana vs. 1 mês)</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Curva do Tesouro Direto (Atual vs. 1 semana vs. 1 mês)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler a curva do Tesouro Direto">i<span class="info-tip-box"><strong>O que mostra:</strong> taxas indicativas dos títulos soberanos por prazo até o vencimento, comparando o fechamento atual com 1 semana e 1 mês atrás.<br /><br /><strong>Como ler:</strong> curva deslocada para cima indica abertura de taxas (maior prêmio exigido e queda de preços); para baixo indica fechamento. Curva muito inclinada aponta incerteza fiscal ou inflacionária no longo prazo.</span></button>
+      </div>
+    </div>
     <div id="chart-curva-td" class="chart-box"></div>
     <details class="how-to-read">
       <summary>Como ler este gráfico</summary>
@@ -56,21 +81,41 @@
 <section id="tab-atividade" class="tab-panel">
   <div class="split-grid">
     <div class="panel">
-      <div class="panel-head"><h2>IBC-Br (dessaz.) e variação YoY</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>IBC-Br (dessaz.) e variação YoY</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler o IBC-Br">i<span class="info-tip-box"><strong>O que mostra:</strong> proxy mensal do PIB calculada pelo Banco Central — nível dessazonalizado e variação em 12 meses (YoY).<br /><br /><strong>Como ler:</strong> linha ascendente e YoY positivo indicam expansão da economia; perda de inclinação ou YoY negativo sinalizam desaceleração ou retração da atividade.</span></button>
+        </div>
+      </div>
       <div id="chart-ibcbr" class="chart-box chart-sm"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>DBGG / PIB (%)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>DBGG / PIB (%)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler DBGG sobre PIB">i<span class="info-tip-box"><strong>O que mostra:</strong> Dívida Bruta do Governo Geral em percentual do PIB, principal termômetro fiscal brasileiro.<br /><br /><strong>Como ler:</strong> trajetória de alta sinaliza deterioração fiscal (tende a pressionar juros longos e câmbio); estabilidade ou queda indica consolidação e menor prêmio de risco soberano.</span></button>
+        </div>
+      </div>
       <div id="chart-dbgg" class="chart-box chart-sm"></div>
     </div>
   </div>
   <div class="split-grid">
     <div class="panel">
-      <div class="panel-head"><h2>Balança Comercial acumulada 12m (US$ mi)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Balança Comercial acumulada 12m (US$ mi)</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler a balança comercial">i<span class="info-tip-box"><strong>O que mostra:</strong> saldo acumulado em 12 meses entre exportações e importações brasileiras (em milhões de dólares).<br /><br /><strong>Como ler:</strong> valores positivos crescentes indicam superávit comercial mais forte e maior entrada estrutural de dólares (suporte ao câmbio); queda aponta perda de folga externa.</span></button>
+        </div>
+      </div>
       <div id="chart-balanca" class="chart-box chart-sm"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Dólar PTAX (R$/US$)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Dólar PTAX (R$/US$)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler o Dólar PTAX">i<span class="info-tip-box"><strong>O que mostra:</strong> taxa oficial de câmbio de referência do Banco Central em reais por dólar.<br /><br /><strong>Como ler:</strong> linha subindo significa <strong>desvalorização do real</strong> (mais reais por dólar, pressão inflacionária via importados/commodities); caindo significa valorização do real.</span></button>
+        </div>
+      </div>
       <div id="chart-ptax" class="chart-box chart-sm"></div>
     </div>
   </div>
@@ -79,16 +124,31 @@
 <section id="tab-global" class="tab-panel">
   <div class="split-grid">
     <div class="panel">
-      <div class="panel-head"><h2>Treasury 10Y, Spread 10Y-2Y e VIX</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Treasury 10Y, Spread 10Y-2Y e VIX</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler juros EUA e VIX">i<span class="info-tip-box"><strong>O que mostra:</strong> taxa dos títulos de 10 anos dos EUA (referência global), inclinação da curva americana (10Y−2Y) e índice de volatilidade implícita VIX.<br /><br /><strong>Como ler:</strong> Treasury 10Y e VIX subindo sinalizam aperto financeiro e aversão a risco (desfavorável a emergentes). Spread 10Y−2Y negativo indica inversão da curva, alerta clássico de desaceleração ou recessão nos EUA.</span></button>
+        </div>
+      </div>
       <div id="chart-global-rates" class="chart-box chart-sm"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Dólar Global (Broad) & Petróleo Brent</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Dólar Global (Broad) & Petróleo Brent</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler Dólar Global e Brent">i<span class="info-tip-box"><strong>O que mostra:</strong> índice amplo do dólar americano frente a outras moedas e cotação internacional do barril de petróleo Brent.<br /><br /><strong>Como ler:</strong> dólar global forte costuma pressionar moedas emergentes e commodities; Brent em alta eleva riscos de inflação global e de combustíveis, beneficiando exportadores de energia.</span></button>
+        </div>
+      </div>
       <div id="chart-global-fx" class="chart-box chart-sm"></div>
     </div>
   </div>
   <div class="panel">
-    <div class="panel-head"><h2>Desempenho Comparativo de Ativos & ETFs (Base 100 · últimos 252 DU)</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Desempenho Comparativo de Ativos & ETFs (Base 100 · últimos 252 DU)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler o desempenho Base 100">i<span class="info-tip-box"><strong>O que mostra:</strong> evolução relativa de diferentes classes e ETFs nos últimos 252 dias úteis (~1 ano), todos normalizados em <strong>Base 100</strong> no início da janela.<br /><br /><strong>Como ler:</strong> cada ponto acima de 100 indica ganho acumulado em % (ex.: 115 = +15%); abaixo de 100 indica queda. A distância entre linhas facilita comparar risco e retorno na mesma escala.</span></button>
+      </div>
+    </div>
     <div id="chart-base100" class="chart-box"></div>
   </div>
 </section>
@@ -109,22 +169,42 @@
 
   <div class="split-grid">
     <div class="panel">
-      <div class="panel-head"><h2>Inflação & Juro Real EUA (CPI, Core PCE, Breakeven 5Y & TIPS 10Y)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Inflação & Juro Real EUA (CPI, Core PCE, Breakeven 5Y & TIPS 10Y)</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler inflação e juro real EUA">i<span class="info-tip-box"><strong>O que mostra:</strong> inflação realizada nos EUA (CPI e núcleo PCE), inflação implícita de 5 anos (Breakeven 5Y) e juro real de 10 anos (TIPS 10Y).<br /><br /><strong>Como ler:</strong> Core PCE acima de 2% com Breakeven em alta indica pressão para o Fed manter juros altos. TIPS 10Y em alta aperta condições financeiras globais e compete com ouro e ações de crescimento.</span></button>
+        </div>
+      </div>
       <div id="chart-us-inflation" class="chart-box chart-sm"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Atividade & Emprego EUA (Prod. Industrial, Varejo & Desemprego)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Atividade & Emprego EUA (Prod. Industrial, Varejo & Desemprego)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler atividade e emprego EUA">i<span class="info-tip-box"><strong>O que mostra:</strong> dinamismo da economia americana combinando produção industrial, vendas no varejo e taxa de desemprego.<br /><br /><strong>Como ler:</strong> produção e varejo acelerando com desemprego baixo indicam economia aquecida; queda conjunta de produção/varejo acompanhada de alta no desemprego sinaliza esfriamento ou risco de recessão.</span></button>
+        </div>
+      </div>
       <div id="chart-us-activity" class="chart-box chart-sm"></div>
     </div>
   </div>
 
   <div class="split-grid">
     <div class="panel">
-      <div class="panel-head"><h2>Zona do Euro, China & Crédito (HICP, CPI China & High Yield)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Zona do Euro, China & Crédito (HICP, CPI China & High Yield)</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler macro global e crédito">i<span class="info-tip-box"><strong>O que mostra:</strong> inflação na Zona do Euro (HICP) e na China (CPI) junto ao spread de crédito High Yield americano (prêmio de risco corporativo).<br /><br /><strong>Como ler:</strong> spread High Yield abrindo rapidamente indica estresse de crédito e aversão global a risco. CPI chinês fraco aponta demanda doméstica contida e possível pressão sobre commodities metálicas.</span></button>
+        </div>
+      </div>
       <div id="chart-global-macro" class="chart-box chart-sm"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Rácios de Metais (Cobre/Ouro ×100 & Ouro/Prata)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Rácios de Metais (Cobre/Ouro ×100 & Ouro/Prata)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler os rácios de metais">i<span class="info-tip-box"><strong>O que mostra:</strong> duas razões clássicas de ciclo econômico — Cobre/Ouro (×100) e Ouro/Prata.<br /><br /><strong>Como ler:</strong> <strong>Cobre/Ouro</strong> subindo sugere aceleração industrial e apetite por risco; caindo aponta desaceleração. <strong>Ouro/Prata</strong> subindo tende a refletir busca defensiva e estresse financeiro.</span></button>
+        </div>
+      </div>
       <div id="chart-copper-gold" class="chart-box chart-sm"></div>
       <details class="how-to-read">
         <summary>Como ler este gráfico</summary>
@@ -135,22 +215,42 @@
 
   <div class="split-grid">
     <div class="panel">
-      <div class="panel-head"><h2>Ouro & Drivers Reais (Ouro Futuros, GLD vs. TIPS Real 10Y)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Ouro & Drivers Reais (Ouro Futuros, GLD vs. TIPS Real 10Y)</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler Ouro e drivers reais">i<span class="info-tip-box"><strong>O que mostra:</strong> desempenho do ouro (futuros e ETF GLD) comparado ao juro real americano de 10 anos (TIPS 10Y).<br /><br /><strong>Como ler:</strong> historicamente o ouro tem relação <strong>inversa</strong> com o TIPS 10Y (juro real menor reduz o custo de oportunidade do metal). Quando ouro sobe mesmo com TIPS alto, há forte demanda defensiva ou de bancos centrais.</span></button>
+        </div>
+      </div>
       <div id="chart-gold-drivers" class="chart-box chart-sm"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Índices de Commodities FMI (Total, Cobre, Minério & Alimentos)</h2></div>
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Índices de Commodities FMI (Total, Cobre, Minério & Alimentos)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler índices de commodities FMI">i<span class="info-tip-box"><strong>O que mostra:</strong> evolução dos índices mensais de preços internacionais do FMI para commodities totais, cobre, minério de ferro e alimentos.<br /><br /><strong>Como ler:</strong> altas sincronizadas indicam demanda global aquecida ou choque de oferta (positivo para termos de troca do Brasil, mas altista para inflação). Quedas prolongadas aliviam custos e inflação global.</span></button>
+        </div>
+      </div>
       <div id="chart-comm-indices" class="chart-box chart-sm"></div>
     </div>
   </div>
 
   <div class="panel">
-    <div class="panel-head"><h2>Commodities Agrárias, Metais & Regiões (Base 100 · últimos 252 DU)</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Commodities Agrárias, Metais & Regiões (Base 100 · últimos 252 DU)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler commodities agrárias e regiões Base 100">i<span class="info-tip-box"><strong>O que mostra:</strong> comparação de retornos acumulados em <strong>Base 100</strong> nos últimos 252 dias úteis entre commodities agrícolas, metais e índices regionais.<br /><br /><strong>Como ler:</strong> linhas acima de 100 mostram valorização acumulada no período; abaixo de 100, queda. Compare inclinações para identificar rotação entre setores cíclicos, agro e defensivos.</span></button>
+      </div>
+    </div>
     <div id="chart-agri-futures" class="chart-box"></div>
   </div>
 
   <div class="panel">
-    <div class="panel-head"><h2>Evolução Histórica dos 5 Scores Externos (z-score)</h2></div>
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Evolução Histórica dos 5 Scores Externos (z-score)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler os 5 scores externos históricos">i<span class="info-tip-box"><strong>O que mostra:</strong> série temporal dos cinco índices externos compostos normalizados em z-score móvel de 36 meses (limitados entre −3 e +3).<br /><br /><strong>Como ler:</strong> linha em <strong>0</strong> equivale à média dos últimos 3 anos. Valores acima de +1 indicam pressão/aquecimento expressivo; abaixo de −1 indicam fraqueza relevante frente ao histórico recente.</span></button>
+      </div>
+    </div>
     <div id="chart-ext-scores" class="chart-box"></div>
   </div>
 </section>
