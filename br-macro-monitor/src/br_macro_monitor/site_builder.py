@@ -17,7 +17,7 @@ PAGES: tuple[tuple[str, str, str], ...] = (
     ("focus.html", "focus.html", "Focus & Top 5"),
     ("cenarios.html", "cenarios.html", "Cenários"),
     ("portfolio.html", "portfolio.html", "Portfólio"),
-    ("calculadora.html", "calculadora.html", "Calculadora"),
+    ("calculadora.html", "calculadora.html", "Calculadoras"),
     ("historico_previsoes.html", "historico_previsoes.html", "Histórico & Previsto×Real"),
     ("metodologia.html", "metodologia.html", "Metodologia"),
 )

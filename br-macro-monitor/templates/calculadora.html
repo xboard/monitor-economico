@@ -12,7 +12,7 @@
   <p class="page-meta" id="calc-meta">Carregando histórico mensal dos 22 ativos e taxa Selic atual…</p>
 </section>
 
-<nav class="calc-submenu" aria-label="Submenu da Calculadora" role="tablist">
+<nav class="calc-submenu" aria-label="Submenu de Calculadoras" role="tablist">
   <button type="button" class="calc-submenu-btn is-active" id="calc-tab-portfolio" data-calc-tab="portfolio" role="tab" aria-selected="true" aria-controls="calc-panel-portfolio">Portfólio</button>
   <button type="button" class="calc-submenu-btn" id="calc-tab-tesouro" data-calc-tab="tesouro" role="tab" aria-selected="false" aria-controls="calc-panel-tesouro">Tesouro Direto</button>
 </nav>
@@ -579,7 +579,7 @@
         <div class="panel-head">
           <div class="panel-title-row">
             <h2>Curvas Oficiais do Tesouro Direto</h2>
-            <button type="button" class="info-tip" aria-label="Sobre as curvas oficiais">i<span class="info-tip-box">Exibe as taxas indicativas de resgate/venda por prazo em anos (base 252 DU) diretamente do Tesouro Nacional, comparando o fechamento atual com 1 semana e 1 mês atrás. Os pontos da curva <strong>Atual</strong> são coloridos conforme o sinal de valuation (verde = Barato, neutro = Neutro, vermelho = Caro). A inflação implícita (breakeven) é derivada via relação de Fisher entre Prefixado e IPCA+.</span></button>
+            <button type="button" class="info-tip info-tip-left" aria-label="Como ler as curvas oficiais">i<span class="info-tip-box"><strong>O que mostra:</strong> taxas indicativas de venda por prazo em anos (base 252 DU) diretamente do Tesouro Nacional, comparando hoje (sólida) com snapshots anteriores (tracejada/pontilhada). Na aba <em>Inflação implícita</em>, exibe a expectativa de IPCA implícita (Fisher entre Prefixado e IPCA+).<br /><br /><strong>Como ler:</strong> eixo horizontal = prazo até o vencimento; vertical = taxa (% a.a.). Curva acima das anteriores indica alta de juros (queda de preço). Pontos da curva atual usam a cor do sinal de valuation: <strong>verde</strong> = Barato, <strong>amarelo/neutro</strong> = Neutro, <strong>vermelho</strong> = Caro. Clique ou passe o mouse em um ponto para ver taxa, desvio da curva e percentil.</span></button>
           </div>
           <div class="td-seg" role="tablist" aria-label="Selecionar curva">
             <button type="button" class="td-seg-btn is-active" data-td-curve="ipca">IPCA+</button>
@@ -593,7 +593,7 @@
         <div class="panel-head">
           <div class="panel-title-row">
             <h2 id="td-hist-title">Histórico de Taxa e PU</h2>
-            <button type="button" class="info-tip info-tip-right" aria-label="Sobre o histórico do título">i<span class="info-tip-box">Série histórica oficial do título selecionado (até 3 anos armazenados). Mostra onde a taxa atual se posiciona frente à mínima, mediana e máxima do período (percentil).</span></button>
+            <button type="button" class="info-tip info-tip-right" aria-label="Como ler o histórico de taxa e PU">i<span class="info-tip-box"><strong>O que mostra:</strong> evolução oficial da taxa de venda (linha sólida azul, eixo esquerdo em % a.a.) e do preço unitário — PU de venda (linha tracejada cinza, eixo direito em R$) do título selecionado.<br /><br /><strong>Como ler:</strong> taxa e preço se movem em <strong>direções opostas</strong> (quando a taxa sobe, o PU cai, e vice-versa). Use o subtítulo com <em>Mín / Med / Máx</em> e o <em>Percentil</em> para avaliar se a taxa atual está alta (mais atrativa para compra) ou baixa frente ao histórico armazenado.</span></button>
           </div>
           <span class="panel-sub" id="td-hist-sub">Selecione um título na tabela</span>
         </div>
@@ -819,14 +819,20 @@
       <section class="split-grid">
         <article class="panel">
           <div class="panel-head">
-            <h2>Evolução Acumulada: Bruto × Líquido × Selic</h2>
+            <div class="panel-title-row">
+              <h2>Evolução Acumulada: Bruto × Líquido × Selic</h2>
+              <button type="button" class="info-tip info-tip-left" aria-label="Como ler a evolução acumulada">i<span class="info-tip-box"><strong>O que mostra:</strong> retorno percentual acumulado do título desde a compra até a data de resgate — bruto (tracejada), líquido de IR/IOF/custódia (azul sólida) e comparação com o Tesouro Selic líquido (verde).<br /><br /><strong>Como ler:</strong> quanto maior a distância entre a linha <strong>azul</strong> e a <strong>verde</strong>, maior o ganho (ou perda) frente à referência livre de risco. A diferença entre a linha tracejada e a azul representa o peso total de impostos e taxas ao longo do tempo.</span></button>
+            </div>
             <span class="panel-sub" id="td-evol-sub">Reinvestimento líquido</span>
           </div>
           <div id="chart-td-evol" class="chart-box chart-sm"></div>
         </article>
         <article class="panel">
           <div class="panel-head">
-            <h2>Decomposição do Retorno (R$)</h2>
+            <div class="panel-title-row">
+              <h2>Decomposição do Retorno (R$)</h2>
+              <button type="button" class="info-tip info-tip-right" aria-label="Como ler a decomposição do retorno">i<span class="info-tip-box"><strong>O que mostra:</strong> de onde veio cada real do resultado final no horizonte escolhido, separando <em>Carry</em> (carrego pela taxa contratada), <em>Roll-down</em> (ganho por envelhecer na curva), <em>MtM</em> (efeito do choque de juros/inflação), <em>Spread C×V</em>, <em>Custódia B3</em>, <em>Corretora</em> e <em>IOF + IR</em>.<br /><br /><strong>Como ler:</strong> barras <strong>verdes</strong> acima de zero somam ao lucro; barras <strong>vermelhas</strong> abaixo de zero reduzem o resultado. A última barra em <strong>azul (Líquido)</strong> é o saldo final consolidado em reais.</span></button>
+            </div>
             <span class="panel-sub">Carry · Roll-Down · MtM · Custos · IR/IOF</span>
           </div>
           <div id="chart-td-decomp" class="chart-box chart-sm"></div>
@@ -838,7 +844,7 @@
           <div class="panel-head">
             <div class="panel-title-row">
               <h2>Curva de Payoff &amp; Convexidade</h2>
-              <button type="button" class="info-tip" aria-label="Sobre convexidade e payoff">i<span class="info-tip-box">Compara o retorno líquido exato (linha sólida, com convexidade) frente à aproximação linear por Duration (tracejada) para choques de −400 a +400 bps no horizonte escolhido.</span></button>
+              <button type="button" class="info-tip info-tip-left" aria-label="Como ler a curva de payoff e convexidade">i<span class="info-tip-box"><strong>O que mostra:</strong> retorno líquido exato (linha sólida, com convexidade) comparado à aproximação linear apenas por Duration (tracejada) para choques de −400 a +400 bps no horizonte escolhido.<br /><br /><strong>Como ler:</strong> à esquerda (taxas caem) o título ganha mais; à direita (taxas sobem) perde mais. Quanto mais inclinada a curva, maior a sensibilidade a juros. A curva sólida ficar <strong>acima</strong> da tracejada nos dois extremos mostra o benefício da <strong>convexidade</strong> positiva.</span></button>
             </div>
             <span class="panel-sub" id="td-payoff-sub">Choque de taxa (bps)</span>
           </div>
@@ -848,7 +854,7 @@
           <div class="panel-head">
             <div class="panel-title-row">
               <h2>Matriz de Cenários 2D (Retorno Líquido)</h2>
-              <button type="button" class="info-tip info-tip-right" aria-label="Sobre a matriz de cenários">i<span class="info-tip-box">Cruza dois fatores simultaneamente e exibe o retorno líquido no cenário escolhido (total %, anualizado % a.a. ou lucro em R$).</span></button>
+              <button type="button" class="info-tip info-tip-right" aria-label="Como ler a matriz de cenários 2D">i<span class="info-tip-box"><strong>O que mostra:</strong> mapa de calor cruzando dois fatores ao mesmo tempo — <em>Horizonte × Choque de taxa</em> ou <em>IPCA × Choque de taxa</em> — exibindo o retorno líquido (%, % a.a. ou lucro em R$).<br /><br /><strong>Como ler:</strong> cada célula é um cenário independente. Cores mais <strong>verdes</strong> indicam maiores ganhos; mais <strong>vermelhas</strong> indicam perdas ou retornos menores. A coluna central (0 bps) representa ausência de choque na taxa; use o mapa para identificar em que prazo o carrego absorve eventuais altas de juros.</span></button>
             </div>
             <div class="table-controls">
               <select id="td-heatmap-axes" class="select" aria-label="Eixos da matriz de cenários">
@@ -899,14 +905,20 @@
       <section class="split-grid">
         <article class="panel">
           <div class="panel-head">
-            <h2>Retorno Líquido Acumulado por Horizonte (%)</h2>
+            <div class="panel-title-row">
+              <h2>Retorno Líquido Acumulado por Horizonte (%)</h2>
+              <button type="button" class="info-tip info-tip-left" aria-label="Como ler o retorno acumulado do comparador">i<span class="info-tip-box"><strong>O que mostra:</strong> trajetória do retorno líquido acumulado (já descontando IR, IOF e custódia B3) dos títulos comparados sob as mesmas premissas globais.<br /><br /><strong>Como ler:</strong> a linha mais alta em uma data vence naquele prazo. Observe possíveis cruzamentos — um papel prefixado ou IPCA+ pode oscilar mais no curto prazo devido à marcação a mercado e ao spread de entrada antes de superar outro título.</span></button>
+            </div>
             <span class="panel-sub">Inclui IR, IOF e custódia B3</span>
           </div>
           <div id="chart-td-cmp-evol" class="chart-box chart-sm"></div>
         </article>
         <article class="panel">
           <div class="panel-head">
-            <h2>Sensibilidade a Choque de Taxa (−300 a +300 bps)</h2>
+            <div class="panel-title-row">
+              <h2>Sensibilidade a Choque de Taxa (−300 a +300 bps)</h2>
+              <button type="button" class="info-tip info-tip-right" aria-label="Como ler a sensibilidade do comparador">i<span class="info-tip-box"><strong>O que mostra:</strong> como o retorno líquido final de cada título no horizonte escolhido reage a choques na própria taxa de referência (de −300 bps a +300 bps).<br /><br /><strong>Como ler:</strong> linhas mais <strong>íngremes</strong> indicam maior volatilidade e risco de marcação a mercado (geralmente vencimentos longos). Uma linha quase plana (como Tesouro Selic) indica baixa sensibilidade a choques de juros.</span></button>
+            </div>
             <span class="panel-sub">Retorno líquido no horizonte</span>
           </div>
           <div id="chart-td-cmp-sens" class="chart-box chart-sm"></div>
@@ -917,7 +929,7 @@
         <div class="panel-head">
           <div class="panel-title-row">
             <h2>Indiferença de Inflação (Breakeven Líquido Prefixado × IPCA+)</h2>
-            <button type="button" class="info-tip" aria-label="Sobre o breakeven líquido">i<span class="info-tip-box">Compara automaticamente o primeiro título Prefixado e o primeiro IPCA+ da seleção ao longo de diferentes médias anuais de IPCA (0% a 12% a.a.), identificando o ponto exato de empate líquido de IR e custódia.</span></button>
+            <button type="button" class="info-tip info-tip-left" aria-label="Como ler o breakeven líquido">i<span class="info-tip-box"><strong>O que mostra:</strong> compara o primeiro Prefixado e o primeiro IPCA+ da seleção ao longo de médias anuais de IPCA de 0% a 12% a.a., já líquido de IR e custódia B3.<br /><br /><strong>Como ler:</strong> o ponto de cruzamento é o <strong>IPCA de indiferença (breakeven líquido)</strong>. À esquerda dele (inflação menor), o <strong>Prefixado</strong> rende mais; à direita (inflação maior), o <strong>IPCA+</strong> vence. Compare esse patamar com sua expectativa de inflação para o período.</span></button>
           </div>
           <span class="panel-sub" id="td-cmp-be-sub">—</span>
         </div>
@@ -969,14 +981,20 @@
       <section class="split-grid">
         <article class="panel">
           <div class="panel-head">
-            <h2>Key-Rate Duration por Vértice</h2>
+            <div class="panel-title-row">
+              <h2>Key-Rate Duration por Vértice</h2>
+              <button type="button" class="info-tip info-tip-left" aria-label="Como ler a Key-Rate Duration">i<span class="info-tip-box"><strong>O que mostra:</strong> em quais faixas de prazo (vértices da curva) está concentrado o risco de juros da sua cesta, medido em anos de duration ponderada.<br /><br /><strong>Como ler:</strong> cada barra estima a perda percentual aproximada da cesta se apenas aquele vértice subir +100 bps (+1 p.p.). Uma cesta <em>Barbell</em> concentra barras nos extremos; uma <em>Ladder</em> (escada) distribui o risco de forma mais uniforme entre os prazos.</span></button>
+            </div>
             <span class="panel-sub">Contribuição ponderada em anos</span>
           </div>
           <div id="chart-td-basket-krd" class="chart-box chart-sm"></div>
         </article>
         <article class="panel">
           <div class="panel-head">
-            <h2>Replay de Estresse Histórico (1m &amp; 3m)</h2>
+            <div class="panel-title-row">
+              <h2>Replay de Estresse Histórico (1m &amp; 3m)</h2>
+              <button type="button" class="info-tip info-tip-right" aria-label="Como ler o replay de estresse histórico">i<span class="info-tip-box"><strong>O que mostra:</strong> variação estimada em reais (R$) da cesta líquida frente ao cenário base (0 bps) sob três situações: os choques atuais configurados, o pior mês histórico (<em>Pior 1m</em>) e os piores 3 meses (<em>Pior 3m</em>) das curvas oficiais.<br /><br /><strong>Como ler:</strong> barras <strong>vermelhas</strong> abaixo de zero indicam perda potencial em cenário de estresse; <strong>verdes</strong> acima de zero indicam ganho. Use para checar se o drawdown estimado cabe na sua tolerância de risco.</span></button>
+            </div>
             <span class="panel-sub">Impacto estimado em R$ e %</span>
           </div>
           <div id="chart-td-basket-replay" class="chart-box chart-sm"></div>
@@ -985,7 +1003,10 @@
 
       <section class="panel">
         <div class="panel-head">
-          <h2>Calendário Consolidado de Fluxos de Caixa (Cupons, Amortizações e Resgate)</h2>
+          <div class="panel-title-row">
+            <h2>Calendário Consolidado de Fluxos de Caixa (Cupons, Amortizações e Resgate)</h2>
+            <button type="button" class="info-tip info-tip-left" aria-label="Como ler o calendário consolidado de fluxos">i<span class="info-tip-box"><strong>O que mostra:</strong> soma mensal prevista de todos os pagamentos líquidos em reais gerados pela cesta — cupons semestrais, amortizações de renda (RendA+/Educa+) e valor de resgate na data horizonte.<br /><br /><strong>Como ler:</strong> eixo horizontal = mês de recebimento; vertical = entrada líquida estimada (R$). Barras distribuídas indicam geração recorrente de caixa; uma barra concentrada ao final indica carteira predominantemente <em>bullet</em> (sem cupons intermediários).</span></button>
+          </div>
           <button id="td-basket-export" class="btn-secondary" type="button">Exportar CSV</button>
         </div>
         <div id="chart-td-basket-cal" class="chart-box chart-sm"></div>
