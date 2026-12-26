@@ -424,7 +424,9 @@
         badgeText = `${realM}m+px`;
         badgeCls = 'calc-badge is-proxy';
       }
-      const titleTip = `${a.label_pt} · Equilíbrio: ${fmtPct(a.mkt_weight_pct, 2)} · Ret. 12m: ${fmtSignedPct(default12mPct[a.ticker])} · Fonte: ${src.source || a.proxy_note || '—'}`;
+      const staleM = Number(src.stale_months || 0);
+      const staleNote = staleM > 0 ? ` · ${staleM}m com cotação congelada subst. por proxy` : '';
+      const titleTip = `${a.label_pt} · Equilíbrio: ${fmtPct(a.mkt_weight_pct, 2)} · Ret. 12m: ${fmtSignedPct(default12mPct[a.ticker])} · Fonte: ${src.source || a.proxy_note || '—'}${staleNote}`;
       return `
         <label class="calc-asset-item ${checked ? 'is-selected' : ''}" data-ticker="${a.ticker}" title="${titleTip}">
           <input type="checkbox" class="calc-asset-cb" value="${a.ticker}" ${checked ? 'checked' : ''} />

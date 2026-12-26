@@ -117,7 +117,7 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         convexity=12.0,
         annual_fee=0.0020,
         market_col="irfm11",
-        proxy_note="Série IRFM11.SA; duration nominal intermediária (~2,8 anos).",
+        proxy_note="Série IRFM11.SA (fallback 0,30×IB5M11 + 0,70×CDI em janelas congeladas/sem dado); duration nominal intermediária (~2,8 anos).",
     ),
     AssetSpec(
         ticker="B5P211",
@@ -129,7 +129,7 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         convexity=7.0,
         annual_fee=0.0020,
         market_col="b5p211",
-        proxy_note="Série B5P211.SA; duration real curta (~2,2 anos).",
+        proxy_note="Série B5P211.SA (fallback 0,24×IB5M11 + 0,76×CDI em janelas congeladas/sem dado); duration real curta (~2,2 anos).",
     ),
     AssetSpec(
         ticker="IMAB11",
@@ -141,7 +141,7 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         convexity=60.0,
         annual_fee=0.0025,
         market_col="imab11",
-        proxy_note="Série IMAB11.SA; duration real intermediária/longa (~6,5 anos).",
+        proxy_note="Série IMAB11.SA (fallback 0,71×IB5M11 + 0,29×CDI em janelas congeladas/sem dado); duration real intermediária/longa (~6,5 anos).",
     ),
     AssetSpec(
         ticker="IB5M11",
@@ -418,6 +418,45 @@ def _safe_float(val: Any, default: float) -> float:
     return f if math.isfinite(f) else default
 
 
+def _clean_stale_price_series(
+    s: pd.Series[Any],
+    *,
+    min_run: int = 3,
+    tol: float = 1e-8,
+) -> tuple[pd.Series[Any], pd.Series[Any]]:
+    """Mascara sequências de preços idênticos (congelados) para evitar saltos artificiais no retorno."""
+    num = pd.to_numeric(s, errors="coerce").astype(float)
+    if min_run < 2 or num.empty:
+        return num, pd.Series(False, index=num.index, dtype=bool)
+
+    vals = num.to_numpy(dtype=float, copy=True)
+    stale = np.zeros(len(vals), dtype=bool)
+    run_pos: list[int] = []
+    prev_val = float("nan")
+
+    def _flush() -> None:
+        if len(run_pos) >= min_run:
+            for pos in run_pos:
+                stale[pos] = True
+                vals[pos] = np.nan
+
+    for i in range(len(vals)):
+        v = float(vals[i])
+        if not math.isfinite(v):
+            continue
+        if run_pos and abs(v - prev_val) <= tol * max(1.0, abs(prev_val)):
+            run_pos.append(i)
+        else:
+            _flush()
+            run_pos = [i]
+            prev_val = v
+    _flush()
+    return (
+        pd.Series(vals, index=num.index, dtype=float),
+        pd.Series(stale, index=num.index, dtype=bool),
+    )
+
+
 def _fallback_covariance() -> np.ndarray:
     vols = np.array([a.default_vol for a in PORTFOLIO_ASSETS], dtype=float)
     cov = np.outer(vols, vols) * _FALLBACK_CORR
@@ -441,19 +480,23 @@ def estimate_asset_covariance(daily_df: pd.DataFrame) -> tuple[np.ndarray, int, 
     if len(monthly) < 10:
         return _fallback_covariance(), 0, "fallback_estrutural"
 
+    empty_s = pd.Series(np.nan, index=monthly.index, dtype=float)
+
     def _ret_col(col: str) -> pd.Series[Any]:
         if col not in monthly.columns:
-            return pd.Series(np.nan, index=monthly.index, dtype=float)
-        s = pd.to_numeric(monthly[col], errors="coerce")
-        return s.pct_change(fill_method=None)
+            return empty_s.copy()
+        cleaned, _ = _clean_stale_price_series(monthly[col], min_run=3)
+        return cleaned.pct_change(fill_method=None)
 
-    empty_s = pd.Series(np.nan, index=monthly.index, dtype=float)
-    sel_m = (
-        ((1.0 + pd.to_numeric(monthly["selic_meta"], errors="coerce").ffill() / 100.0) ** (1.0 / 12.0)) - 1.0
-        if "selic_meta" in monthly.columns
-        else empty_s
-    )
+    def _mrate_cov(col: str) -> pd.Series[Any]:
+        if col not in monthly.columns:
+            return empty_s.copy()
+        s = pd.to_numeric(monthly[col], errors="coerce").ffill()
+        return ((1.0 + s.clip(lower=0.0) / 100.0) ** (1.0 / 12.0)) - 1.0
+
+    sel_m = _mrate_cov("selic_meta").combine_first(_mrate_cov("cdi_anual"))
     imab_ret = _ret_col("imab11")
+    ib5m_ret = _ret_col("ib5m11")
     b5p2_ret = _ret_col("b5p211")
     lftb_ret = _ret_col("lftb11")
     irfm_ret = _ret_col("irfm11")
@@ -481,6 +524,41 @@ def estimate_asset_covariance(daily_df: pd.DataFrame) -> tuple[np.ndarray, int, 
             return (1.0 + r_usd) * (1.0 + usd_ret) - 1.0
         return empty_s
 
+    has_ib5m = int(ib5m_ret.notna().sum()) >= 8
+    has_imab = int(imab_ret.notna().sum()) >= 8
+    has_sel = int(sel_m.notna().sum()) >= 8
+
+    # Proxies de duration via IB5M11 + Selic/CDI (sem circularidade com o fallback de IB5M11 via imab_ret)
+    imab_fb = (
+        (0.71 * ib5m_ret + 0.29 * sel_m).where(ib5m_ret.notna() & sel_m.notna(), np.nan)
+        if (has_ib5m and has_sel)
+        else empty_s
+    )
+    imab_comb = imab_ret.combine_first(imab_fb)
+    has_imab_comb = int(imab_comb.notna().sum()) >= 8
+
+    b5p2_fb = (
+        (0.24 * ib5m_ret + 0.76 * sel_m).where(ib5m_ret.notna() & sel_m.notna(), np.nan)
+        if (has_ib5m and has_sel)
+        else (
+            (0.35 * imab_ret + 0.65 * sel_m).where(imab_ret.notna() & sel_m.notna(), np.nan)
+            if (has_imab and has_sel)
+            else empty_s
+        )
+    )
+    b5p2_comb = b5p2_ret.combine_first(b5p2_fb)
+    has_b5p2_comb = int(b5p2_comb.notna().sum()) >= 8
+
+    irfm_fb = (
+        (0.30 * ib5m_ret + 0.70 * sel_m).where(ib5m_ret.notna() & sel_m.notna(), np.nan)
+        if (has_ib5m and has_sel)
+        else (imab_ret * 0.65 if has_imab else empty_s)
+    )
+    irfm_comb = irfm_ret.combine_first(irfm_fb)
+
+    lftb_fb = (0.90 * sel_m + 0.10 * imab_comb.fillna(0.0)).where(sel_m.notna(), np.nan) if has_sel else empty_s
+    lftb_comb = lftb_ret.combine_first(lftb_fb)
+
     ivvb_fb = _brl_fx(sp500_ret)
     wrld_usd = (
         0.70 * sp500_ret + 0.30 * ezu_ret
@@ -489,19 +567,23 @@ def estimate_asset_covariance(daily_df: pd.DataFrame) -> tuple[np.ndarray, int, 
     )
     divo_fb = bova_ret * 0.90 if bova_ret.notna().sum() >= 8 else empty_s
     smal_fb = bova_ret * 1.15 if bova_ret.notna().sum() >= 8 else empty_s
-    infra_fb = b5p2_ret * 1.15 if b5p2_ret.notna().sum() >= 8 else (imab_ret * 0.72 if imab_ret.notna().sum() >= 8 else empty_s)
+    infra_fb = (
+        (b5p2_comb * 1.15).combine_first(imab_comb * 0.72)
+        if (has_b5p2_comb or has_imab_comb)
+        else empty_s
+    )
 
     ret_dict: dict[str, pd.Series[Any]] = {
-        "LFTB11": lftb_ret if lftb_ret.notna().sum() >= 8 else sel_m,
+        "LFTB11": lftb_comb if int(lftb_comb.notna().sum()) >= 8 else sel_m,
         "LFIN11": _pick("lfin11", sel_m),
-        "DEBB11": _pick("debb11", lftb_ret if lftb_ret.notna().sum() >= 8 else sel_m),
-        "KNCR11": _pick("kncr11", lftb_ret if lftb_ret.notna().sum() >= 8 else sel_m),
+        "DEBB11": _pick("debb11", lftb_comb if int(lftb_comb.notna().sum()) >= 8 else sel_m),
+        "KNCR11": _pick("kncr11", lftb_comb if int(lftb_comb.notna().sum()) >= 8 else sel_m),
         "KDIF11": _pick("kdif11", infra_fb),
         "JURO11": _pick("juro11", infra_fb),
-        "IRFM11": irfm_ret if irfm_ret.notna().sum() >= 8 else (imab_ret * 0.65 if imab_ret.notna().sum() >= 8 else empty_s),
-        "B5P211": b5p2_ret if b5p2_ret.notna().sum() >= 8 else (imab_ret * 0.45 if imab_ret.notna().sum() >= 8 else empty_s),
-        "IMAB11": imab_ret,
-        "IB5M11": _pick("ib5m11", imab_ret * 1.42 if imab_ret.notna().sum() >= 8 else empty_s),
+        "IRFM11": irfm_comb if int(irfm_comb.notna().sum()) >= 8 else (imab_comb * 0.65 if has_imab_comb else empty_s),
+        "B5P211": b5p2_comb if has_b5p2_comb else (imab_comb * 0.45 if has_imab_comb else empty_s),
+        "IMAB11": imab_comb,
+        "IB5M11": _pick("ib5m11", imab_ret * 1.42 if has_imab else empty_s),
         "BOVA11": _pick("bova11", bova_ret),
         "SMAL11": _pick("smal11", smal_fb),
         "DIVO11": _pick("divo11", divo_fb),
@@ -1084,11 +1166,15 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     if len(sub) < 12:
         return {"available": False, "reason": "Janela de 6 meses com dados insuficientes."}
 
+    stale_counts: dict[str, int] = {}
+
     def _pct(col: str) -> tuple[pd.Series[Any], int]:
         if col not in sub.columns:
             return pd.Series(np.nan, index=sub.index, dtype=float), 0
         s = pd.to_numeric(sub[col], errors="coerce").ffill()
-        r = s.pct_change(fill_method=None)
+        cleaned, stale_mask = _clean_stale_price_series(s, min_run=15)
+        stale_counts[col] = int(stale_mask.sum())
+        r = cleaned.pct_change(fill_method=None)
         return r, int(r.notna().sum())
 
     def _rate_to_daily(col: str) -> tuple[pd.Series[Any], int]:
@@ -1118,6 +1204,7 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     asset_sources: dict[str, str] = {}
 
     r_imab, n_imab = _pct("imab11")
+    r_ib5m, n_ib5m = _pct("ib5m11")
     r_b5p2, n_b5p2 = _pct("b5p211")
     r_lftb, n_lftb = _pct("lftb11")
     r_bova, n_bova = _pct("bova11")
@@ -1139,19 +1226,50 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
 
     def _assign(tk: str, col: str, fb: pd.Series[Any], fb_lbl: str) -> None:
         r_s, n_s = _pct(col)
-        if n_s >= 10:
+        stale_n = stale_counts.get(col, 0)
+        if n_s >= 10 and stale_n == 0:
             asset_returns[tk] = r_s.fillna(0.0)
             asset_sources[tk] = f"real ({tk}.SA)"
+        elif n_s >= 10 and stale_n > 0:
+            asset_returns[tk] = r_s.combine_first(fb).fillna(0.0)
+            asset_sources[tk] = f"real ({tk}.SA) + {fb_lbl} (saneado)"
         else:
-            asset_returns[tk] = fb
+            asset_returns[tk] = fb.fillna(0.0)
             asset_sources[tk] = fb_lbl
+
+    # Proxies de duration via IB5M11 + Selic/CDI (sem circularidade com IB5M11)
+    imab_fb_bt = 0.71 * r_ib5m.fillna(0.0) + 0.29 * selic_daily if n_ib5m >= 10 else selic_daily
+    imab_fb_lbl = "proxy (0,71×IB5M11 + 0,29×CDI)" if n_ib5m >= 10 else "fallback (Selic)"
+    imab_eff = r_imab.combine_first(imab_fb_bt) if (n_imab >= 10 or n_ib5m >= 10) else zeros
+
+    b5p2_fb_bt = (
+        0.24 * r_ib5m.fillna(0.0) + 0.76 * selic_daily
+        if n_ib5m >= 10
+        else (0.35 * r_imab.fillna(0.0) + 0.65 * selic_daily if n_imab >= 10 else selic_daily)
+    )
+    b5p2_fb_lbl = (
+        "proxy (0,24×IB5M11 + 0,76×CDI)"
+        if n_ib5m >= 10
+        else ("proxy (IMA-B duration curta)" if n_imab >= 10 else "fallback (Selic)")
+    )
+    b5p2_eff = r_b5p2.combine_first(b5p2_fb_bt) if (n_b5p2 >= 10 or n_ib5m >= 10 or n_imab >= 10) else selic_daily
+
+    irfm_fb_bt = (
+        0.30 * r_ib5m.fillna(0.0) + 0.70 * selic_daily
+        if n_ib5m >= 10
+        else (r_imab.fillna(0.0) * 0.65 if n_imab >= 10 else selic_daily)
+    )
+    irfm_fb_lbl = (
+        "proxy (0,30×IB5M11 + 0,70×CDI)"
+        if n_ib5m >= 10
+        else ("proxy (IMA-B×0,65)" if n_imab >= 10 else "fallback (Selic)")
+    )
 
     if n_lftb >= 10:
         asset_returns["LFTB11"] = r_lftb.fillna(selic_daily)
         asset_sources["LFTB11"] = "real (LFTB11.SA)"
     else:
-        imab_fb = r_imab.fillna(0.0) if n_imab >= 10 else zeros
-        asset_returns["LFTB11"] = 0.90 * selic_daily + 0.10 * imab_fb
+        asset_returns["LFTB11"] = 0.90 * selic_daily + 0.10 * imab_eff.fillna(0.0)
         asset_sources["LFTB11"] = "proxy (90% Selic + 10% IMA-B)"
 
     _assign("LFIN11", "lfin11", selic_daily, "fallback (Selic)")
@@ -1169,34 +1287,19 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     )
 
     infra_fb = (
-        r_b5p2.fillna(0.0) * 1.15 if n_b5p2 >= 10
-        else (r_imab.fillna(0.0) * 0.72 if n_imab >= 10 else selic_daily)
+        b5p2_eff.fillna(0.0) * 1.15 if (n_b5p2 >= 10 or n_ib5m >= 10)
+        else (imab_eff.fillna(0.0) * 0.72 if n_imab >= 10 else selic_daily)
     )
     infra_lbl = (
-        "proxy (B5P211×1,15)" if n_b5p2 >= 10
+        "proxy (B5P211×1,15)" if (n_b5p2 >= 10 or n_ib5m >= 10)
         else ("proxy (IMA-B×0,72)" if n_imab >= 10 else "fallback (Selic)")
     )
     _assign("KDIF11", "kdif11", infra_fb, infra_lbl)
     _assign("JURO11", "juro11", infra_fb, infra_lbl)
 
-    _assign(
-        "IRFM11",
-        "irfm11",
-        r_imab.fillna(0.0) * 0.65 if n_imab >= 10 else selic_daily,
-        "proxy (IMA-B×0,65)" if n_imab >= 10 else "fallback (Selic)",
-    )
-
-    if n_b5p2 >= 10:
-        asset_returns["B5P211"] = r_b5p2.fillna(0.0)
-        asset_sources["B5P211"] = "real (B5P211.SA)"
-    elif n_imab >= 10:
-        asset_returns["B5P211"] = 0.35 * r_imab.fillna(0.0) + 0.65 * selic_daily
-        asset_sources["B5P211"] = "proxy (IMA-B duration curta)"
-    else:
-        asset_returns["B5P211"] = selic_daily
-        asset_sources["B5P211"] = "fallback (Selic)"
-
-    _assign("IMAB11", "imab11", selic_daily, "fallback (Selic)")
+    _assign("IRFM11", "irfm11", irfm_fb_bt, irfm_fb_lbl)
+    _assign("B5P211", "b5p211", b5p2_fb_bt, b5p2_fb_lbl)
+    _assign("IMAB11", "imab11", imab_fb_bt, imab_fb_lbl)
     _assign(
         "IB5M11",
         "ib5m11",
@@ -1385,11 +1488,14 @@ def build_calculator_data(
 
     empty_s = pd.Series(np.nan, index=monthly.index, dtype=float)
 
+    stale_masks: dict[str, pd.Series[Any]] = {}
+
     def _mret(col: str) -> pd.Series[Any]:
         if col not in monthly.columns:
             return empty_s.copy()
-        s = pd.to_numeric(monthly[col], errors="coerce")
-        return s.pct_change(fill_method=None)
+        cleaned, stale_mask = _clean_stale_price_series(monthly[col], min_run=3)
+        stale_masks[col] = stale_mask
+        return cleaned.pct_change(fill_method=None)
 
     def _mrate(col: str) -> pd.Series[Any]:
         if col not in monthly.columns:
@@ -1412,6 +1518,7 @@ def build_calculator_data(
     selic_m = r_selic.combine_first(r_cdi).combine_first(bench_m)
 
     r_imab = _mret("imab11")
+    r_ib5m = _mret("ib5m11")
     r_b5p2 = _mret("b5p211")
     r_lftb = _mret("lftb11")
     r_irfm = _mret("irfm11")
@@ -1437,12 +1544,26 @@ def build_calculator_data(
     smal_fb = eq_br_base * 1.15
     smal_lbl = "BOVA11×1,15" if int(r_bova.notna().sum()) >= 6 else ("^BVSP×1,15" if int(r_bvsp.notna().sum()) >= 6 else "sem proxy")
 
-    lftb_fb = (0.90 * selic_m + 0.10 * r_imab.fillna(0.0)).where(selic_m.notna(), np.nan)
+    # Proxies de duration via IB5M11 + Selic/CDI (sem circularidade com o fallback de IB5M11 via r_imab)
+    imab_fb = (0.71 * r_ib5m + 0.29 * selic_m).where(r_ib5m.notna() & selic_m.notna(), np.nan)
+    imab_comb = r_imab.combine_first(imab_fb)
+
+    lftb_fb = (0.90 * selic_m + 0.10 * imab_comb.fillna(0.0)).where(selic_m.notna(), np.nan)
     lftb_comb = r_lftb.combine_first(lftb_fb)
 
-    infra_fb = (r_b5p2 * 1.15).combine_first(r_imab * 0.72)
-    irfm_fb = r_imab * 0.65
-    b5p2_fb = (0.35 * r_imab + 0.65 * selic_m).where(r_imab.notna() & selic_m.notna(), np.nan)
+    b5p2_fb = (
+        (0.24 * r_ib5m + 0.76 * selic_m)
+        .where(r_ib5m.notna() & selic_m.notna(), np.nan)
+        .combine_first((0.35 * r_imab + 0.65 * selic_m).where(r_imab.notna() & selic_m.notna(), np.nan))
+    )
+    b5p2_comb = r_b5p2.combine_first(b5p2_fb)
+
+    irfm_fb = (
+        (0.30 * r_ib5m + 0.70 * selic_m)
+        .where(r_ib5m.notna() & selic_m.notna(), np.nan)
+        .combine_first(r_imab * 0.65)
+    )
+    infra_fb = (b5p2_comb * 1.15).combine_first(imab_comb * 0.72)
     ib5m_fb = r_imab * 1.42
 
     divo_raw = _mret("divo11")
@@ -1464,10 +1585,10 @@ def build_calculator_data(
         "KNCR11": (_mret("kncr11"), lftb_comb.combine_first(selic_m), "LFTB11/Selic"),
         "KDIF11": (_mret("kdif11"), infra_fb, "B5P211×1,15 / IMA-B×0,72"),
         "JURO11": (_mret("juro11"), infra_fb, "B5P211×1,15 / IMA-B×0,72"),
-        "IRFM11": (r_irfm, irfm_fb, "IMA-B×0,65"),
-        "B5P211": (r_b5p2, b5p2_fb, "IMA-B duration curta"),
-        "IMAB11": (r_imab, empty_s, "sem proxy"),
-        "IB5M11": (_mret("ib5m11"), ib5m_fb, "IMA-B×1,42"),
+        "IRFM11": (r_irfm, irfm_fb, "0,30×IB5M11 + 0,70×CDI / IMA-B×0,65"),
+        "B5P211": (r_b5p2, b5p2_fb, "0,24×IB5M11 + 0,76×CDI / IMA-B curta"),
+        "IMAB11": (r_imab, imab_fb, "0,71×IB5M11 + 0,29×CDI"),
+        "IB5M11": (r_ib5m, ib5m_fb, "IMA-B×1,42"),
         "BOVA11": (r_bova, r_bvsp, "^BVSP"),
         "SMAL11": (_mret("smal11"), smal_fb, smal_lbl),
         "DIVO11": (divo_raw, eq_br_fb, eq_br_lbl),
@@ -1500,12 +1621,19 @@ def build_calculator_data(
     monthly_returns: dict[str, list[float | None]] = {}
     is_real_mask: dict[str, str] = {}
     asset_sources: dict[str, dict[str, Any]] = {}
+    col_by_tk = {a.ticker: a.market_col for a in PORTFOLIO_ASSETS}
 
     for tk in ASSET_TICKERS:
         real_s, proxy_s, proxy_lbl = spec_series[tk]
         real_sub = real_s.reindex(valid_idx).clip(-0.75, 1.50)
         proxy_sub = proxy_s.reindex(valid_idx).clip(-0.75, 1.50)
         combined = real_sub.combine_first(proxy_sub)
+        m_col = col_by_tk[tk]
+        stale_count = (
+            int(stale_masks[m_col].reindex(valid_idx).fillna(False).sum())
+            if m_col in stale_masks
+            else 0
+        )
 
         vals_out: list[float | None] = []
         mask_chars: list[str] = []
@@ -1548,6 +1676,7 @@ def build_calculator_data(
             "real_months": real_count,
             "proxy_months": proxy_count,
             "missing_months": missing_count,
+            "stale_months": stale_count,
             "first_real_month": first_real_month,
             "proxy_label": proxy_lbl,
         }

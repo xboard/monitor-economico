@@ -290,3 +290,53 @@ def test_build_calculator_data_and_strict_json(tmp_path: Path) -> None:
     json.loads(out_json.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
 
 
+def test_build_calculator_data_masks_stale_yahoo_prices_and_uses_proxy() -> None:
+    dates = pd.bdate_range("2024-01-01", "2026-12-31")
+    n = len(dates)
+    rng = np.random.default_rng(123)
+    ib5m = 100.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.004, n))
+    daily_df = pd.DataFrame(
+        {
+            "ref_date": [d.date().isoformat() for d in dates],
+            "cdi_anual": np.full(n, 13.0),
+            "selic_meta": np.full(n, 13.25),
+            "ib5m11": ib5m,
+            "irfm11": 80.0 * np.cumprod(1.0 + rng.normal(0.00045, 0.002, n)),
+            "b5p211": 85.0 * np.cumprod(1.0 + rng.normal(0.00048, 0.0015, n)),
+            "imab11": 90.0 * np.cumprod(1.0 + rng.normal(0.00050, 0.003, n)),
+        }
+    )
+    # Simula congelamento de cotações do Yahoo (2024-06..2025-12) seguido de salto artificial em 2026-01
+    freeze_mask = (dates >= pd.Timestamp("2024-06-01")) & (dates <= pd.Timestamp("2025-12-31"))
+    after_mask = dates >= pd.Timestamp("2026-01-01")
+    for col, frozen_px, jump_px in (("irfm11", 63.63, 98.76), ("b5p211", 71.25, 102.90), ("imab11", 79.50, 109.68)):
+        daily_df.loc[freeze_mask, col] = frozen_px
+        after_n = int(after_mask.sum())
+        daily_df.loc[after_mask, col] = jump_px * np.cumprod(1.0 + rng.normal(0.00045, 0.002, after_n))
+
+    calc = build_calculator_data(daily_df)
+    assert calc["available"] is True
+    months = calc["months"]
+    idx_jan26 = months.index("2026-01")
+    idx_feb26 = months.index("2026-02")
+    idx_dec25 = months.index("2025-12")
+
+    for tk in ("IRFM11", "B5P211", "IMAB11"):
+        src = calc["asset_sources"][tk]
+        assert src["stale_months"] >= 18
+        assert src["proxy_months"] >= 18
+        mask = calc["is_real_mask"][tk]
+        rets = calc["monthly_returns"][tk]
+        # Meses congelados e o mês de salto de retomada devem usar proxy (mask == '0') sem salto >= 20%
+        assert mask[idx_dec25] == "0"
+        assert mask[idx_jan26] == "0"
+        assert rets[idx_jan26] is not None and abs(rets[idx_jan26]) < 0.20
+        # Meses limpos após a retomada voltam a usar a série real
+        assert mask[idx_feb26] == "1"
+        assert rets[idx_feb26] is not None
+        # Retorno acumulado nos últimos 12m não pode ficar inflado pelo salto artificial
+        r12 = 1.0
+        for v in rets[-12:]:
+            assert v is not None
+            r12 *= 1.0 + v
+        assert 0.80 < r12 < 1.35
