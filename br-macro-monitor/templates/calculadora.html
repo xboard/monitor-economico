@@ -5,7 +5,7 @@
 {% endblock %}
 {% block content %}
 <section class="page-head">
-  <p class="kicker">Simulador Client-Side · Histórico Mensal (máx. 10 anos)</p>
+  <p class="kicker">Simulador Client-Side · Retornos Previstos Livres &amp; Histórico Mensal (máx. 10 anos)</p>
   <h1 class="page-title">Calculadora de Portfólio Ótimo TS-MAD</h1>
   <p class="page-meta" id="calc-meta">Carregando histórico mensal dos 18 ativos e taxa Selic atual…</p>
 </section>
@@ -19,7 +19,7 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>1. Selecione os ativos da carteira</h2>
-        <button type="button" class="info-tip info-tip-left" aria-label="Sobre seleção de ativos">i<span class="info-tip-box">Por padrão, todos os 18 ativos começam selecionados. A otimização usa a interseção mensal comum dos ativos marcados (máximo de 120 meses / 10 anos). Ativos marcados com <em>proxy</em> completam meses anteriores ao lançamento do ETF com séries equivalentes documentadas.</span></button>
+        <button type="button" class="info-tip info-tip-left" aria-label="Sobre seleção de ativos">i<span class="info-tip-box">Por padrão, todos os 18 ativos começam selecionados. A matriz de risco/correlação usa a interseção mensal comum dos ativos marcados (máximo de 120 meses / 10 anos). Ativos marcados com <em>proxy</em> completam meses anteriores ao lançamento do ETF com séries equivalentes documentadas.</span></button>
       </div>
       <div class="calc-inline-actions">
         <span class="panel-sub" id="calc-selected-count">18 de 18 selecionados</span>
@@ -37,11 +37,34 @@
     </div>
   </section>
 
+  <section class="panel" aria-label="Retornos previstos por ativo">
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>2. Retornos previstos (% a.a.) por ativo</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Sobre retornos previstos livres">i<span class="info-tip-box">Informe livremente o retorno anual esperado de cada ativo selecionado. Por padrão inicial, cada campo é preenchido com o <strong>retorno acumulado dos últimos 12 meses</strong> daquele ativo (sempre usando a série mensal mais recente disponível). O backtest de 12 meses nunca é alterado por estes inputs.</span></button>
+      </div>
+      <div class="calc-inline-actions">
+        <button type="button" id="calc-ret-preset-12m" class="btn-secondary">Padrão: últimos 12m</button>
+        <button type="button" id="calc-ret-preset-hist" class="btn-secondary">Média histórica (janela)</button>
+        <button type="button" id="calc-ret-preset-selic" class="btn-secondary">Selic em todos</button>
+      </div>
+    </div>
+    <p class="page-meta" id="calc-ret-ref-note">Padrão inicial: retorno realizado de cada ativo nos últimos 12 meses. Edite livremente qualquer célula para testar suas próprias premissas.</p>
+    <div id="calc-ret-inputs-grid" class="calc-ret-grid"></div>
+    <div class="calc-window-bar">
+      <label class="model-toggle">
+        <input type="checkbox" id="calc-center-scenarios" checked />
+        Centralizar cenários históricos nos retornos previstos (preserva volatilidade, caudas e correlação)
+      </label>
+      <span class="pf-engine-status" id="calc-custom-ret-count">Padrão (últimos 12m)</span>
+    </div>
+  </section>
+
   <section class="panel" aria-label="Parâmetros da otimização TS-MAD">
     <div class="panel-head">
       <div class="panel-title-row">
-        <h2>2. Objetivo e parâmetros de otimização</h2>
-        <button type="button" class="info-tip info-tip-left" aria-label="Sobre os dois modos de otimização">i<span class="info-tip-box"><strong>Minimizar TS-MAD:</strong> encontra a carteira de menor perda esperada abaixo de τ que entrega pelo menos o retorno mínimo desejado (padrão: Selic do dia).<br /><br /><strong>Maximizar retorno:</strong> encontra a carteira de maior retorno esperado histórico cujo TS-MAD não ultrapasse o teto aceitável (padrão: TS-MAD do equilíbrio de mercado).</span></button>
+        <h2>3. Objetivo e parâmetros de otimização</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Sobre os dois modos de otimização">i<span class="info-tip-box"><strong>Minimizar TS-MAD:</strong> encontra a carteira de menor perda esperada abaixo de τ que entrega pelo menos o retorno mínimo desejado (padrão: Selic do dia).<br /><br /><strong>Maximizar retorno:</strong> encontra a carteira de maior retorno esperado (segundo os retornos previstos na seção 2) cujo TS-MAD não ultrapasse o teto aceitável (padrão: TS-MAD do equilíbrio de mercado).</span></button>
       </div>
       <span class="pf-engine-status" id="calc-engine-status">Execução 100% client-side (JS puro)</span>
     </div>
@@ -70,9 +93,9 @@
           <button type="button" class="info-tip" aria-label="Sobre retorno mínimo">i<span class="info-tip-box">Retorno anualizado composto mínimo exigido para a carteira ótima. Por padrão usa a <strong>Selic do dia</strong>, mas você pode digitar ou deslizar qualquer valor.</span></button>
         </div>
         <div class="pf-param-inline">
-          <input type="range" id="calc-min-ret-range" class="pf-range" min="-5" max="30" step="0.25" value="13" aria-label="Ajustar retorno mínimo (% a.a.)" />
+          <input type="range" id="calc-min-ret-range" class="pf-range" min="-5" max="40" step="0.25" value="13" aria-label="Ajustar retorno mínimo (% a.a.)" />
           <span class="pf-num-wrap">
-            <input type="number" id="calc-min-ret-input" class="input pf-num-input" min="-30" max="100" step="0.1" value="13" aria-label="Valor exato do retorno mínimo (% a.a.)" />
+            <input type="number" id="calc-min-ret-input" class="input pf-num-input" min="-50" max="150" step="0.1" value="13" aria-label="Valor exato do retorno mínimo (% a.a.)" />
             <span class="pf-num-unit">%</span>
           </span>
         </div>
@@ -137,22 +160,35 @@
     </div>
   </section>
 
-  <section class="kpi-grid" id="calc-kpi-grid" aria-label="Métricas históricas da carteira ótima"></section>
+  <section class="kpi-grid" id="calc-kpi-grid" aria-label="Métricas da carteira ótima"></section>
+  <section class="kpi-grid" id="calc-diag-grid" aria-label="Diagnósticos de diversificação e risco de cauda"></section>
 
-  <section class="panel">
-    <div class="panel-head">
-      <div class="panel-title-row">
-        <h2>Alocação Ótima TS-MAD vs. Equilíbrio de Mercado (%)</h2>
-        <button type="button" class="info-tip" aria-label="Sobre o gráfico de alocação">i<span class="info-tip-box">Compara os pesos ótimos obtidos pela Programação Linear (Two-Phase Simplex) com o portfólio de equilíbrio de mercado renormalizado apenas entre os ativos selecionados.</span></button>
+  <section class="split-grid">
+    <article class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Alocação Ótima vs. Equilíbrio (%)</h2>
+          <button type="button" class="info-tip" aria-label="Sobre o gráfico de alocação">i<span class="info-tip-box">Compara os pesos ótimos obtidos pela Programação Linear (Two-Phase Simplex) com o portfólio de equilíbrio de mercado renormalizado nos ativos selecionados.</span></button>
+        </div>
+        <span class="panel-sub" id="calc-alloc-sub">Ativos com peso &gt; 0%</span>
       </div>
-      <span class="panel-sub" id="calc-alloc-sub">Ativos com peso &gt; 0% destacados</span>
-    </div>
-    <div id="chart-calc-alloc" class="chart-box chart-lg"></div>
+      <div id="chart-calc-alloc" class="chart-box chart-lg"></div>
+    </article>
+    <article class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Exposição por Classe de Ativo (%)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Sobre exposição por classe">i<span class="info-tip-box">Agrupa os pesos da carteira ótima e do equilíbrio de mercado por classe macro (Pós-fixado, Crédito, Inflação, RV Brasil, Câmbio, RV Global, Alternativos).</span></button>
+        </div>
+        <span class="panel-sub">Ótima TS-MAD vs. Equilíbrio</span>
+      </div>
+      <div id="chart-calc-class" class="chart-box chart-lg"></div>
+    </article>
   </section>
 
   <section class="panel">
     <div class="panel-head">
-      <h2>Detalhamento dos Ativos Selecionados e Pesos Ótimos</h2>
+      <h2>Detalhamento dos Ativos Selecionados, Pesos e Contribuições</h2>
       <div class="table-controls">
         <input id="calc-alloc-search" class="input" type="search" placeholder="Filtrar ticker ou classe…" />
         <button id="calc-alloc-export" class="btn-secondary" type="button">Exportar CSV</button>
@@ -162,8 +198,103 @@
   </section>
 
   <div class="global-section-head">
+    <h2>Análise Estrutural do Portfólio</h2>
+    <p>Fronteira eficiente TS-MAD, decomposição de risco vs. retorno, distribuição de retornos mensais e matriz de correlação empírica.</p>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Fronteira Eficiente TS-MAD (Risco de Baixa × Retorno Previsto)</h2>
+        <button type="button" class="info-tip" aria-label="Sobre a fronteira eficiente TS-MAD">i<span class="info-tip-box">Curva com o menor TS-MAD possível para cada nível de retorno previsto factível, usando os ativos selecionados e o teto <code>w<sub>max</sub></code>. Os pontos individuais mostram risco e retorno previstos de cada ativo isolado.</span></button>
+      </div>
+      <span class="panel-sub" id="calc-frontier-sub">—</span>
+    </div>
+    <div id="chart-calc-frontier" class="chart-box"></div>
+  </section>
+
+  <section class="split-grid">
+    <article class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Contribuição: Retorno vs. Risco (Volatilidade)</h2>
+          <button type="button" class="info-tip" aria-label="Sobre contribuição de risco e retorno">i<span class="info-tip-box">Compara a fatia de cada ativo no <strong>retorno esperado</strong> (<code>w<sub>i</sub>·μ<sub>i</sub> / μ<sub>p</sub></code>) com sua fatia de Euler no <strong>risco total</strong> (<code>w<sub>i</sub>·(Σw)<sub>i</sub> / σ<sub>p</sub>²</code>). Ajuda a identificar concentrações ocultas de risco.</span></button>
+        </div>
+        <span class="panel-sub">Ativos com peso &gt; 0,05% (%)</span>
+      </div>
+      <div id="chart-calc-contrib" class="chart-box chart-sm"></div>
+    </article>
+    <article class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Distribuição dos Retornos Mensais</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Sobre o histograma mensal">i<span class="info-tip-box">Histograma dos retornos mensais da carteira ótima nos cenários ativos (centralizados nos seus retornos previstos). As barras em vermelho ficam abaixo do alvo <code>τ<sub>m</sub></code> e compõem diretamente o TS-MAD.</span></button>
+        </div>
+        <span class="panel-sub" id="calc-hist-sub">Cauda abaixo de τ<sub>m</sub> destacada</span>
+      </div>
+      <div id="chart-calc-hist" class="chart-box chart-sm"></div>
+    </article>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Matriz de Correlação Histórica Mensal</h2>
+        <button type="button" class="info-tip" aria-label="Sobre a matriz de correlação">i<span class="info-tip-box">Correlação linear de Pearson entre os retornos mensais históricos dos ativos selecionados na janela comum. Valores próximos de 0 ou negativos indicam maior potencial de diversificação.</span></button>
+      </div>
+      <span class="panel-sub" id="calc-corr-sub">Janela comum dos ativos selecionados</span>
+    </div>
+    <div id="chart-calc-corr" class="chart-box chart-lg"></div>
+  </section>
+
+  <div class="global-section-head">
+    <h2>Análise de Sensibilidade do Portfólio</h2>
+    <p>Avalia como a alocação ótima, o retorno esperado e o TS-MAD reagem a mudanças no objetivo principal e a choques nos retornos previstos.</p>
+  </div>
+
+  <section class="split-grid">
+    <article class="panel">
+      <div class="panel-head">
+        <h2 id="calc-sens-alloc-title">Rotação de Alocação por Classe</h2>
+        <span class="panel-sub" id="calc-sens-alloc-sub">Varredura ao longo da fronteira</span>
+      </div>
+      <div id="chart-calc-sens-alloc" class="chart-box chart-sm"></div>
+    </article>
+    <article class="panel">
+      <div class="panel-head">
+        <h2 id="calc-sens-metrics-title">Sensibilidade de Retorno, TS-MAD e Volatilidade</h2>
+        <span class="panel-sub">7 pontos factíveis</span>
+      </div>
+      <div id="chart-calc-sens-metrics" class="chart-box chart-sm"></div>
+    </article>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Tabela de Sensibilidade do Parâmetro Principal</h2>
+      <button id="calc-sens-export" class="btn-secondary" type="button">Exportar CSV</button>
+    </div>
+    <div id="calc-sens-table" class="table-wrap"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Teste de Estresse: Choque no Retorno Previsto (−4 a +4 p.p. a.a.)</h2>
+        <button type="button" class="info-tip" aria-label="Sobre teste de choque de retorno">i<span class="info-tip-box">Aplica choques de −4, −2, 0, +2 e +4 p.p. a.a. ao retorno previsto do ativo ou classe escolhida (mantendo os demais constantes) e re-otimiza a carteira para medir o quanto a alocação depende dessa premissa.</span></button>
+      </div>
+      <div class="calc-inline-actions">
+        <label for="calc-shock-target" class="panel-sub">Alvo do choque:</label>
+        <select id="calc-shock-target" class="select" aria-label="Selecionar ativo ou classe para choque"></select>
+      </div>
+    </div>
+    <div id="chart-calc-shock" class="chart-box chart-sm"></div>
+    <div id="calc-shock-table" class="table-wrap" style="margin-top: 12px;"></div>
+  </section>
+
+  <div class="global-section-head">
     <h2>Backtest Histórico — Últimos 12 Meses</h2>
-    <p id="calc-bt-subtitle">Comparação do desempenho mensal composto da carteira ótima TS-MAD frente ao equilíbrio de mercado e ao benchmark.</p>
+    <p id="calc-bt-subtitle">Desempenho mensal <strong>realizado</strong> (nunca alterado pelos retornos previstos da seção 2) da carteira ótima TS-MAD frente ao equilíbrio e ao benchmark.</p>
   </div>
 
   <section class="kpi-grid" id="calc-bt-kpis" aria-label="Indicadores do backtest de 12 meses"></section>
@@ -172,7 +303,7 @@
     <div class="panel-head">
       <div class="panel-title-row">
         <h2>Evolução Acumulada — Base 100 (últimos 12 meses)</h2>
-        <button type="button" class="info-tip" aria-label="Sobre a curva Base 100">i<span class="info-tip-box">Simula o crescimento de R$ 100 investidos com os pesos fixos (rebalanceamento mensal implícito da cesta de retornos mensais) nos últimos 12 meses disponíveis da janela comum.</span></button>
+        <button type="button" class="info-tip" aria-label="Sobre a curva Base 100">i<span class="info-tip-box">Simula o crescimento de R$ 100 investidos com os pesos fixos (rebalanceamento mensal implícito da cesta de retornos mensais) nos últimos 12 meses reais disponíveis.</span></button>
       </div>
       <span class="panel-sub" id="calc-bt-period">—</span>
     </div>
@@ -196,9 +327,32 @@
     </article>
   </section>
 
+  <section class="split-grid">
+    <article class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Excesso Mensal vs. Benchmark</h2>
+          <button type="button" class="info-tip" aria-label="Sobre excesso mensal">i<span class="info-tip-box">Mostra em quais meses a carteira ótima superou (verde) ou ficou atrás (vermelho) do benchmark, além do excesso acumulado no período (linha).</span></button>
+        </div>
+        <span class="panel-sub" id="calc-bt-hitrate">—</span>
+      </div>
+      <div id="chart-calc-bt-excess" class="chart-box chart-sm"></div>
+    </article>
+    <article class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Atribuição de Performance (12m, p.p.)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Sobre atribuição de performance">i<span class="info-tip-box">Contribuição aproximada de cada ativo (<code>Σ w<sub>i</sub> · r<sub>i,m</sub></code> em p.p.) para o retorno acumulado da carteira ótima nos últimos 12 meses.</span></button>
+        </div>
+        <span class="panel-sub">Principais contribuintes</span>
+      </div>
+      <div id="chart-calc-bt-attrib" class="chart-box chart-sm"></div>
+    </article>
+  </section>
+
   <section class="panel">
     <div class="panel-head">
-      <h2>Resumo Comparativo — Últimos 12 Meses</h2>
+      <h2>Resumo Comparativo Expandido — Últimos 12 Meses</h2>
       <span class="panel-sub" id="calc-bt-summary-sub">Carteira ótima × Equilíbrio × Benchmark</span>
     </div>
     <div id="calc-bt-summary-table" class="table-wrap"></div>
@@ -211,7 +365,7 @@
     </div>
     <div id="calc-bt-monthly-table" class="table-wrap"></div>
     <p class="page-meta" style="margin-top: 12px;">
-      <strong>Nota metodológica:</strong> o backtest é <em>in-sample</em> (os últimos 12 meses também integram a janela histórica usada na otimização TS-MAD), podendo favorecer o portfólio otimizado frente a um teste fora da amostra. Rentabilidade passada não garante retorno futuro. Conteúdo exclusivamente educacional.
+      <strong>Nota metodológica:</strong> o backtest usa os retornos mensais históricos realizados e é <em>in-sample</em> quando os retornos previstos (padrão: últimos 12 meses) ou a matriz de cenários utilizam o mesmo período. Rentabilidade passada não garante retorno futuro. Conteúdo exclusivamente educacional.
     </p>
   </section>
 </div>

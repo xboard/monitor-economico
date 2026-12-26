@@ -339,12 +339,14 @@
    *        mu^T w >= minReturn (opcional)
    *        0 <= w_i <= effCap,  d_s >= 0
    */
-  function solveTargetSemiMAD(retMatrix, probs, targetTau, wMax = 0.35, minReturn = null) {
+  function solveTargetSemiMAD(retMatrix, probs, targetTau, wMax = 0.35, minReturn = null, customMu = null) {
     const nScen = retMatrix.length;
     const nAssets = nScen ? retMatrix[0].length : 0;
     const pSum = sumVec(probs) || 1;
     const pi = probs.map((v) => v / pSum);
-    const mu = vecMat(pi, retMatrix);
+    const mu = (Array.isArray(customMu) && customMu.length === nAssets)
+      ? customMu.slice()
+      : vecMat(pi, retMatrix);
     const effCap = Math.max(wMax, 1.0 / nAssets + 1e-4);
     const tieEps = 1e-4;
 
@@ -545,7 +547,7 @@
    *        sum_i w_i = 1
    *        0 <= w_i <= effCap,  d_s, e_s, s_mad >= 0
    */
-  function solveMaxReturnGivenTsmad(retMatrix, probs, targetTau, maxTsmad, wMax = 1.0) {
+  function solveMaxReturnGivenTsmad(retMatrix, probs, targetTau, maxTsmad, wMax = 1.0, customMu = null) {
     const nScen = retMatrix.length;
     const nAssets = nScen ? retMatrix[0].length : 0;
     if (!nScen || !nAssets) {
@@ -553,7 +555,9 @@
     }
     const pSum = sumVec(probs) || 1;
     const pi = probs.map((v) => v / pSum);
-    const mu = vecMat(pi, retMatrix);
+    const mu = (Array.isArray(customMu) && customMu.length === nAssets)
+      ? customMu.slice()
+      : vecMat(pi, retMatrix);
     const effCap = Math.max(wMax, 1.0 / nAssets + 1e-4);
     const tieEps = 1e-4;
     const capMad = Math.max(0, Number(maxTsmad));
@@ -648,7 +652,7 @@
     const p1Obj = -tab[m][totalP1Cols];
 
     if (!p1.ok || p1Obj > 1e-5) {
-      const minRes = solveTargetSemiMAD(retMatrix, pi, targetTau, effCap, null);
+      const minRes = solveTargetSemiMAD(retMatrix, pi, targetTau, effCap, null, mu);
       return {
         weights: minRes.weights,
         expReturn: minRes.expReturn,

@@ -1,4 +1,4 @@
-/* Calculadora client-side TS-MAD (histórico mensal até 10 anos + backtest 12 meses). */
+/* Calculadora client-side TS-MAD: retornos previstos livres (padrão 12m), análises estruturais, sensibilidade e backtest 12m. */
 (function () {
   const {
     fetchJson,
@@ -6,25 +6,37 @@
     fmtPct,
     createChart,
     themePalette,
+    hexToRgba,
     createInteractiveTable,
   } = window.BRMM;
 
   const ENGINE = window.BRMMPortfolioEngine;
 
+  const CLASS_COLORS = [
+    '#1e3a8a', '#0284c7', '#0d9488', '#15803d', '#65a30d',
+    '#d97706', '#dc2626', '#7c3aed', '#c026d3', '#475569',
+  ];
+
   let calcData = null;
+  let default12mPct = {};
   let state = {
     selected: new Set(),
     useProxy: true,
+    centerScenarios: true,
+    expectedRetPct: {},
     mode: 'min_tsmad', // 'min_tsmad' | 'max_return'
     tauPct: 13.0,
     minRetPct: 13.0,
     maxTsmadPct: 2.0,
     maxTsmadAuto: true,
     wMaxPct: 100,
+    shockTarget: null,
     lastInfeasibleFix: null,
   };
   let lastResult = null;
   let allocTableCtrl = null;
+  let sensTableCtrl = null;
+  let shockTableCtrl = null;
   let btSummaryCtrl = null;
   let btMonthlyCtrl = null;
   let debounceTimer = null;
@@ -46,20 +58,31 @@
   }
 
   function annToMonthlyComp(annDecimal) {
-    const safe = Math.max(-0.95, annDecimal);
-    return Math.pow(1.0 + safe, 1.0 / 12.0) - 1.0;
+    return Math.pow(Math.max(-0.95, annDecimal) + 1.0, 1.0 / 12.0) - 1.0;
   }
 
   function monthlyToAnnComp(mDecimal) {
     return Math.pow(Math.max(0.0001, 1.0 + mDecimal), 12.0) - 1.0;
   }
 
+  function nowMs() {
+    if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  function mean(arr) {
+    if (!arr.length) return 0;
+    let s = 0;
+    for (let i = 0; i < arr.length; i += 1) s += arr[i];
+    return s / arr.length;
+  }
+
   function sampleStd(arr) {
     const n = arr.length;
     if (n < 2) return 0;
-    let mu = 0;
-    for (let i = 0; i < n; i += 1) mu += arr[i];
-    mu /= n;
+    const mu = mean(arr);
     let acc = 0;
     for (let i = 0; i < n; i += 1) {
       const d = arr[i] - mu;
@@ -68,40 +91,71 @@
     return Math.sqrt(acc / (n - 1));
   }
 
-  function computePortfolioMetrics(portMonthly, tauM, rfAnn) {
+  function computeSkewKurt(arr) {
+    const n = arr.length;
+    if (n < 4) return { skew: 0, kurt: 0 };
+    const mu = mean(arr);
+    const sd = sampleStd(arr);
+    if (sd < 1e-10) return { skew: 0, kurt: 0 };
+    let m3 = 0;
+    let m4 = 0;
+    for (let i = 0; i < n; i += 1) {
+      const z = (arr[i] - mu) / sd;
+      m3 += z * z * z;
+      m4 += z * z * z * z;
+    }
+    return { skew: m3 / n, kurt: (m4 / n) - 3.0 };
+  }
+
+  function computeVarCvar95(arr) {
+    if (!arr.length) return { var95Pct: 0, cvar95Pct: 0 };
+    const sorted = arr.slice().sort((a, b) => a - b);
+    const cut = Math.max(1, Math.floor(sorted.length * 0.05));
+    const varVal = sorted[Math.min(cut - 1, sorted.length - 1)];
+    let tailSum = 0;
+    for (let i = 0; i < cut; i += 1) tailSum += sorted[i];
+    return { var95Pct: varVal * 100.0, cvar95Pct: (tailSum / cut) * 100.0 };
+  }
+
+  function computePortfolioMetrics(portMonthly, tauM, rfAnn, customMuM = null) {
     const s = portMonthly.length;
     if (!s) {
       return {
-        expRetM: 0,
-        expRetAnnPct: 0,
-        tsmadM: 0,
-        tsmadAnnPct: 0,
-        volAnnPct: 0,
-        sharpe: 0,
-        probBeatPct: 0,
-        worstMonthPct: 0,
-        bestMonthPct: 0,
+        expRetM: 0, expRetAnnPct: 0, tsmadM: 0, tsmadAnnPct: 0,
+        volAnnPct: 0, sharpe: 0, sortino: 0, probBeatPct: 0,
+        worstMonthPct: 0, bestMonthPct: 0, var95Pct: 0, cvar95Pct: 0,
+        skew: 0, kurt: 0,
       };
     }
     let sumR = 0;
     let sumShort = 0;
+    let sumDownSq = 0;
     let beat = 0;
     let worst = Infinity;
     let best = -Infinity;
     for (let i = 0; i < s; i += 1) {
       const r = portMonthly[i];
       sumR += r;
-      if (r < tauM) sumShort += (tauM - r);
-      else beat += 1;
+      if (r < tauM) {
+        const diff = tauM - r;
+        sumShort += diff;
+        sumDownSq += diff * diff;
+      } else {
+        beat += 1;
+      }
       if (r < worst) worst = r;
       if (r > best) best = r;
     }
-    const muM = sumR / s;
+    const muM = (customMuM !== null && Number.isFinite(customMuM)) ? customMuM : (sumR / s);
     const tsmadM = sumShort / s;
     const expRetAnn = monthlyToAnnComp(muM);
     const tsmadAnn = tsmadM * 12.0;
     const volAnn = sampleStd(portMonthly) * Math.sqrt(12.0);
+    const downDevAnn = Math.sqrt(sumDownSq / s) * Math.sqrt(12.0);
     const sharpe = volAnn > 1e-6 ? (expRetAnn - rfAnn) / volAnn : 0;
+    const sortino = downDevAnn > 1e-6 ? (expRetAnn - rfAnn) / downDevAnn : (expRetAnn >= rfAnn ? 9.99 : 0);
+    const tail = computeVarCvar95(portMonthly);
+    const sk = computeSkewKurt(portMonthly);
     return {
       expRetM: muM,
       expRetAnnPct: expRetAnn * 100.0,
@@ -109,46 +163,86 @@
       tsmadAnnPct: tsmadAnn * 100.0,
       volAnnPct: volAnn * 100.0,
       sharpe,
+      sortino: clamp(sortino, -9.99, 9.99),
       probBeatPct: (beat / s) * 100.0,
       worstMonthPct: worst * 100.0,
       bestMonthPct: best * 100.0,
+      var95Pct: tail.var95Pct,
+      cvar95Pct: tail.cvar95Pct,
+      skew: sk.skew,
+      kurt: sk.kurt,
     };
   }
 
-  function computeSeriesBacktest(monthlyRets) {
-    const n = monthlyRets.length;
-    let equity = 100.0;
-    let peak = 100.0;
-    let maxDd = 0.0;
-    let worst = Infinity;
-    let best = -Infinity;
-    const curve = [];
-    const ddCurve = [];
-    for (let i = 0; i < n; i += 1) {
-      const r = monthlyRets[i];
-      equity *= (1.0 + r);
-      if (equity > peak) peak = equity;
-      const dd = (equity / peak - 1.0) * 100.0;
-      if (dd < maxDd) maxDd = dd;
-      if (r < worst) worst = r;
-      if (r > best) best = r;
-      curve.push(Number(equity.toFixed(2)));
-      ddCurve.push(Number(dd.toFixed(2)));
+  function computeTrailing12mDefaults() {
+    const out = {};
+    const mRetMap = calcData.monthly_returns || {};
+    const allMonths = calcData.months || [];
+    const total = allMonths.length;
+    const startIdx = Math.max(0, total - 12);
+    const selicFallback = Number(calcData.selic_today_pct ?? 13.0);
+
+    (calcData.tickers || []).forEach((tk) => {
+      const series = mRetMap[tk] || [];
+      let eq = 1.0;
+      let count = 0;
+      for (let s = startIdx; s < total; s += 1) {
+        const v = series[s];
+        if (v !== null && v !== undefined && Number.isFinite(Number(v))) {
+          eq *= (1.0 + Number(v));
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        const ann = count === 12 ? (eq - 1.0) : (Math.pow(Math.max(0.01, eq), 12.0 / count) - 1.0);
+        out[tk] = Number((clamp(ann * 100.0, -50, 150)).toFixed(2));
+      } else {
+        out[tk] = Number(selicFallback.toFixed(2));
+      }
+    });
+    return out;
+  }
+
+  function computeCovAndCorr(rawRetMatrix) {
+    const s = rawRetMatrix.length;
+    const n = s ? rawRetMatrix[0].length : 0;
+    const mu = new Array(n).fill(0);
+    for (let j = 0; j < n; j += 1) {
+      let acc = 0;
+      for (let i = 0; i < s; i += 1) acc += rawRetMatrix[i][j];
+      mu[j] = acc / Math.max(1, s);
     }
-    const cumPct = (equity / 100.0 - 1.0) * 100.0;
-    const volAnnPct = sampleStd(monthlyRets) * Math.sqrt(12.0) * 100.0;
-    return {
-      curve,
-      ddCurve,
-      cumPct,
-      maxDdPct: maxDd,
-      volAnnPct,
-      worstPct: n ? worst * 100.0 : 0,
-      bestPct: n ? best * 100.0 : 0,
-    };
+    const cov = Array.from({ length: n }, () => new Array(n).fill(0));
+    const denom = Math.max(1, s - 1);
+    for (let a = 0; a < n; a += 1) {
+      for (let b = a; b < n; b += 1) {
+        let acc = 0;
+        for (let i = 0; i < s; i += 1) {
+          acc += (rawRetMatrix[i][a] - mu[a]) * (rawRetMatrix[i][b] - mu[b]);
+        }
+        const val = (acc / denom) * 12.0; // anualizada
+        cov[a][b] = val;
+        cov[b][a] = val;
+      }
+    }
+    const corr = Array.from({ length: n }, (_, a) =>
+      Array.from({ length: n }, (__, b) => {
+        if (a === b) return 1.0;
+        const d = Math.sqrt(Math.max(1e-12, cov[a][a] * cov[b][b]));
+        return clamp(cov[a][b] / d, -1.0, 1.0);
+      })
+    );
+    return { cov, corr, muHistM: mu };
   }
 
-  function buildCommonSample(selectedTickers, useProxy) {
+  function buildActiveMatrix(rawRetMatrix, muHistM, muUserM, center) {
+    if (!center) return rawRetMatrix;
+    return rawRetMatrix.map((row) =>
+      row.map((val, j) => val - muHistM[j] + muUserM[j])
+    );
+  }
+
+  function computeCommonSample(selectedTickers, useProxy) {
     const allMonths = calcData.months || [];
     const mRetMap = calcData.monthly_returns || {};
     const maskMap = calcData.is_real_mask || {};
@@ -165,18 +259,14 @@
           ok = false;
           break;
         }
-        if (!useProxy) {
-          const mask = maskMap[tk] || '';
-          if (mask[s] !== '1') {
-            ok = false;
-            break;
-          }
+        if (!useProxy && (maskMap[tk] || '')[s] !== '1') {
+          ok = false;
+          break;
         }
       }
       if (ok) commonIdx.push(s);
     }
 
-    // Garante no máximo os últimos 120 meses (10 anos)
     const idxSlice = commonIdx.length > 120 ? commonIdx.slice(commonIdx.length - 120) : commonIdx;
     const months = idxSlice.map((s) => allMonths[s]);
     const retMatrix = idxSlice.map((s) =>
@@ -187,7 +277,6 @@
       return bv !== null && bv !== undefined && Number.isFinite(Number(bv)) ? Number(bv) : benchFallbackM;
     });
 
-    // Contagem de meses reais vs proxy dentro da janela comum selecionada
     let proxyCells = 0;
     selectedTickers.forEach((tk) => {
       const mask = maskMap[tk] || '';
@@ -220,23 +309,108 @@
     });
   }
 
-  function nowMs() {
-    if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-      return performance.now();
+  function dot(a, b) {
+    let s = 0;
+    for (let i = 0; i < a.length; i += 1) s += a[i] * b[i];
+    return s;
+  }
+
+  function aggregateByClass(tickers, weights, assetsByTk) {
+    const map = {};
+    tickers.forEach((tk, j) => {
+      const cls = (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros';
+      map[cls] = (map[cls] || 0) + weights[j] * 100.0;
+    });
+    return map;
+  }
+
+  function computeSeriesBacktest(monthlyRets, benchRets, eqRets, rfAnn) {
+    const n = monthlyRets.length;
+    let equity = 100.0;
+    let peak = 100.0;
+    let maxDd = 0.0;
+    let worst = Infinity;
+    let best = -Infinity;
+    let hits = 0;
+    let sumDownSq = 0;
+    const curve = [];
+    const ddCurve = [];
+    const excessSeries = [];
+    const excessCum = [];
+    let benchEq = 100.0;
+
+    for (let i = 0; i < n; i += 1) {
+      const r = monthlyRets[i];
+      const b = benchRets ? benchRets[i] : 0;
+      equity *= (1.0 + r);
+      benchEq *= (1.0 + b);
+      if (equity > peak) peak = equity;
+      const dd = (equity / peak - 1.0) * 100.0;
+      if (dd < maxDd) maxDd = dd;
+      if (r < worst) worst = r;
+      if (r > best) best = r;
+      if (r >= b - 1e-9) hits += 1;
+      if (r < b) {
+        const d = b - r;
+        sumDownSq += d * d;
+      }
+      curve.push(Number(equity.toFixed(2)));
+      ddCurve.push(Number(dd.toFixed(2)));
+      excessSeries.push(Number(((r - b) * 100.0).toFixed(2)));
+      excessCum.push(Number((equity - benchEq).toFixed(2)));
     }
-    return Date.now();
+    const cumPct = (equity / 100.0 - 1.0) * 100.0;
+    const benchCumPct = (benchEq / 100.0 - 1.0) * 100.0;
+    const volAnnPct = sampleStd(monthlyRets) * Math.sqrt(12.0) * 100.0;
+    const downAnn = n ? Math.sqrt(sumDownSq / n) * Math.sqrt(12.0) * 100.0 : 0;
+    const sortino = downAnn > 0.05 ? (cumPct - rfAnn * 100.0) / downAnn : (cumPct >= rfAnn * 100.0 ? 9.99 : 0);
+    const calmar = Math.abs(maxDd) > 0.05 ? cumPct / Math.abs(maxDd) : null;
+
+    const exDiffs = benchRets ? monthlyRets.map((r, i) => r - benchRets[i]) : [];
+    const teAnnPct = exDiffs.length > 1 ? sampleStd(exDiffs) * Math.sqrt(12.0) * 100.0 : 0;
+    const ir = teAnnPct > 0.05 ? (cumPct - benchCumPct) / teAnnPct : 0;
+
+    let beta = 1.0;
+    if (eqRets && eqRets.length === n && n > 2) {
+      const mP = mean(monthlyRets);
+      const mE = mean(eqRets);
+      let num = 0;
+      let den = 0;
+      for (let i = 0; i < n; i += 1) {
+        num += (monthlyRets[i] - mP) * (eqRets[i] - mE);
+        den += (eqRets[i] - mE) * (eqRets[i] - mE);
+      }
+      beta = den > 1e-10 ? num / den : 1.0;
+    }
+
+    return {
+      curve,
+      ddCurve,
+      excessSeries,
+      excessCum,
+      cumPct,
+      maxDdPct: maxDd,
+      volAnnPct,
+      worstPct: n ? worst * 100.0 : 0,
+      bestPct: n ? best * 100.0 : 0,
+      hitRatePct: n ? (hits / n) * 100.0 : 0,
+      sortino: clamp(sortino, -9.99, 9.99),
+      calmar,
+      teAnnPct,
+      ir,
+      beta,
+    };
   }
 
   function minCapForCount(k) {
-    if (k <= 0) return 100;
-    return Math.ceil(100 / k);
+    return k <= 0 ? 100 : Math.ceil(100 / k);
   }
 
   function renderAssetChecklist() {
     const grid = document.getElementById('calc-asset-grid');
     if (!grid || !calcData) return;
     const sources = calcData.asset_sources || {};
-    const html = (calcData.assets || []).map((a) => {
+    grid.innerHTML = (calcData.assets || []).map((a) => {
       const checked = state.selected.has(a.ticker);
       const src = sources[a.ticker] || {};
       const realM = Number(src.real_months || 0);
@@ -250,7 +424,7 @@
         badgeText = `${realM}m+px`;
         badgeCls = 'calc-badge is-proxy';
       }
-      const titleTip = `${a.label_pt} · Equilíbrio: ${fmtPct(a.mkt_weight_pct, 2)} · Fonte: ${src.source || a.proxy_note || '—'}`;
+      const titleTip = `${a.label_pt} · Equilíbrio: ${fmtPct(a.mkt_weight_pct, 2)} · Ret. 12m: ${fmtSignedPct(default12mPct[a.ticker])} · Fonte: ${src.source || a.proxy_note || '—'}`;
       return `
         <label class="calc-asset-item ${checked ? 'is-selected' : ''}" data-ticker="${a.ticker}" title="${titleTip}">
           <input type="checkbox" class="calc-asset-cb" value="${a.ticker}" ${checked ? 'checked' : ''} />
@@ -263,7 +437,6 @@
           </div>
         </label>`;
     }).join('');
-    grid.innerHTML = html;
 
     grid.querySelectorAll('.calc-asset-cb').forEach((cb) => {
       cb.addEventListener('change', (ev) => {
@@ -277,10 +450,81 @@
           if (card) card.classList.remove('is-selected');
         }
         syncWMaxBounds();
+        renderExpectedRetInputs();
         scheduleCompute(40);
       });
     });
     updateSelectedCountLabel();
+  }
+
+  function renderExpectedRetInputs() {
+    const grid = document.getElementById('calc-ret-inputs-grid');
+    if (!grid || !calcData) return;
+    const assetsByTk = Object.fromEntries((calcData.assets || []).map((a) => [a.ticker, a]));
+    const ordered = (calcData.tickers || []).filter((tk) => state.selected.has(tk));
+
+    if (!ordered.length) {
+      grid.innerHTML = '<p class="page-meta">Selecione ao menos um ativo na seção 1.</p>';
+      updateCustomRetBadge(ordered);
+      return;
+    }
+
+    grid.innerHTML = ordered.map((tk) => {
+      const a = assetsByTk[tk] || {};
+      const ref12 = Number(default12mPct[tk] ?? 0);
+      const val = Number(state.expectedRetPct[tk] ?? ref12);
+      const diff = val - ref12;
+      const isCustom = Math.abs(diff) >= 0.05;
+      return `
+        <div class="calc-ret-card ${isCustom ? 'is-custom' : ''}" data-ret-card="${tk}">
+          <div class="calc-ret-head">
+            <strong class="calc-ret-tk">${tk}</strong>
+            <span class="calc-ret-delta">${isCustom ? fmtSignedPp(diff, 1) : '12m'}</span>
+          </div>
+          <span class="calc-ret-ref" title="${a.label_pt || tk}">${a.asset_class || '—'} · 12m: ${fmtSignedPct(ref12, 1)}</span>
+          <div class="calc-ret-input-wrap">
+            <input type="number" class="input calc-ret-input" data-ret-tk="${tk}" min="-60" max="150" step="0.25" value="${val.toFixed(2)}" aria-label="Retorno previsto anual de ${tk} (%)" />
+            <span class="pf-num-unit">%</span>
+          </div>
+        </div>`;
+    }).join('');
+
+    grid.querySelectorAll('.calc-ret-input').forEach((inp) => {
+      inp.addEventListener('input', (ev) => {
+        const tk = ev.target.getAttribute('data-ret-tk');
+        const parsed = Number(ev.target.value);
+        if (!tk || !Number.isFinite(parsed)) return;
+        state.expectedRetPct[tk] = clamp(parsed, -60, 150);
+        updateCustomRetBadge(ordered);
+        scheduleCompute(180);
+      });
+      inp.addEventListener('change', (ev) => {
+        const tk = ev.target.getAttribute('data-ret-tk');
+        if (!tk) return;
+        const parsed = Number(ev.target.value);
+        const safe = Number.isFinite(parsed) ? clamp(parsed, -60, 150) : Number(default12mPct[tk] ?? 0);
+        state.expectedRetPct[tk] = Number(safe.toFixed(2));
+        ev.target.value = state.expectedRetPct[tk].toFixed(2);
+        renderExpectedRetInputs();
+        computeAndRender();
+      });
+    });
+
+    updateCustomRetBadge(ordered);
+  }
+
+  function updateCustomRetBadge(orderedTickers) {
+    const badge = document.getElementById('calc-custom-ret-count');
+    if (!badge) return;
+    let customCount = 0;
+    orderedTickers.forEach((tk) => {
+      const ref12 = Number(default12mPct[tk] ?? 0);
+      const val = Number(state.expectedRetPct[tk] ?? ref12);
+      if (Math.abs(val - ref12) >= 0.05) customCount += 1;
+    });
+    badge.textContent = customCount > 0
+      ? `${customCount} de ${orderedTickers.length} editado(s) manualmente`
+      : 'Padrão (últimos 12m)';
   }
 
   function updateSelectedCountLabel() {
@@ -340,9 +584,29 @@
 
   function scheduleCompute(delay = 80) {
     if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      computeAndRender();
-    }, delay);
+    debounceTimer = setTimeout(() => { computeAndRender(); }, delay);
+  }
+
+  function populateShockOptions(orderedTickers, assetsByTk, optWeights) {
+    const sel = document.getElementById('calc-shock-target');
+    if (!sel) return;
+    const classes = Array.from(new Set(orderedTickers.map((tk) => (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros')));
+    const opts = [];
+    classes.forEach((cls) => opts.push({ value: `class:${cls}`, label: `Classe: ${cls}` }));
+    orderedTickers.forEach((tk) => opts.push({ value: `asset:${tk}`, label: `Ativo: ${tk}` }));
+
+    const validValues = new Set(opts.map((o) => o.value));
+    if (!state.shockTarget || !validValues.has(state.shockTarget)) {
+      let bestIdx = 0;
+      for (let i = 1; i < optWeights.length; i += 1) {
+        if (optWeights[i] > optWeights[bestIdx]) bestIdx = i;
+      }
+      state.shockTarget = `asset:${orderedTickers[bestIdx]}`;
+    }
+
+    sel.innerHTML = opts.map((o) =>
+      `<option value="${o.value}"${o.value === state.shockTarget ? ' selected' : ''}>${o.label}</option>`
+    ).join('');
   }
 
   function computeAndRender() {
@@ -358,7 +622,7 @@
       return;
     }
 
-    const sample = buildCommonSample(orderedTickers, state.useProxy);
+    const sample = computeCommonSample(orderedTickers, state.useProxy);
     const sCount = sample.months.length;
     if (sCount < 3) {
       const hint = !state.useProxy
@@ -371,27 +635,31 @@
 
     const startM = sample.months[0];
     const endM = sample.months[sCount - 1];
-    const proxyNote = sample.proxyUsedCount > 0 ? ` · ${fmtNum((sample.proxyUsedCount / sample.totalCells) * 100, 1)}% células c/ proxy` : ' · 100% real';
-    if (winEl) {
-      winEl.textContent = `Janela: ${startM} a ${endM} (${sCount} meses${proxyNote})`;
-    }
+    const proxyNote = sample.proxyUsedCount > 0
+      ? ` · ${fmtNum((sample.proxyUsedCount / sample.totalCells) * 100, 1)}% células c/ proxy`
+      : ' · 100% real';
+    if (winEl) winEl.textContent = `Janela: ${startM} a ${endM} (${sCount} meses${proxyNote})`;
 
     const t0 = nowMs();
     const probs = new Array(sCount).fill(1.0 / sCount);
     const rfAnn = Number(calcData.selic_today_pct ?? 13.0) / 100.0;
     const tauM = annToMonthlyComp(state.tauPct / 100.0);
     const wMaxDec = clamp(state.wMaxPct / 100.0, 1.0 / orderedTickers.length + 1e-4, 1.0);
+    const assetsByTk = Object.fromEntries((calcData.assets || []).map((a) => [a.ticker, a]));
 
-    // Equilíbrio de mercado renormalizado nos ativos selecionados
+    const { cov, corr, muHistM } = computeCovAndCorr(sample.retMatrix);
+    const muUserM = orderedTickers.map((tk) => annToMonthlyComp(Number(state.expectedRetPct[tk] ?? default12mPct[tk] ?? 0) / 100.0));
+    const activeMatrix = buildActiveMatrix(sample.retMatrix, muHistM, muUserM, state.centerScenarios);
+
     const wMkt = normalizedEquilibriumWeights(orderedTickers);
-    const mktMonthly = portfolioMonthlySeries(sample.retMatrix, wMkt);
-    const mktStats = computePortfolioMetrics(mktMonthly, tauM, rfAnn);
+    const mktActive = portfolioMonthlySeries(activeMatrix, wMkt);
+    const mktMuM = dot(wMkt, muUserM);
+    const mktStats = computePortfolioMetrics(mktActive, tauM, rfAnn, mktMuM);
 
     if (eqRefEl) {
       eqRefEl.textContent = `Equilíbrio (${orderedTickers.length} ativos): E[R] ${fmtPct(mktStats.expRetAnnPct)} a.a. · TS-MAD ${fmtPct(mktStats.tsmadAnnPct)} a.a.`;
     }
 
-    // Se usuário está em modo automático para T_max, mantém sincronizado ao TS-MAD de equilíbrio
     if (state.maxTsmadAuto) {
       state.maxTsmadPct = Number(mktStats.tsmadAnnPct.toFixed(2));
       const tInp = document.getElementById('calc-max-tsmad-input');
@@ -407,30 +675,22 @@
 
     if (orderedTickers.length === 1) {
       optWeights = [1.0];
-      if (state.mode === 'min_tsmad') {
-        const onlyAnn = monthlyToAnnComp(sample.retMatrix.reduce((a, r) => a + r[0], 0) / sCount) * 100.0;
-        if (onlyAnn < state.minRetPct - 0.05) {
-          alertMsg = `Com apenas ${orderedTickers[0]}, o retorno histórico é ${fmtPct(onlyAnn)} a.a., abaixo do mínimo pedido (${fmtPct(state.minRetPct)} a.a.).`;
-        }
-      } else if (mktStats.tsmadAnnPct > state.maxTsmadPct + 0.05) {
-        alertMsg = `Com apenas ${orderedTickers[0]}, o TS-MAD histórico é ${fmtPct(mktStats.tsmadAnnPct)} a.a., acima do teto pedido (${fmtPct(state.maxTsmadPct)} a.a.).`;
+      const onlyAnn = monthlyToAnnComp(muUserM[0]) * 100.0;
+      if (state.mode === 'min_tsmad' && onlyAnn < state.minRetPct - 0.05) {
+        alertMsg = `Com apenas ${orderedTickers[0]}, o retorno previsto é ${fmtPct(onlyAnn)} a.a., abaixo do mínimo pedido (${fmtPct(state.minRetPct)} a.a.).`;
+      } else if (state.mode === 'max_return' && mktStats.tsmadAnnPct > state.maxTsmadPct + 0.05) {
+        alertMsg = `Com apenas ${orderedTickers[0]}, o TS-MAD é ${fmtPct(mktStats.tsmadAnnPct)} a.a., acima do teto pedido (${fmtPct(state.maxTsmadPct)} a.a.).`;
       }
     } else if (state.mode === 'min_tsmad') {
       const rMinM = annToMonthlyComp(state.minRetPct / 100.0);
-      const muVec = orderedTickers.map((_, j) => {
-        let acc = 0;
-        for (let s = 0; s < sCount; s += 1) acc += sample.retMatrix[s][j];
-        return acc / sCount;
-      });
-      const maxFeasM = ENGINE.maxFeasibleReturn(muVec, wMaxDec);
+      const maxFeasM = ENGINE.maxFeasibleReturn(muUserM, wMaxDec);
       const maxFeasAnnPct = monthlyToAnnComp(maxFeasM) * 100.0;
-
       if (rMinM > maxFeasM + 1e-6) {
-        const resFb = ENGINE.solveTargetSemiMAD(sample.retMatrix, probs, tauM, wMaxDec, maxFeasM - 1e-7);
+        const resFb = ENGINE.solveTargetSemiMAD(activeMatrix, probs, tauM, wMaxDec, maxFeasM - 1e-7, muUserM);
         optWeights = resFb.weights;
         optOk = false;
         const safeAnn = Math.floor(maxFeasAnnPct * 10) / 10;
-        alertMsg = `Retorno mínimo desejado (${fmtPct(state.minRetPct)} a.a.) excede o máximo factível (${fmtPct(maxFeasAnnPct)} a.a.) com os ativos e teto w_max = ${state.wMaxPct}%. Exibindo a carteira de maior retorno factível.`;
+        alertMsg = `Retorno mínimo desejado (${fmtPct(state.minRetPct)} a.a.) excede o máximo factível (${fmtPct(maxFeasAnnPct)} a.a.) com os retornos previstos e teto w_max = ${state.wMaxPct}%. Exibindo a carteira de maior retorno factível.`;
         fixAction = {
           label: `Ajustar para ${fmtPct(safeAnn, 1)}`,
           apply: () => {
@@ -443,7 +703,7 @@
           },
         };
       } else {
-        const res = ENGINE.solveTargetSemiMAD(sample.retMatrix, probs, tauM, wMaxDec, rMinM);
+        const res = ENGINE.solveTargetSemiMAD(activeMatrix, probs, tauM, wMaxDec, rMinM, muUserM);
         optWeights = res.weights;
         optOk = res.ok;
         if (!res.ok) {
@@ -452,7 +712,7 @@
       }
     } else {
       const capTsmadM = Math.max(0, state.maxTsmadPct / 100.0) / 12.0;
-      const minRes = ENGINE.solveTargetSemiMAD(sample.retMatrix, probs, tauM, wMaxDec, null);
+      const minRes = ENGINE.solveTargetSemiMAD(activeMatrix, probs, tauM, wMaxDec, null, muUserM);
       if (capTsmadM < minRes.tsmad - 1e-6) {
         optWeights = minRes.weights;
         optOk = false;
@@ -472,7 +732,7 @@
           },
         };
       } else {
-        const res = ENGINE.solveMaxReturnGivenTsmad(sample.retMatrix, probs, tauM, capTsmadM, wMaxDec);
+        const res = ENGINE.solveMaxReturnGivenTsmad(activeMatrix, probs, tauM, capTsmadM, wMaxDec, muUserM);
         optWeights = res.weights;
         optOk = res.ok;
         if (!res.ok && res.reason === 'infeasible') {
@@ -499,25 +759,35 @@
 
     setAlert(alertMsg, fixAction);
 
-    const optMonthly = portfolioMonthlySeries(sample.retMatrix, optWeights);
-    const optStats = computePortfolioMetrics(optMonthly, tauM, rfAnn);
-    const elapsedMs = nowMs() - t0;
+    const optActive = portfolioMonthlySeries(activeMatrix, optWeights);
+    const optMuM = dot(optWeights, muUserM);
+    const optStats = computePortfolioMetrics(optActive, tauM, rfAnn, optMuM);
 
-    if (statusEl) {
-      const modeLbl = state.mode === 'min_tsmad' ? 'Min TS-MAD' : 'Max Retorno';
-      statusEl.textContent = `JS puro (${modeLbl}) · ${orderedTickers.length} ativos × ${sCount} meses · ${fmtNum(elapsedMs, 1)} ms${optOk ? '' : ' · aviso'}`;
-    }
+    // Diversificação e custo ponderado
+    const hhi = optWeights.reduce((acc, w) => acc + w * w, 0);
+    const nEff = hhi > 1e-8 ? 1.0 / hhi : 0;
+    const sortedW = optWeights.slice().sort((a, b) => b - a);
+    const top3Pct = sortedW.slice(0, 3).reduce((a, b) => a + b, 0) * 100.0;
+    const activeAssetsCount = optWeights.filter((w) => w > 0.0005).length;
+    const weightedFeePct = orderedTickers.reduce((acc, tk, j) =>
+      acc + optWeights[j] * Number((assetsByTk[tk] && assetsByTk[tk].annual_fee_pct) ?? 0), 0);
 
-    // Estatísticas individuais por ativo
-    const assetsByTk = Object.fromEntries((calcData.assets || []).map((a) => [a.ticker, a]));
+    // Decomposição de risco (Euler vol share) e retorno
+    const covW = cov.map((row) => dot(row, optWeights));
+    const portVar = Math.max(1e-10, dot(optWeights, covW));
+    const retContribsRaw = orderedTickers.map((_, j) => optWeights[j] * (monthlyToAnnComp(muUserM[j]) * 100.0));
+    const totalRetContrib = retContribsRaw.reduce((a, b) => a + b, 0);
+
     const sources = calcData.asset_sources || {};
     const allocRows = orderedTickers.map((tk, j) => {
-      const colR = sample.retMatrix.map((row) => row[j]);
-      const st = computePortfolioMetrics(colR, tauM, rfAnn);
+      const colActive = activeMatrix.map((row) => row[j]);
+      const st = computePortfolioMetrics(colActive, tauM, rfAnn, muUserM[j]);
       const metaA = assetsByTk[tk] || {};
       const src = sources[tk] || {};
       const wOptPct = optWeights[j] * 100.0;
       const wEqPct = wMkt[j] * 100.0;
+      const volSharePct = ((optWeights[j] * covW[j]) / portVar) * 100.0;
+      const retSharePct = Math.abs(totalRetContrib) > 0.05 ? (retContribsRaw[j] / totalRetContrib) * 100.0 : 0;
       return {
         ticker: tk,
         label_pt: metaA.label_pt || tk,
@@ -526,25 +796,49 @@
         mkt_pct: Number(wEqPct.toFixed(2)),
         delta_pp: Number((wOptPct - wEqPct).toFixed(2)),
         exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        ret_12m_pct: Number((default12mPct[tk] ?? 0).toFixed(2)),
         tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
         vol_pct: Number(st.volAnnPct.toFixed(2)),
-        sharpe: Number(st.sharpe.toFixed(2)),
+        ret_contrib_pp: Number(retContribsRaw[j].toFixed(2)),
+        ret_share_pct: Number(retSharePct.toFixed(1)),
+        vol_share_pct: Number(volSharePct.toFixed(1)),
         real_months: Number(src.real_months || 0),
         source: src.source || '—',
       };
     }).sort((a, b) => b.opt_pct - a.opt_pct || b.mkt_pct - a.mkt_pct);
 
-    // Backtest dos últimos min(12, sCount) meses
+    // Fronteira eficiente + Sensibilidade (7 pontos)
+    const frontierRes = computeFrontierAndSensitivity(
+      orderedTickers, activeMatrix, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov
+    );
+
+    populateShockOptions(orderedTickers, assetsByTk, optWeights);
+    const shockRes = computeShockAnalysis(
+      orderedTickers, sample.retMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk
+    );
+
+    // Backtest 12m (SEMPRE usando retornos históricos REAIS sem shift)
+    const optRealMonthly = portfolioMonthlySeries(sample.retMatrix, optWeights);
+    const mktRealMonthly = portfolioMonthlySeries(sample.retMatrix, wMkt);
     const btLen = Math.min(12, sCount);
     const btStart = sCount - btLen;
     const btMonths = sample.months.slice(btStart);
-    const btOptR = optMonthly.slice(btStart);
-    const btMktR = mktMonthly.slice(btStart);
+    const btOptR = optRealMonthly.slice(btStart);
+    const btMktR = mktRealMonthly.slice(btStart);
     const btBenchR = sample.benchMonthly.slice(btStart);
 
-    const btOpt = computeSeriesBacktest(btOptR);
-    const btMkt = computeSeriesBacktest(btMktR);
-    const btBench = computeSeriesBacktest(btBenchR);
+    const btOpt = computeSeriesBacktest(btOptR, btBenchR, btMktR, rfAnn);
+    const btMkt = computeSeriesBacktest(btMktR, btBenchR, btMktR, rfAnn);
+    const btBench = computeSeriesBacktest(btBenchR, btBenchR, btMktR, rfAnn);
+
+    const btAttrib = orderedTickers.map((tk, j) => {
+      let sum = 0;
+      for (let m = btStart; m < sCount; m += 1) {
+        sum += optWeights[j] * sample.retMatrix[m][j];
+      }
+      return { ticker: tk, opt_pct: optWeights[j] * 100.0, contrib_pp: Number((sum * 100.0).toFixed(2)) };
+    }).filter((a) => a.opt_pct > 0.05 || Math.abs(a.contrib_pp) > 0.01)
+      .sort((a, b) => b.contrib_pp - a.contrib_pp);
 
     const btMonthlyRows = btMonths.map((m, i) => {
       const rO = btOptR[i] * 100.0;
@@ -562,72 +856,251 @@
       };
     });
 
+    const elapsedMs = nowMs() - t0;
+    if (statusEl) {
+      const modeLbl = state.mode === 'min_tsmad' ? 'Min TS-MAD' : 'Max Retorno';
+      statusEl.textContent = `JS puro (${modeLbl}) · ${orderedTickers.length} ativos × ${sCount} meses · ${fmtNum(elapsedMs, 1)} ms${optOk ? '' : ' · aviso'}`;
+    }
+
     lastResult = {
       orderedTickers,
+      assetsByTk,
       sample,
+      activeMatrix,
+      muUserM,
+      tauM,
+      cov,
+      corr,
+      optWeights,
+      wMkt,
+      optActive,
       optStats,
       mktStats,
+      diagnostics: { nEff, hhi, top3Pct, activeAssetsCount, weightedFeePct },
       allocRows,
+      classOpt: aggregateByClass(orderedTickers, optWeights, assetsByTk),
+      classMkt: aggregateByClass(orderedTickers, wMkt, assetsByTk),
+      frontierRes,
+      shockRes,
       btLen,
       btMonths,
       btOpt,
       btMkt,
       btBench,
+      btAttrib,
       btMonthlyRows,
       benchLabel: calcData.benchmark_label || 'CDI/SELIC',
     };
 
     renderKPIs(lastResult);
     renderAllocChart(lastResult);
+    renderClassChart(lastResult);
     renderAllocTable(lastResult);
+    renderFrontierChart(lastResult);
+    renderContribChart(lastResult);
+    renderHistChart(lastResult);
+    renderCorrChart(lastResult);
+    renderSensitivity(lastResult);
+    renderShock(lastResult);
     renderBacktest(lastResult);
+  }
+
+  function computeFrontierAndSensitivity(tickers, activeMatrix, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk, cov) {
+    if (tickers.length < 2) {
+      const m = portfolioMonthlySeries(activeMatrix, [1]);
+      const st = computePortfolioMetrics(m, tauM, rfAnn, muUserM[0]);
+      const pt = {
+        paramLabel: 'Único',
+        exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
+        vol_pct: Number(st.volAnnPct.toFixed(2)),
+        sharpe: Number(st.sharpe.toFixed(2)),
+        prob_beat_pct: Number(st.probBeatPct.toFixed(1)),
+        top_asset: tickers[0],
+        classWeights: aggregateByClass(tickers, [1], assetsByTk),
+      };
+      return { frontierPts: [pt], sweepRows: [pt], classes: Array.from(new Set(tickers.map((tk) => (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros'))) };
+    }
+
+    const minRes = ENGINE.solveTargetSemiMAD(activeMatrix, probs, tauM, wMaxDec, null, muUserM);
+    const rLow = minRes.expReturn;
+    const rMax = ENGINE.maxFeasibleReturn(muUserM, wMaxDec);
+    const classes = Array.from(new Set(tickers.map((tk) => (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros')));
+
+    // Fronteira eficiente (11 pontos para velocidade instantânea no navegador)
+    const nFront = 11;
+    const frontierPts = [];
+    const evalWeights = (w, label) => {
+      const pR = portfolioMonthlySeries(activeMatrix, w);
+      const st = computePortfolioMetrics(pR, tauM, rfAnn, dot(w, muUserM));
+      const cW = aggregateByClass(tickers, w, assetsByTk);
+      let topIdx = 0;
+      for (let i = 1; i < w.length; i += 1) if (w[i] > w[topIdx]) topIdx = i;
+      const volC = Math.sqrt(Math.max(1e-10, dot(w, cov.map((r) => dot(r, w))))) * 100.0;
+      return {
+        paramLabel: label,
+        exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
+        vol_pct: Number(volC.toFixed(2)),
+        sharpe: Number(st.sharpe.toFixed(2)),
+        prob_beat_pct: Number(st.probBeatPct.toFixed(1)),
+        top_asset: `${tickers[topIdx]} (${fmtNum(w[topIdx] * 100, 0)}%)`,
+        classWeights: cW,
+      };
+    };
+
+    frontierPts.push(evalWeights(minRes.weights, `${fmtNum(monthlyToAnnComp(rLow) * 100, 1)}%`));
+    if (rMax > rLow + 1e-5) {
+      for (let k = 1; k < nFront; k += 1) {
+        const rReq = rLow + (k / (nFront - 1)) * (rMax - rLow) - (k === nFront - 1 ? 1e-7 : 0);
+        const res = ENGINE.solveTargetSemiMAD(activeMatrix, probs, tauM, wMaxDec, rReq, muUserM);
+        frontierPts.push(evalWeights(res.weights, `${fmtNum(monthlyToAnnComp(rReq) * 100, 1)}%`));
+      }
+    }
+
+    // Varredura de sensibilidade (7 pontos) dependendo do modo selecionado
+    let sweepRows = [];
+    if (state.mode === 'min_tsmad') {
+      if (rMax > rLow + 1e-5) {
+        const idxs = [0, 1, 3, 5, 7, 9, nFront - 1];
+        sweepRows = idxs.map((i) => frontierPts[Math.min(i, frontierPts.length - 1)]);
+      } else {
+        sweepRows = [frontierPts[0]];
+      }
+    } else {
+      const minMad = minRes.tsmad;
+      const maxMad = Math.max(minMad + 1e-4, frontierPts[frontierPts.length - 1].tsmad_pct / 1200.0);
+      for (let k = 0; k < 7; k += 1) {
+        const capM = minMad + (k / 6) * (maxMad - minMad);
+        const res = ENGINE.solveMaxReturnGivenTsmad(activeMatrix, probs, tauM, capM, wMaxDec, muUserM);
+        sweepRows.push(evalWeights(res.weights, `${fmtNum(capM * 1200, 2)}%`));
+      }
+    }
+
+    return { frontierPts, sweepRows, classes };
+  }
+
+  function computeShockAnalysis(tickers, rawRetMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk) {
+    const target = state.shockTarget || `asset:${tickers[0]}`;
+    const isClass = target.startsWith('class:');
+    const targetKey = target.split(':').slice(1).join(':');
+    const targetIndices = [];
+    tickers.forEach((tk, j) => {
+      const cls = (assetsByTk[tk] && assetsByTk[tk].asset_class) || 'Outros';
+      if ((isClass && cls === targetKey) || (!isClass && tk === targetKey)) {
+        targetIndices.push(j);
+      }
+    });
+    if (!targetIndices.length) return { targetLabel: targetKey, rows: [] };
+
+    const shocksPp = [-4, -2, 0, 2, 4];
+    const rows = shocksPp.map((dPp) => {
+      const muSh = muUserM.slice();
+      targetIndices.forEach((j) => {
+        const baseAnn = monthlyToAnnComp(muUserM[j]);
+        muSh[j] = annToMonthlyComp(baseAnn + dPp / 100.0);
+      });
+      const matSh = buildActiveMatrix(rawRetMatrix, muHistM, muSh, state.centerScenarios);
+      let w;
+      let feasible = true;
+      if (tickers.length === 1) {
+        w = [1.0];
+      } else if (state.mode === 'min_tsmad') {
+        const rMinM = annToMonthlyComp(state.minRetPct / 100.0);
+        const maxM = ENGINE.maxFeasibleReturn(muSh, wMaxDec);
+        if (rMinM > maxM + 1e-6) {
+          w = ENGINE.solveTargetSemiMAD(matSh, probs, tauM, wMaxDec, maxM - 1e-7, muSh).weights;
+          feasible = false;
+        } else {
+          w = ENGINE.solveTargetSemiMAD(matSh, probs, tauM, wMaxDec, rMinM, muSh).weights;
+        }
+      } else {
+        const capM = Math.max(0, state.maxTsmadPct / 100.0) / 12.0;
+        const minRes = ENGINE.solveTargetSemiMAD(matSh, probs, tauM, wMaxDec, null, muSh);
+        if (capM < minRes.tsmad - 1e-6) {
+          w = minRes.weights;
+          feasible = false;
+        } else {
+          w = ENGINE.solveMaxReturnGivenTsmad(matSh, probs, tauM, capM, wMaxDec, muSh).weights;
+        }
+      }
+      const pR = portfolioMonthlySeries(matSh, w);
+      const st = computePortfolioMetrics(pR, tauM, rfAnn, dot(w, muSh));
+      const targetWeightPct = targetIndices.reduce((acc, j) => acc + w[j] * 100.0, 0);
+      return {
+        shock_label: dPp === 0 ? 'Base (0 p.p.)' : `${dPp > 0 ? '+' : ''}${dPp} p.p.`,
+        shock_pp: dPp,
+        target_weight_pct: Number(targetWeightPct.toFixed(2)),
+        exp_ret_pct: Number(st.expRetAnnPct.toFixed(2)),
+        tsmad_pct: Number(st.tsmadAnnPct.toFixed(2)),
+        vol_pct: Number(st.volAnnPct.toFixed(2)),
+        sharpe: Number(st.sharpe.toFixed(2)),
+        feasible: feasible ? 'OK' : 'Limite',
+      };
+    });
+
+    return { targetLabel: isClass ? `Classe ${targetKey}` : targetKey, rows };
   }
 
   function renderKPIs(res) {
     const grid = document.getElementById('calc-kpi-grid');
-    if (!grid) return;
-    const o = res.optStats;
-    const m = res.mktStats;
-    const dRet = o.expRetAnnPct - m.expRetAnnPct;
-    const dMad = o.tsmadAnnPct - m.tsmadAnnPct;
-    const dSh = o.sharpe - m.sharpe;
+    if (grid) {
+      const o = res.optStats;
+      const m = res.mktStats;
+      const cards = [
+        {
+          label: 'Retorno Previsto da Carteira (a.a.)',
+          val: fmtPct(o.expRetAnnPct),
+          delta: `Equilíbrio: ${fmtPct(m.expRetAnnPct)} (${fmtSignedPp(o.expRetAnnPct - m.expRetAnnPct)})`,
+          tip: 'Média geométrica anualizada calculada diretamente a partir dos retornos previstos informados na seção 2.',
+        },
+        {
+          label: `TS-MAD (alvo τ = ${fmtPct(state.tauPct, 2)})`,
+          val: `${fmtPct(o.tsmadAnnPct)} a.a.`,
+          delta: `Equilíbrio: ${fmtPct(m.tsmadAnnPct)} (${fmtSignedPp(o.tsmadAnnPct - m.tsmadAnnPct)})`,
+          tip: 'Target Semi-MAD anualizado (12 × shortfall médio mensal abaixo de τ_m).',
+        },
+        {
+          label: 'Volatilidade Anualizada',
+          val: fmtPct(o.volAnnPct),
+          delta: `Equilíbrio: ${fmtPct(m.volAnnPct)} · Pior mês: ${fmtPct(o.worstMonthPct)}`,
+          tip: 'Desvio-padrão mensal histórico multiplicado por √12.',
+        },
+        {
+          label: 'Sharpe Previsto & Meses ≥ τ',
+          val: fmtNum(o.sharpe, 2),
+          delta: `${fmtPct(o.probBeatPct, 1)} meses ≥ τ · Sortino: ${fmtNum(o.sortino, 2)}`,
+          tip: `Sharpe e Sortino calculados contra a Selic atual (${fmtPct(calcData.selic_today_pct, 2)} a.a.).`,
+        },
+      ];
+      grid.innerHTML = cards.map((c, idx) => `
+        <article class="kpi-card">
+          <div class="kpi-label-row">
+            <div class="kpi-label">${c.label}</div>
+            <button type="button" class="info-tip${idx === 3 ? ' info-tip-right' : ''}" aria-label="Sobre ${c.label}">i<span class="info-tip-box">${c.tip}</span></button>
+          </div>
+          <div class="kpi-value">${c.val}</div>
+          <div class="kpi-delta">${c.delta}</div>
+        </article>`).join('');
+    }
 
-    const cards = [
-      {
-        label: 'Retorno Esperado Hist. (a.a.)',
-        val: fmtPct(o.expRetAnnPct),
-        delta: `Equilíbrio: ${fmtPct(m.expRetAnnPct)} (${fmtSignedPp(dRet)})`,
-        tip: 'Média geométrica anualizada dos retornos mensais históricos da carteira ótima na janela comum selecionada.',
-      },
-      {
-        label: `TS-MAD (alvo τ = ${fmtPct(state.tauPct, 2)})`,
-        val: `${fmtPct(o.tsmadAnnPct)} a.a.`,
-        delta: `Equilíbrio: ${fmtPct(m.tsmadAnnPct)} (${fmtSignedPp(dMad)})`,
-        tip: 'Target Semi-MAD anualizado (12 × média mensal de shortfall abaixo de τ_m). Quanto menor, menor o risco de ficar abaixo da meta.',
-      },
-      {
-        label: 'Volatilidade Histórica (a.a.)',
-        val: fmtPct(o.volAnnPct),
-        delta: `Equilíbrio: ${fmtPct(m.volAnnPct)} · Pior mês: ${fmtPct(o.worstMonthPct)}`,
-        tip: 'Desvio-padrão amostral dos retornos mensais multiplicado por √12.',
-      },
-      {
-        label: 'Sharpe Hist. & Meses ≥ τ',
-        val: fmtNum(o.sharpe, 2),
-        delta: `${fmtPct(o.probBeatPct, 1)} meses ≥ τ · Δ Sharpe: ${dSh >= 0 ? '+' : ''}${fmtNum(dSh, 2)}`,
-        tip: `Índice de Sharpe histórico calculado contra a Selic atual (${fmtPct(calcData.selic_today_pct, 2)} a.a.).`,
-      },
-    ];
-
-    grid.innerHTML = cards.map((c, idx) => `
-      <article class="kpi-card">
-        <div class="kpi-label-row">
+    const dGrid = document.getElementById('calc-diag-grid');
+    if (dGrid) {
+      const d = res.diagnostics;
+      const o = res.optStats;
+      const cards = [
+        { label: 'Nº Efetivo de Ativos (N_eff)', val: fmtNum(d.nEff, 2), delta: `${d.activeAssetsCount} ativos > 0,05% · Top-3: ${fmtPct(d.top3Pct, 1)}` },
+        { label: 'VaR / CVaR 95% (mensal)', val: fmtPct(o.var95Pct), delta: `Expected Shortfall (CVaR): ${fmtPct(o.cvar95Pct)}` },
+        { label: 'Assimetria & Curtose', val: fmtNum(o.skew, 2), delta: `Excesso de curtose: ${fmtNum(o.kurt, 2)} · HHI: ${fmtNum(d.hhi, 2)}` },
+        { label: 'Taxa de Adm. Média Ponderada', val: `${fmtPct(d.weightedFeePct, 2)} a.a.`, delta: `Melhor mês cenários: ${fmtSignedPct(o.bestMonthPct)}` },
+      ];
+      dGrid.innerHTML = cards.map((c) => `
+        <article class="kpi-card">
           <div class="kpi-label">${c.label}</div>
-          <button type="button" class="info-tip${idx === 3 ? ' info-tip-right' : ''}" aria-label="Sobre ${c.label}">i<span class="info-tip-box">${c.tip}</span></button>
-        </div>
-        <div class="kpi-value">${c.val}</div>
-        <div class="kpi-delta">${c.delta}</div>
-      </article>`).join('');
+          <div class="kpi-value" style="font-size: 1.15rem;">${c.val}</div>
+          <div class="kpi-delta">${c.delta}</div>
+        </article>`).join('');
+    }
   }
 
   function renderAllocChart(res) {
@@ -635,48 +1108,38 @@
     const chart = createChart('chart-calc-alloc');
     if (!chart) return;
     const sub = document.getElementById('calc-alloc-sub');
-    const activeCount = res.allocRows.filter((r) => r.opt_pct > 0.05).length;
-    if (sub) {
-      sub.textContent = `${activeCount} ativo(s) com alocação > 0,05% · Teto w_max: ${state.wMaxPct}%`;
-    }
+    if (sub) sub.textContent = `${res.diagnostics.activeAssetsCount} ativo(s) > 0,05% · w_max: ${state.wMaxPct}%`;
     const rows = res.allocRows.slice().reverse();
     chart.setOption({
-      animationDuration: 300,
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'shadow' },
-        valueFormatter: (v) => fmtPct(v, 2),
-      },
-      legend: {
-        top: 0,
-        textStyle: { color: pal.muted },
-      },
-      grid: { top: 34, left: 76, right: 24, bottom: 28 },
-      xAxis: {
-        type: 'value',
-        axisLabel: { color: pal.muted, formatter: (v) => `${v}%` },
-        splitLine: { lineStyle: { color: pal.grid } },
-      },
-      yAxis: {
-        type: 'category',
-        data: rows.map((r) => r.ticker),
-        axisLabel: { color: pal.text, fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 },
-      },
+      animationDuration: 260,
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtPct(v, 2) },
+      legend: { top: 0, textStyle: { color: pal.muted } },
+      grid: { top: 34, left: 72, right: 22, bottom: 26 },
+      xAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'category', data: rows.map((r) => r.ticker), axisLabel: { color: pal.text, fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 } },
       series: [
-        {
-          name: 'Ótima TS-MAD (%)',
-          type: 'bar',
-          data: rows.map((r) => r.opt_pct),
-          itemStyle: { color: pal.primary },
-          barMaxWidth: 14,
-        },
-        {
-          name: 'Equilíbrio (%)',
-          type: 'bar',
-          data: rows.map((r) => r.mkt_pct),
-          itemStyle: { color: pal.neutral, opacity: 0.65 },
-          barMaxWidth: 14,
-        },
+        { name: 'Ótima TS-MAD (%)', type: 'bar', data: rows.map((r) => r.opt_pct), itemStyle: { color: pal.primary }, barMaxWidth: 13 },
+        { name: 'Equilíbrio (%)', type: 'bar', data: rows.map((r) => r.mkt_pct), itemStyle: { color: pal.neutral, opacity: 0.6 }, barMaxWidth: 13 },
+      ],
+    });
+  }
+
+  function renderClassChart(res) {
+    const pal = themePalette();
+    const chart = createChart('chart-calc-class');
+    if (!chart) return;
+    const classes = Array.from(new Set(Object.keys(res.classOpt).concat(Object.keys(res.classMkt))))
+      .sort((a, b) => (res.classOpt[b] || 0) - (res.classOpt[a] || 0));
+    chart.setOption({
+      animationDuration: 260,
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtPct(v, 2) },
+      legend: { top: 0, textStyle: { color: pal.muted } },
+      grid: { top: 34, left: 108, right: 22, bottom: 26 },
+      xAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'category', data: classes.slice().reverse(), axisLabel: { color: pal.text, fontSize: 11 } },
+      series: [
+        { name: 'Ótima TS-MAD (%)', type: 'bar', data: classes.slice().reverse().map((c) => Number((res.classOpt[c] || 0).toFixed(2))), itemStyle: { color: pal.primary }, barMaxWidth: 16 },
+        { name: 'Equilíbrio (%)', type: 'bar', data: classes.slice().reverse().map((c) => Number((res.classMkt[c] || 0).toFixed(2))), itemStyle: { color: pal.warn, opacity: 0.7 }, barMaxWidth: 16 },
       ],
     });
   }
@@ -688,17 +1151,17 @@
       { key: 'opt_pct', label: 'Ótima (%)', numeric: true, render: (v) => `<strong>${fmtPct(v, 2)}</strong>` },
       { key: 'mkt_pct', label: 'Equil. (%)', numeric: true, render: (v) => fmtPct(v, 2) },
       { key: 'delta_pp', label: 'Δ (p.p.)', numeric: true, render: (v) => fmtSignedPp(v, 2) },
-      { key: 'exp_ret_pct', label: 'Ret. Hist. a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'exp_ret_pct', label: 'Previsto a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'ret_12m_pct', label: 'Últ. 12m', numeric: true, render: (v) => fmtSignedPct(v, 2) },
       { key: 'tsmad_pct', label: 'TS-MAD a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
       { key: 'vol_pct', label: 'Vol. a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
-      { key: 'real_months', label: 'Meses reais', numeric: true, render: (v) => String(v) },
-      { key: 'source', label: 'Fonte histórica' },
+      { key: 'ret_share_pct', label: 'Fatia Ret.', numeric: true, render: (v) => fmtPct(v, 1) },
+      { key: 'vol_share_pct', label: 'Fatia Vol.', numeric: true, render: (v) => fmtPct(v, 1) },
+      { key: 'source', label: 'Fonte' },
     ];
     if (!allocTableCtrl) {
       allocTableCtrl = createInteractiveTable('calc-alloc-table', {
-        columns,
-        rows: res.allocRows,
-        pageSize: 20,
+        columns, rows: res.allocRows, pageSize: 20,
         searchInputId: 'calc-alloc-search',
         exportBtnId: 'calc-alloc-export',
         csvName: 'calculadora_tsmad_alocacao.csv',
@@ -708,48 +1171,309 @@
     }
   }
 
+  function renderFrontierChart(res) {
+    const pal = themePalette();
+    const chart = createChart('chart-calc-frontier');
+    if (!chart) return;
+    const pts = res.frontierRes.frontierPts;
+    const sub = document.getElementById('calc-frontier-sub');
+    if (sub) {
+      sub.textContent = `${pts.length} pontos na fronteira · Alvo τ = ${fmtPct(state.tauPct, 2)} · w_max = ${state.wMaxPct}%`;
+    }
+    chart.setOption({
+      animationDuration: 260,
+      tooltip: {
+        trigger: 'item',
+        formatter: (p) => {
+          const d = p.data;
+          const lbl = Array.isArray(d) ? p.seriesName : (d.name || p.seriesName);
+          const x = Array.isArray(d) ? d[0] : d.value[0];
+          const y = Array.isArray(d) ? d[1] : d.value[1];
+          return `<strong>${lbl}</strong><br/>TS-MAD: ${fmtPct(x, 2)} a.a.<br/>Retorno previsto: ${fmtPct(y, 2)} a.a.`;
+        },
+      },
+      legend: { top: 0, textStyle: { color: pal.muted } },
+      grid: { top: 38, left: 60, right: 24, bottom: 42 },
+      xAxis: {
+        type: 'value', name: 'TS-MAD (% a.a.)', nameLocation: 'middle', nameGap: 26,
+        nameTextStyle: { color: pal.muted },
+        axisLabel: { color: pal.muted, formatter: (v) => `${v}%` },
+        splitLine: { lineStyle: { color: pal.grid } },
+      },
+      yAxis: {
+        type: 'value', name: 'Retorno (% a.a.)',
+        nameTextStyle: { color: pal.muted },
+        axisLabel: { color: pal.muted, formatter: (v) => `${v}%` },
+        splitLine: { lineStyle: { color: pal.grid } },
+      },
+      series: [
+        {
+          name: 'Fronteira TS-MAD',
+          type: 'line',
+          smooth: 0.2,
+          symbolSize: 6,
+          lineStyle: { width: 2.4, color: pal.primary },
+          itemStyle: { color: pal.primary },
+          data: pts.map((pt) => [pt.tsmad_pct, pt.exp_ret_pct]),
+        },
+        {
+          name: 'Ativos individuais',
+          type: 'scatter',
+          symbolSize: 9,
+          itemStyle: { color: pal.neutral, opacity: 0.72 },
+          label: { show: true, position: 'top', formatter: (p) => p.data.name, color: pal.muted, fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
+          data: res.allocRows.map((a) => ({ name: a.ticker, value: [a.tsmad_pct, a.exp_ret_pct] })),
+        },
+        {
+          name: 'Equilíbrio',
+          type: 'scatter',
+          symbol: 'diamond',
+          symbolSize: 14,
+          itemStyle: { color: pal.warn },
+          data: [{ name: 'Equilíbrio de Mercado', value: [Number(res.mktStats.tsmadAnnPct.toFixed(2)), Number(res.mktStats.expRetAnnPct.toFixed(2))] }],
+        },
+        {
+          name: 'Ótima TS-MAD',
+          type: 'scatter',
+          symbol: 'circle',
+          symbolSize: 16,
+          itemStyle: { color: pal.ok, borderColor: pal.text, borderWidth: 1.5 },
+          data: [{ name: 'Carteira Ótima', value: [Number(res.optStats.tsmadAnnPct.toFixed(2)), Number(res.optStats.expRetAnnPct.toFixed(2))] }],
+        },
+      ],
+    });
+  }
+
+  function renderContribChart(res) {
+    const pal = themePalette();
+    const chart = createChart('chart-calc-contrib');
+    if (!chart) return;
+    const active = res.allocRows.filter((r) => r.opt_pct > 0.05).slice(0, 12).reverse();
+    chart.setOption({
+      animationDuration: 260,
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtPct(v, 1) },
+      legend: { top: 0, textStyle: { color: pal.muted } },
+      grid: { top: 34, left: 66, right: 18, bottom: 26 },
+      xAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'category', data: active.map((r) => r.ticker), axisLabel: { color: pal.text, fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 } },
+      series: [
+        { name: 'Fatia do Retorno (%)', type: 'bar', data: active.map((r) => r.ret_share_pct), itemStyle: { color: pal.ok }, barMaxWidth: 12 },
+        { name: 'Fatia da Vol. (%)', type: 'bar', data: active.map((r) => r.vol_share_pct), itemStyle: { color: pal.err, opacity: 0.78 }, barMaxWidth: 12 },
+      ],
+    });
+  }
+
+  function renderHistChart(res) {
+    const pal = themePalette();
+    const chart = createChart('chart-calc-hist');
+    if (!chart) return;
+    const vals = res.optActive.map((v) => v * 100.0);
+    const tauPctM = res.tauM * 100.0;
+    const minV = Math.min(...vals, tauPctM);
+    const maxV = Math.max(...vals, tauPctM);
+    const bins = 14;
+    const span = Math.max(0.5, maxV - minV);
+    const step = span / bins;
+    const counts = new Array(bins).fill(0);
+    const labels = [];
+    const centers = [];
+    for (let b = 0; b < bins; b += 1) {
+      const lo = minV + b * step;
+      const mid = lo + 0.5 * step;
+      centers.push(mid);
+      labels.push(`${fmtNum(mid, 1)}%`);
+    }
+    vals.forEach((v) => {
+      const idx = clamp(Math.floor((v - minV) / step), 0, bins - 1);
+      counts[idx] += 1;
+    });
+    const belowCount = vals.filter((v) => v < tauPctM).length;
+    const sub = document.getElementById('calc-hist-sub');
+    if (sub) sub.textContent = `${belowCount} de ${vals.length} meses abaixo de τ_m (${fmtPct(tauPctM, 2)} a.m.)`;
+
+    chart.setOption({
+      animationDuration: 260,
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (ps) => `${ps[0].name}: <strong>${ps[0].value} meses</strong>` },
+      grid: { top: 24, left: 42, right: 16, bottom: 38 },
+      xAxis: { type: 'category', data: labels, axisLabel: { color: pal.muted, rotate: 30, fontSize: 10 } },
+      yAxis: { type: 'value', minInterval: 1, axisLabel: { color: pal.muted }, splitLine: { lineStyle: { color: pal.grid } } },
+      series: [{
+        name: 'Meses',
+        type: 'bar',
+        barWidth: '88%',
+        data: counts.map((c, b) => ({
+          value: c,
+          itemStyle: { color: centers[b] < tauPctM ? pal.err : pal.primary, opacity: centers[b] < tauPctM ? 0.85 : 0.78 },
+        })),
+      }],
+    });
+  }
+
+  function renderCorrChart(res) {
+    const pal = themePalette();
+    const chart = createChart('chart-calc-corr');
+    if (!chart) return;
+    const tks = res.orderedTickers;
+    const sub = document.getElementById('calc-corr-sub');
+    if (sub) sub.textContent = `${tks.length} ativos · ${res.sample.months.length} meses (${res.sample.months[0]} a ${res.sample.months[res.sample.months.length - 1]})`;
+    const heatData = [];
+    for (let i = 0; i < tks.length; i += 1) {
+      for (let j = 0; j < tks.length; j += 1) {
+        heatData.push([j, i, Number(res.corr[i][j].toFixed(2))]);
+      }
+    }
+    chart.setOption({
+      animationDuration: 200,
+      tooltip: {
+        position: 'top',
+        formatter: (p) => `${tks[p.data[1]]} × ${tks[p.data[0]]}: <strong>${fmtNum(p.data[2], 2)}</strong>`,
+      },
+      grid: { top: 16, left: 68, right: 24, bottom: 72 },
+      xAxis: { type: 'category', data: tks, axisLabel: { color: pal.text, rotate: 45, fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' } },
+      yAxis: { type: 'category', data: tks, axisLabel: { color: pal.text, fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' } },
+      visualMap: {
+        min: -1, max: 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 4,
+        textStyle: { color: pal.muted, fontSize: 10 },
+        inRange: { color: ['#b91c1c', '#f8fafc', '#1e3a8a'] },
+      },
+      series: [{
+        type: 'heatmap',
+        data: heatData,
+        label: { show: tks.length <= 14, fontSize: 9, color: pal.text },
+      }],
+    });
+  }
+
+  function renderSensitivity(res) {
+    const pal = themePalette();
+    const { sweepRows, classes } = res.frontierRes;
+    const isMin = state.mode === 'min_tsmad';
+    const xLabel = isMin ? 'Ret. mínimo (a.a.)' : 'Teto TS-MAD (a.a.)';
+    const titleEl = document.getElementById('calc-sens-alloc-title');
+    const subEl = document.getElementById('calc-sens-alloc-sub');
+    if (titleEl) titleEl.textContent = isMin ? 'Rotação por Classe ao Subir o Retorno Mínimo' : 'Rotação por Classe ao Ampliar o Teto TS-MAD';
+    if (subEl) subEl.textContent = `Eixo X: ${xLabel}`;
+
+    const cAlloc = createChart('chart-calc-sens-alloc');
+    if (cAlloc) {
+      cAlloc.setOption({
+        animationDuration: 260,
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtPct(v, 1) },
+        legend: { top: 0, type: 'scroll', textStyle: { color: pal.muted, fontSize: 10 } },
+        grid: { top: 38, left: 48, right: 16, bottom: 28 },
+        xAxis: { type: 'category', data: sweepRows.map((r) => r.paramLabel), axisLabel: { color: pal.muted, fontSize: 10 } },
+        yAxis: { type: 'value', max: 100, axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
+        series: classes.map((cls, i) => ({
+          name: cls,
+          type: 'bar',
+          stack: 'cls',
+          barMaxWidth: 34,
+          itemStyle: { color: CLASS_COLORS[i % CLASS_COLORS.length] },
+          data: sweepRows.map((r) => Number((r.classWeights[cls] || 0).toFixed(2))),
+        })),
+      });
+    }
+
+    const cMet = createChart('chart-calc-sens-metrics');
+    if (cMet) {
+      cMet.setOption({
+        animationDuration: 260,
+        tooltip: { trigger: 'axis', valueFormatter: (v) => fmtPct(v, 2) },
+        legend: { top: 0, textStyle: { color: pal.muted } },
+        grid: { top: 34, left: 48, right: 16, bottom: 28 },
+        xAxis: { type: 'category', data: sweepRows.map((r) => r.paramLabel), axisLabel: { color: pal.muted, fontSize: 10 } },
+        yAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
+        series: [
+          { name: 'Retorno (%)', type: 'line', smooth: 0.2, lineStyle: { width: 2.2, color: pal.ok }, itemStyle: { color: pal.ok }, data: sweepRows.map((r) => r.exp_ret_pct) },
+          { name: 'TS-MAD (%)', type: 'line', smooth: 0.2, lineStyle: { width: 2.2, color: pal.err }, itemStyle: { color: pal.err }, data: sweepRows.map((r) => r.tsmad_pct) },
+          { name: 'Vol. a.a. (%)', type: 'line', smooth: 0.2, lineStyle: { width: 1.8, type: 'dashed', color: pal.primary }, itemStyle: { color: pal.primary }, data: sweepRows.map((r) => r.vol_pct) },
+        ],
+      });
+    }
+
+    const cols = [
+      { key: 'paramLabel', label: xLabel },
+      { key: 'exp_ret_pct', label: 'Ret. Prev. a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'tsmad_pct', label: 'TS-MAD a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'vol_pct', label: 'Vol. a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'sharpe', label: 'Sharpe', numeric: true, render: (v) => fmtNum(v, 2) },
+      { key: 'prob_beat_pct', label: 'Meses ≥ τ', numeric: true, render: (v) => fmtPct(v, 1) },
+      { key: 'top_asset', label: 'Maior posição' },
+    ];
+    if (!sensTableCtrl) {
+      sensTableCtrl = createInteractiveTable('calc-sens-table', {
+        columns: cols, rows: sweepRows, pageSize: 10,
+        exportBtnId: 'calc-sens-export',
+        csvName: 'calculadora_tsmad_sensibilidade.csv',
+      });
+    } else {
+      sensTableCtrl.update(sweepRows);
+    }
+  }
+
+  function renderShock(res) {
+    const pal = themePalette();
+    const { targetLabel, rows } = res.shockRes;
+    const cShock = createChart('chart-calc-shock');
+    if (cShock && rows.length) {
+      cShock.setOption({
+        animationDuration: 260,
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+        legend: { top: 0, textStyle: { color: pal.muted } },
+        grid: { top: 36, left: 52, right: 52, bottom: 28 },
+        xAxis: { type: 'category', data: rows.map((r) => r.shock_label), axisLabel: { color: pal.muted } },
+        yAxis: [
+          { type: 'value', name: 'Peso (%)', max: 100, axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
+          { type: 'value', name: 'Ret./TS-MAD (%)', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { show: false } },
+        ],
+        series: [
+          { name: `Peso em ${targetLabel} (%)`, type: 'bar', barMaxWidth: 34, itemStyle: { color: pal.primary, opacity: 0.78 }, data: rows.map((r) => r.target_weight_pct) },
+          { name: 'E[R] carteira (%)', type: 'line', yAxisIndex: 1, lineStyle: { width: 2.2, color: pal.ok }, itemStyle: { color: pal.ok }, data: rows.map((r) => r.exp_ret_pct) },
+          { name: 'TS-MAD (%)', type: 'line', yAxisIndex: 1, lineStyle: { width: 2.2, color: pal.err }, itemStyle: { color: pal.err }, data: rows.map((r) => r.tsmad_pct) },
+        ],
+      });
+    }
+
+    const cols = [
+      { key: 'shock_label', label: `Choque em ${targetLabel}` },
+      { key: 'target_weight_pct', label: 'Peso alvo (%)', numeric: true, render: (v) => `<strong>${fmtPct(v, 2)}</strong>` },
+      { key: 'exp_ret_pct', label: 'E[R] a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'tsmad_pct', label: 'TS-MAD a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'vol_pct', label: 'Vol. a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'sharpe', label: 'Sharpe', numeric: true, render: (v) => fmtNum(v, 2) },
+      { key: 'feasible', label: 'Status' },
+    ];
+    if (!shockTableCtrl) {
+      shockTableCtrl = createInteractiveTable('calc-shock-table', { columns: cols, rows, pageSize: 10 });
+    } else {
+      shockTableCtrl.update(rows);
+    }
+  }
+
   function renderBacktest(res) {
     const pal = themePalette();
     const bLabel = res.benchLabel;
     const btSub = document.getElementById('calc-bt-subtitle');
     const btPer = document.getElementById('calc-bt-period');
     const btSumSub = document.getElementById('calc-bt-summary-sub');
+    const btHit = document.getElementById('calc-bt-hitrate');
     if (btSub) {
-      btSub.textContent = `Desempenho histórico composto nos últimos ${res.btLen} meses (${res.btMonths[0]} a ${res.btMonths[res.btLen - 1]}) — Ótima TS-MAD vs. Equilíbrio vs. ${bLabel}.`;
+      btSub.textContent = `Desempenho mensal REALIZADO nos últimos ${res.btLen} meses (${res.btMonths[0]} a ${res.btMonths[res.btLen - 1]}) — Ótima TS-MAD vs. Equilíbrio vs. ${bLabel}.`;
     }
     if (btPer) btPer.textContent = `${res.btMonths[0]} a ${res.btMonths[res.btLen - 1]} (${res.btLen} meses)`;
     if (btSumSub) btSumSub.textContent = `Ótima TS-MAD × Equilíbrio × ${bLabel}`;
+    if (btHit) btHit.textContent = `Taxa de acerto: ${fmtPct(res.btOpt.hitRatePct, 1)} dos meses ≥ ${bLabel}`;
 
     const diffVsBench = res.btOpt.cumPct - res.btBench.cumPct;
     const pctOfBench = res.btBench.cumPct > 0.05 ? (res.btOpt.cumPct / res.btBench.cumPct) * 100.0 : null;
-    const rfAnn = Number(calcData.selic_today_pct ?? 13.0);
-    const shOpt = res.btOpt.volAnnPct > 0.05 ? (res.btOpt.cumPct - rfAnn) / res.btOpt.volAnnPct : 0;
-
     const kpiBox = document.getElementById('calc-bt-kpis');
     if (kpiBox) {
-      const cards = [
-        {
-          label: `Retorno Acumulado (${res.btLen}m)`,
-          val: fmtSignedPct(res.btOpt.cumPct),
-          delta: `Equilíbrio: ${fmtSignedPct(res.btMkt.cumPct)} · ${bLabel}: ${fmtSignedPct(res.btBench.cumPct)}`,
-        },
-        {
-          label: `Excesso vs. ${bLabel}`,
-          val: fmtSignedPp(diffVsBench),
-          delta: pctOfBench !== null ? `${fmtNum(pctOfBench, 1)}% do ${bLabel}` : 'Benchmark próximo de zero',
-        },
-        {
-          label: 'Maior Drawdown (12m)',
-          val: fmtPct(res.btOpt.maxDdPct),
-          delta: `Equil.: ${fmtPct(res.btMkt.maxDdPct)} · Pior mês: ${fmtPct(res.btOpt.worstPct)}`,
-        },
-        {
-          label: 'Volatilidade & Melhor Mês',
-          val: `${fmtPct(res.btOpt.volAnnPct)} a.a.`,
-          delta: `Melhor mês: ${fmtSignedPct(res.btOpt.bestPct)} · Sharpe*: ${fmtNum(shOpt, 2)}`,
-        },
-      ];
-      kpiBox.innerHTML = cards.map((c) => `
+      kpiBox.innerHTML = [
+        { label: `Retorno Acumulado (${res.btLen}m)`, val: fmtSignedPct(res.btOpt.cumPct), delta: `Equil.: ${fmtSignedPct(res.btMkt.cumPct)} · ${bLabel}: ${fmtSignedPct(res.btBench.cumPct)}` },
+        { label: `Excesso vs. ${bLabel}`, val: fmtSignedPp(diffVsBench), delta: pctOfBench !== null ? `${fmtNum(pctOfBench, 1)}% do ${bLabel} · IR: ${fmtNum(res.btOpt.ir, 2)}` : `IR: ${fmtNum(res.btOpt.ir, 2)}` },
+        { label: 'Maior Drawdown (12m)', val: fmtPct(res.btOpt.maxDdPct), delta: `Calmar: ${res.btOpt.calmar !== null ? fmtNum(res.btOpt.calmar, 2) : '—'} · Pior mês: ${fmtPct(res.btOpt.worstPct)}` },
+        { label: 'Volatilidade & Sortino', val: `${fmtPct(res.btOpt.volAnnPct)} a.a.`, delta: `Sortino: ${fmtNum(res.btOpt.sortino, 2)} · Acerto: ${fmtPct(res.btOpt.hitRatePct, 0)}` },
+      ].map((c) => `
         <article class="kpi-card">
           <div class="kpi-label">${c.label}</div>
           <div class="kpi-value">${c.val}</div>
@@ -757,132 +1481,107 @@
         </article>`).join('');
     }
 
-    // Gráfico Base 100 acumulado (inclui ponto inicial t=0 = 100)
     const cumLabels = ['Início'].concat(res.btMonths);
     const cCum = createChart('chart-calc-bt-cum');
     if (cCum) {
       cCum.setOption({
-        animationDuration: 300,
+        animationDuration: 260,
         tooltip: { trigger: 'axis', valueFormatter: (v) => fmtNum(v, 2) },
         legend: { top: 0, textStyle: { color: pal.muted } },
         grid: { top: 34, left: 54, right: 20, bottom: 28 },
         xAxis: { type: 'category', data: cumLabels, axisLabel: { color: pal.muted } },
-        yAxis: {
-          type: 'value',
-          scale: true,
-          axisLabel: { color: pal.muted },
-          splitLine: { lineStyle: { color: pal.grid } },
-        },
+        yAxis: { type: 'value', scale: true, axisLabel: { color: pal.muted }, splitLine: { lineStyle: { color: pal.grid } } },
         series: [
-          {
-            name: 'Ótima TS-MAD',
-            type: 'line',
-            smooth: 0.2,
-            symbolSize: 5,
-            lineStyle: { width: 2.5, color: pal.primary },
-            itemStyle: { color: pal.primary },
-            data: [100].concat(res.btOpt.curve),
-          },
-          {
-            name: 'Equilíbrio',
-            type: 'line',
-            smooth: 0.2,
-            symbolSize: 4,
-            lineStyle: { width: 2, type: 'dashed', color: pal.warn },
-            itemStyle: { color: pal.warn },
-            data: [100].concat(res.btMkt.curve),
-          },
-          {
-            name: bLabel,
-            type: 'line',
-            smooth: 0.2,
-            symbolSize: 4,
-            lineStyle: { width: 2, color: pal.ok },
-            itemStyle: { color: pal.ok },
-            data: [100].concat(res.btBench.curve),
-          },
+          { name: 'Ótima TS-MAD', type: 'line', smooth: 0.2, symbolSize: 5, lineStyle: { width: 2.5, color: pal.primary }, itemStyle: { color: pal.primary }, data: [100].concat(res.btOpt.curve) },
+          { name: 'Equilíbrio', type: 'line', smooth: 0.2, symbolSize: 4, lineStyle: { width: 2, type: 'dashed', color: pal.warn }, itemStyle: { color: pal.warn }, data: [100].concat(res.btMkt.curve) },
+          { name: bLabel, type: 'line', smooth: 0.2, symbolSize: 4, lineStyle: { width: 2, color: pal.ok }, itemStyle: { color: pal.ok }, data: [100].concat(res.btBench.curve) },
         ],
       });
     }
 
-    // Gráfico retornos mensais
     const cMon = createChart('chart-calc-bt-monthly');
     if (cMon) {
       cMon.setOption({
-        animationDuration: 300,
+        animationDuration: 260,
         tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtSignedPct(v, 2) },
         legend: { top: 0, textStyle: { color: pal.muted } },
         grid: { top: 34, left: 50, right: 16, bottom: 28 },
         xAxis: { type: 'category', data: res.btMonths, axisLabel: { color: pal.muted, rotate: 28 } },
-        yAxis: {
-          type: 'value',
-          axisLabel: { color: pal.muted, formatter: (v) => `${v}%` },
-          splitLine: { lineStyle: { color: pal.grid } },
-        },
+        yAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
         series: [
-          {
-            name: 'Ótima TS-MAD',
-            type: 'bar',
-            data: res.btMonthlyRows.map((r) => r.opt_pct),
-            itemStyle: { color: pal.primary },
-            barMaxWidth: 14,
-          },
-          {
-            name: 'Equilíbrio',
-            type: 'bar',
-            data: res.btMonthlyRows.map((r) => r.mkt_pct),
-            itemStyle: { color: pal.warn, opacity: 0.78 },
-            barMaxWidth: 14,
-          },
-          {
-            name: bLabel,
-            type: 'bar',
-            data: res.btMonthlyRows.map((r) => r.bench_pct),
-            itemStyle: { color: pal.ok, opacity: 0.75 },
-            barMaxWidth: 14,
-          },
+          { name: 'Ótima TS-MAD', type: 'bar', data: res.btMonthlyRows.map((r) => r.opt_pct), itemStyle: { color: pal.primary }, barMaxWidth: 14 },
+          { name: 'Equilíbrio', type: 'bar', data: res.btMonthlyRows.map((r) => r.mkt_pct), itemStyle: { color: pal.warn, opacity: 0.78 }, barMaxWidth: 14 },
+          { name: bLabel, type: 'bar', data: res.btMonthlyRows.map((r) => r.bench_pct), itemStyle: { color: pal.ok, opacity: 0.75 }, barMaxWidth: 14 },
         ],
       });
     }
 
-    // Gráfico drawdown
     const cDd = createChart('chart-calc-bt-dd');
     if (cDd) {
       cDd.setOption({
-        animationDuration: 300,
+        animationDuration: 260,
         tooltip: { trigger: 'axis', valueFormatter: (v) => fmtPct(v, 2) },
         legend: { top: 0, textStyle: { color: pal.muted } },
         grid: { top: 34, left: 50, right: 16, bottom: 28 },
         xAxis: { type: 'category', data: res.btMonths, axisLabel: { color: pal.muted, rotate: 28 } },
-        yAxis: {
-          type: 'value',
-          max: 0.5,
-          axisLabel: { color: pal.muted, formatter: (v) => `${v}%` },
-          splitLine: { lineStyle: { color: pal.grid } },
-        },
+        yAxis: { type: 'value', max: 0.5, axisLabel: { color: pal.muted, formatter: (v) => `${v}%` }, splitLine: { lineStyle: { color: pal.grid } } },
+        series: [
+          { name: 'Ótima TS-MAD', type: 'line', smooth: 0.15, lineStyle: { width: 2, color: pal.err }, areaStyle: { color: hexToRgba(pal.err, 0.14) }, itemStyle: { color: pal.err }, data: res.btOpt.ddCurve },
+          { name: 'Equilíbrio', type: 'line', smooth: 0.15, lineStyle: { width: 1.8, type: 'dashed', color: pal.neutral }, itemStyle: { color: pal.neutral }, data: res.btMkt.ddCurve },
+        ],
+      });
+    }
+
+    const cEx = createChart('chart-calc-bt-excess');
+    if (cEx) {
+      cEx.setOption({
+        animationDuration: 260,
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+        legend: { top: 0, textStyle: { color: pal.muted } },
+        grid: { top: 34, left: 50, right: 48, bottom: 28 },
+        xAxis: { type: 'category', data: res.btMonths, axisLabel: { color: pal.muted, rotate: 28 } },
+        yAxis: [
+          { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}pp` }, splitLine: { lineStyle: { color: pal.grid } } },
+          { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}pp` }, splitLine: { show: false } },
+        ],
         series: [
           {
-            name: 'Ótima TS-MAD',
-            type: 'line',
-            smooth: 0.15,
-            lineStyle: { width: 2, color: pal.err },
-            areaStyle: { color: window.BRMM.hexToRgba(pal.err, 0.14) },
-            itemStyle: { color: pal.err },
-            data: res.btOpt.ddCurve,
+            name: 'Excesso mensal (p.p.)',
+            type: 'bar',
+            barMaxWidth: 20,
+            data: res.btOpt.excessSeries.map((v) => ({ value: v, itemStyle: { color: v >= 0 ? pal.ok : pal.err } })),
           },
           {
-            name: 'Equilíbrio',
+            name: 'Excesso acum. (pts B100)',
             type: 'line',
-            smooth: 0.15,
-            lineStyle: { width: 1.8, type: 'dashed', color: pal.neutral },
-            itemStyle: { color: pal.neutral },
-            data: res.btMkt.ddCurve,
+            yAxisIndex: 1,
+            smooth: 0.2,
+            lineStyle: { width: 2, color: pal.primary },
+            itemStyle: { color: pal.primary },
+            data: res.btOpt.excessCum,
           },
         ],
       });
     }
 
-    // Tabela resumo comparativo 12m
+    const cAtt = createChart('chart-calc-bt-attrib');
+    if (cAtt) {
+      const att = res.btAttrib.slice().reverse();
+      cAtt.setOption({
+        animationDuration: 260,
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (v) => fmtSignedPp(v, 2) },
+        grid: { top: 18, left: 70, right: 20, bottom: 26 },
+        xAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${v}pp` }, splitLine: { lineStyle: { color: pal.grid } } },
+        yAxis: { type: 'category', data: att.map((a) => a.ticker), axisLabel: { color: pal.text, fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 } },
+        series: [{
+          name: 'Contribuição (p.p.)',
+          type: 'bar',
+          barMaxWidth: 16,
+          data: att.map((a) => ({ value: a.contrib_pp, itemStyle: { color: a.contrib_pp >= 0 ? pal.ok : pal.err } })),
+        }],
+      });
+    }
+
     const sumRows = [
       {
         portfolio: 'Ótima TS-MAD',
@@ -891,8 +1590,12 @@
         pct_bench: res.btBench.cumPct > 0.05 ? Number(((res.btOpt.cumPct / res.btBench.cumPct) * 100).toFixed(1)) : null,
         max_dd_pct: Number(res.btOpt.maxDdPct.toFixed(2)),
         vol_ann_pct: Number(res.btOpt.volAnnPct.toFixed(2)),
-        best_pct: Number(res.btOpt.bestPct.toFixed(2)),
-        worst_pct: Number(res.btOpt.worstPct.toFixed(2)),
+        sortino: Number(res.btOpt.sortino.toFixed(2)),
+        calmar: res.btOpt.calmar !== null ? Number(res.btOpt.calmar.toFixed(2)) : null,
+        hit_rate_pct: Number(res.btOpt.hitRatePct.toFixed(1)),
+        te_pct: Number(res.btOpt.teAnnPct.toFixed(2)),
+        ir: Number(res.btOpt.ir.toFixed(2)),
+        beta_eq: Number(res.btOpt.beta.toFixed(2)),
       },
       {
         portfolio: 'Equilíbrio de Mercado',
@@ -901,8 +1604,12 @@
         pct_bench: res.btBench.cumPct > 0.05 ? Number(((res.btMkt.cumPct / res.btBench.cumPct) * 100).toFixed(1)) : null,
         max_dd_pct: Number(res.btMkt.maxDdPct.toFixed(2)),
         vol_ann_pct: Number(res.btMkt.volAnnPct.toFixed(2)),
-        best_pct: Number(res.btMkt.bestPct.toFixed(2)),
-        worst_pct: Number(res.btMkt.worstPct.toFixed(2)),
+        sortino: Number(res.btMkt.sortino.toFixed(2)),
+        calmar: res.btMkt.calmar !== null ? Number(res.btMkt.calmar.toFixed(2)) : null,
+        hit_rate_pct: Number(res.btMkt.hitRatePct.toFixed(1)),
+        te_pct: Number(res.btMkt.teAnnPct.toFixed(2)),
+        ir: Number(res.btMkt.ir.toFixed(2)),
+        beta_eq: 1.0,
       },
       {
         portfolio: bLabel,
@@ -911,19 +1618,27 @@
         pct_bench: 100.0,
         max_dd_pct: Number(res.btBench.maxDdPct.toFixed(2)),
         vol_ann_pct: Number(res.btBench.volAnnPct.toFixed(2)),
-        best_pct: Number(res.btBench.bestPct.toFixed(2)),
-        worst_pct: Number(res.btBench.worstPct.toFixed(2)),
+        sortino: null,
+        calmar: null,
+        hit_rate_pct: null,
+        te_pct: 0.0,
+        ir: 0.0,
+        beta_eq: 0.0,
       },
     ];
     const sumCols = [
       { key: 'portfolio', label: 'Carteira / Benchmark' },
       { key: 'cum_pct', label: `Ret. ${res.btLen}m`, numeric: true, render: (v) => fmtSignedPct(v, 2) },
       { key: 'vs_bench_pp', label: `vs. ${bLabel}`, numeric: true, render: (v) => fmtSignedPp(v, 2) },
-      { key: 'pct_bench', label: `% do ${bLabel}`, numeric: true, render: (v) => fmtPct(v, 1) },
+      { key: 'pct_bench', label: `% ${bLabel}`, numeric: true, render: (v) => fmtPct(v, 1) },
       { key: 'max_dd_pct', label: 'Maior DD', numeric: true, render: (v) => fmtPct(v, 2) },
       { key: 'vol_ann_pct', label: 'Vol. a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
-      { key: 'best_pct', label: 'Melhor mês', numeric: true, render: (v) => fmtSignedPct(v, 2) },
-      { key: 'worst_pct', label: 'Pior mês', numeric: true, render: (v) => fmtSignedPct(v, 2) },
+      { key: 'sortino', label: 'Sortino', numeric: true, render: (v) => fmtNum(v, 2) },
+      { key: 'calmar', label: 'Calmar', numeric: true, render: (v) => fmtNum(v, 2) },
+      { key: 'hit_rate_pct', label: 'Acerto', numeric: true, render: (v) => fmtPct(v, 1) },
+      { key: 'te_pct', label: 'TE a.a.', numeric: true, render: (v) => fmtPct(v, 2) },
+      { key: 'ir', label: 'Info Ratio', numeric: true, render: (v) => fmtNum(v, 2) },
+      { key: 'beta_eq', label: 'Beta Equil.', numeric: true, render: (v) => fmtNum(v, 2) },
     ];
     if (!btSummaryCtrl) {
       btSummaryCtrl = createInteractiveTable('calc-bt-summary-table', { columns: sumCols, rows: sumRows, pageSize: 10 });
@@ -943,9 +1658,7 @@
     ];
     if (!btMonthlyCtrl) {
       btMonthlyCtrl = createInteractiveTable('calc-bt-monthly-table', {
-        columns: monCols,
-        rows: res.btMonthlyRows,
-        pageSize: 12,
+        columns: monCols, rows: res.btMonthlyRows, pageSize: 12,
         exportBtnId: 'calc-bt-export',
         csvName: 'calculadora_tsmad_backtest_12m.csv',
       });
@@ -990,25 +1703,29 @@
     const selic = Number(calcData.selic_today_pct ?? 13.0);
     state.selected = new Set(calcData.tickers || []);
     state.useProxy = true;
+    state.centerScenarios = true;
+    state.expectedRetPct = Object.assign({}, default12mPct);
     state.mode = 'min_tsmad';
     state.tauPct = selic;
     state.minRetPct = selic;
     state.maxTsmadAuto = true;
     state.wMaxPct = 100;
+    state.shockTarget = null;
 
     const proxyCb = document.getElementById('calc-use-proxy');
     if (proxyCb) proxyCb.checked = true;
+    const centerCb = document.getElementById('calc-center-scenarios');
+    if (centerCb) centerCb.checked = true;
     const rMin = document.getElementById('calc-mode-min');
     const rMax = document.getElementById('calc-mode-max');
     if (rMin) rMin.checked = true;
     if (rMax) rMax.checked = false;
 
-    const pairs = [
+    [
       ['calc-tau-range', 'calc-tau-input', selic.toFixed(2)],
       ['calc-min-ret-range', 'calc-min-ret-input', selic.toFixed(2)],
       ['calc-wmax-range', 'calc-wmax-input', '100'],
-    ];
-    pairs.forEach(([rId, iId, val]) => {
+    ].forEach(([rId, iId, val]) => {
       const rEl = document.getElementById(rId);
       const iEl = document.getElementById(iId);
       if (iEl) iEl.value = val;
@@ -1018,6 +1735,7 @@
     syncModeUI();
     renderAssetChecklist();
     syncWMaxBounds();
+    renderExpectedRetInputs();
   }
 
   function bindControls() {
@@ -1025,16 +1743,46 @@
       state.selected = new Set(calcData.tickers || []);
       renderAssetChecklist();
       syncWMaxBounds();
+      renderExpectedRetInputs();
       computeAndRender();
     });
     document.getElementById('calc-clear-all')?.addEventListener('click', () => {
       state.selected = new Set();
       renderAssetChecklist();
       syncWMaxBounds();
+      renderExpectedRetInputs();
       computeAndRender();
     });
     document.getElementById('calc-use-proxy')?.addEventListener('change', (ev) => {
       state.useProxy = Boolean(ev.target.checked);
+      computeAndRender();
+    });
+    document.getElementById('calc-center-scenarios')?.addEventListener('change', (ev) => {
+      state.centerScenarios = Boolean(ev.target.checked);
+      computeAndRender();
+    });
+
+    document.getElementById('calc-ret-preset-12m')?.addEventListener('click', () => {
+      state.expectedRetPct = Object.assign({}, default12mPct);
+      renderExpectedRetInputs();
+      computeAndRender();
+    });
+    document.getElementById('calc-ret-preset-hist')?.addEventListener('click', () => {
+      const ordered = (calcData.tickers || []).filter((tk) => state.selected.has(tk));
+      const sample = computeCommonSample(ordered, state.useProxy);
+      if (sample.months.length > 0) {
+        ordered.forEach((tk, j) => {
+          const muM = mean(sample.retMatrix.map((row) => row[j]));
+          state.expectedRetPct[tk] = Number((monthlyToAnnComp(muM) * 100.0).toFixed(2));
+        });
+      }
+      renderExpectedRetInputs();
+      computeAndRender();
+    });
+    document.getElementById('calc-ret-preset-selic')?.addEventListener('click', () => {
+      const selic = Number(calcData.selic_today_pct ?? 13.0);
+      (calcData.tickers || []).forEach((tk) => { state.expectedRetPct[tk] = Number(selic.toFixed(2)); });
+      renderExpectedRetInputs();
       computeAndRender();
     });
 
@@ -1047,19 +1795,9 @@
       });
     });
 
-    bindRangePair('calc-min-ret-range', 'calc-min-ret-input', () => state.minRetPct, (v) => {
-      state.minRetPct = v;
-    }, { min: -30, max: 100, digits: 2 });
-
-    bindRangePair('calc-max-tsmad-range', 'calc-max-tsmad-input', () => state.maxTsmadPct, (v) => {
-      state.maxTsmadAuto = false;
-      state.maxTsmadPct = v;
-    }, { min: 0, max: 80, digits: 2 });
-
-    bindRangePair('calc-tau-range', 'calc-tau-input', () => state.tauPct, (v) => {
-      state.tauPct = v;
-    }, { min: -20, max: 50, digits: 2 });
-
+    bindRangePair('calc-min-ret-range', 'calc-min-ret-input', () => state.minRetPct, (v) => { state.minRetPct = v; }, { min: -50, max: 150, digits: 2 });
+    bindRangePair('calc-max-tsmad-range', 'calc-max-tsmad-input', () => state.maxTsmadPct, (v) => { state.maxTsmadAuto = false; state.maxTsmadPct = v; }, { min: 0, max: 80, digits: 2 });
+    bindRangePair('calc-tau-range', 'calc-tau-input', () => state.tauPct, (v) => { state.tauPct = v; }, { min: -20, max: 50, digits: 2 });
     bindRangePair('calc-wmax-range', 'calc-wmax-input', () => state.wMaxPct, (v) => {
       const minCap = minCapForCount(Math.max(1, state.selected.size));
       state.wMaxPct = Math.round(clamp(v, minCap, 100));
@@ -1074,12 +1812,10 @@
       if (rng) rng.value = String(clamp(selic, Number(rng.min), Number(rng.max)));
       computeAndRender();
     });
-
     document.getElementById('calc-max-tsmad-default')?.addEventListener('click', () => {
       state.maxTsmadAuto = true;
       computeAndRender();
     });
-
     document.getElementById('calc-tau-default')?.addEventListener('click', () => {
       const selic = Number(calcData.selic_today_pct ?? 13.0);
       state.tauPct = selic;
@@ -1089,10 +1825,8 @@
       if (rng) rng.value = String(clamp(selic, Number(rng.min), Number(rng.max)));
       computeAndRender();
     });
-
     document.getElementById('calc-wmax-35')?.addEventListener('click', () => {
-      const minCap = minCapForCount(Math.max(1, state.selected.size));
-      const v = Math.max(35, minCap);
+      const v = Math.max(35, minCapForCount(Math.max(1, state.selected.size)));
       state.wMaxPct = v;
       const inp = document.getElementById('calc-wmax-input');
       const rng = document.getElementById('calc-wmax-range');
@@ -1101,22 +1835,36 @@
       computeAndRender();
     });
 
-    document.getElementById('calc-run-btn')?.addEventListener('click', computeAndRender);
-    document.getElementById('calc-reset-btn')?.addEventListener('click', () => {
-      applyDefaults();
-      computeAndRender();
-    });
-    document.getElementById('calc-alert-fix')?.addEventListener('click', () => {
-      if (state.lastInfeasibleFix && typeof state.lastInfeasibleFix.apply === 'function') {
-        state.lastInfeasibleFix.apply();
+    document.getElementById('calc-shock-target')?.addEventListener('change', (ev) => {
+      state.shockTarget = ev.target.value;
+      if (lastResult) {
+        const { sample, tauM, muUserM, assetsByTk } = lastResult;
+        const { muHistM } = computeCovAndCorr(sample.retMatrix);
+        const probs = new Array(sample.months.length).fill(1.0 / sample.months.length);
+        const wMaxDec = clamp(state.wMaxPct / 100.0, 1.0 / lastResult.orderedTickers.length + 1e-4, 1.0);
+        const rfAnn = Number(calcData.selic_today_pct ?? 13.0) / 100.0;
+        lastResult.shockRes = computeShockAnalysis(lastResult.orderedTickers, sample.retMatrix, muHistM, probs, tauM, wMaxDec, muUserM, rfAnn, assetsByTk);
+        renderShock(lastResult);
       }
     });
 
+    document.getElementById('calc-run-btn')?.addEventListener('click', computeAndRender);
+    document.getElementById('calc-reset-btn')?.addEventListener('click', () => { applyDefaults(); computeAndRender(); });
+    document.getElementById('calc-alert-fix')?.addEventListener('click', () => {
+      if (state.lastInfeasibleFix && typeof state.lastInfeasibleFix.apply === 'function') state.lastInfeasibleFix.apply();
+    });
+
     document.addEventListener('brmm:themechange', () => {
-      if (lastResult) {
-        renderAllocChart(lastResult);
-        renderBacktest(lastResult);
-      }
+      if (!lastResult) return;
+      renderAllocChart(lastResult);
+      renderClassChart(lastResult);
+      renderFrontierChart(lastResult);
+      renderContribChart(lastResult);
+      renderHistChart(lastResult);
+      renderCorrChart(lastResult);
+      renderSensitivity(lastResult);
+      renderShock(lastResult);
+      renderBacktest(lastResult);
     });
   }
 
@@ -1128,6 +1876,7 @@
 
     if (!ENGINE || typeof ENGINE.solveTargetSemiMAD !== 'function' || typeof ENGINE.solveMaxReturnGivenTsmad !== 'function') {
       if (metaEl) metaEl.textContent = 'Motor quantitativo JavaScript não carregado.';
+      if (wsEl) wsEl.hidden = true;
       if (unavailEl) unavailEl.hidden = false;
       if (unavailMsg) unavailMsg.textContent = 'Verifique o carregamento de portfolio_engine.js.';
       return;
@@ -1137,28 +1886,24 @@
       calcData = await fetchJson('data/calculadora.json');
     } catch (err) {
       if (metaEl) metaEl.textContent = 'Erro ao carregar dados da calculadora.';
+      if (wsEl) wsEl.hidden = true;
       if (unavailEl) unavailEl.hidden = false;
       if (unavailMsg) unavailMsg.textContent = `Falha ao carregar data/calculadora.json (${err.message}).`;
       return;
     }
 
     if (!calcData || !calcData.available) {
-      const selicTxt = calcData && calcData.selic_today_pct !== undefined
-        ? `Selic atual: ${fmtPct(calcData.selic_today_pct, 2)} a.a.`
-        : '';
+      const selicTxt = calcData && calcData.selic_today_pct !== undefined ? `Selic atual: ${fmtPct(calcData.selic_today_pct, 2)} a.a.` : '';
       if (metaEl) metaEl.textContent = selicTxt || 'Histórico mensal indisponível.';
       if (wsEl) wsEl.hidden = true;
       if (unavailEl) unavailEl.hidden = false;
-      if (unavailMsg) {
-        unavailMsg.textContent = (calcData && calcData.reason) || 'Execute o pipeline para popular o histórico mensal dos ativos.';
-      }
+      if (unavailMsg) unavailMsg.textContent = (calcData && calcData.reason) || 'Execute o pipeline para popular o histórico mensal dos ativos.';
       return;
     }
 
+    default12mPct = computeTrailing12mDefaults();
     const selicRef = calcData.selic_ref_date ? ` (${calcData.selic_ref_date})` : '';
-    const cdiTxt = calcData.cdi_today_pct !== null && calcData.cdi_today_pct !== undefined
-      ? ` · CDI: ${fmtPct(calcData.cdi_today_pct, 2)} a.a.`
-      : '';
+    const cdiTxt = calcData.cdi_today_pct !== null && calcData.cdi_today_pct !== undefined ? ` · CDI: ${fmtPct(calcData.cdi_today_pct, 2)} a.a.` : '';
     if (metaEl) {
       metaEl.textContent = `Histórico disponível: ${calcData.start_month} a ${calcData.end_month} (${calcData.total_months} meses, máx. 10 anos) · Selic do dia: ${fmtPct(calcData.selic_today_pct, 2)} a.a.${selicRef}${cdiTxt} · Benchmark: ${calcData.benchmark_label || 'CDI/SELIC'}.`;
     }
