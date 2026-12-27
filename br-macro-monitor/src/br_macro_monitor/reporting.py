@@ -104,6 +104,7 @@ def generate_markdown_report(
     portfolio_data: dict[str, Any] | None = None,
     external_scores: list[dict[str, Any]] | None = None,
     global_outlook: dict[str, Any] | None = None,
+    tesouro_curve_signals: list[dict[str, Any]] | None = None,
 ) -> str:
     lines: list[str] = [
         "# br-macro-monitor — Relatório Macroeconômico Consolidado",
@@ -242,6 +243,18 @@ def generate_markdown_report(
             lines.append(
                 f"| {es['label_pt']} | {es.get('ref_month') or '—'} | "
                 f"{_format_pt_br(es.get('value'), 2)} | {es.get('reading', '—')} |"
+            )
+
+    if tesouro_curve_signals:
+        lines += ["", "## Sinais da Curva do Tesouro Direto (Vértices Constantes & Breakeven)", ""]
+        lines += [
+            "| Sinal | Referência | Valor | Leitura |",
+            "| --- | --- | ---: | --- |",
+        ]
+        for ts in tesouro_curve_signals:
+            lines.append(
+                f"| {ts['label_pt']} ({ts['unit']}) | {ts.get('ref_month') or '—'} | "
+                f"{_format_pt_br(ts.get('value'), 2)} | {ts.get('reading', '—')} |"
             )
 
     if global_outlook:
@@ -576,6 +589,19 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
                 "rows": int(row[2]) if row else 0,
             }
         )
+    td_row = conn.execute(
+        "SELECT MIN(ref_date), MAX(ref_date), COUNT(*) FROM raw_tesouro"
+    ).fetchone()
+    series_freshness.append(
+        {
+            "source": "Tesouro Direto",
+            "id": "raw_tesouro",
+            "label": "Taxas e PUs oficiais (diário últimos 3a + semanal desde 2016)",
+            "earliest_date": td_row[0] if td_row else None,
+            "latest_date": td_row[1] if td_row else None,
+            "rows": int(td_row[2]) if td_row else 0,
+        }
+    )
 
     db_size = settings.db_path.stat().st_size if settings.db_path.exists() else 0
     generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -641,6 +667,52 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
             "value": val,
             "reading": reading,
             "sparkline": spark,
+        })
+
+    # Síntese dos sinais da curva do Tesouro Direto usados nos cenários e ML
+    td_signal_specs = [
+        ("tesouro_be_2y", "Breakeven 2a", "% a.a.", "Inflação implícita (Fisher) de 2 anos entre Prefixado e IPCA+ bullet."),
+        ("tesouro_be_focus_gap", "Breakeven 2a − Focus", "p.p.", "Descolamento entre inflação implícita de 2 anos e expectativa Focus (inclui prêmio de risco)."),
+        ("tesouro_pre_selic_spread", "Pre 2a − Selic", "p.p.", "Inclinação curta frente à Selic meta: negativo sugere cortes; muito alto indica aperto/prêmio."),
+        ("curve_slope_pre", "Inclinação Pre (L−C)", "p.p.", "Diferença entre o vértice prefixado mais longo e o mais curto."),
+        ("tesouro_ipca_5y", "Juro Real 5a (IPCA+)", "% a.a.", "Taxa real constante de 5 anos interpolada na curva IPCA+ bullet."),
+        ("tesouro_ipca_long_delta_3m", "Δ3m Juro Real Longo", "p.p.", "Abertura (+) ou fechamento (−) trimestral do juro real longo."),
+        ("tesouro_br_us_spread_5y", "Pre 5a − Treasury 10Y", "p.p.", "Diferencial nominal entre a curva BR intermediária e o juro soberano americano."),
+        ("tesouro_curve_stress_score", "Score Stress Curva TD", "z-score", "Média causal 36m de breakeven−Focus, juro real 5a, Δ3m real longo e spread BR−EUA."),
+    ]
+    tesouro_curve_signals: list[dict[str, Any]] = []
+    for col_id, label_pt, unit_pt, tip_pt in td_signal_specs:
+        val_t: float | None = None
+        ref_t: str | None = None
+        spark_t: list[float] = []
+        if not monthly_df.empty and col_id in monthly_df.columns:
+            s_td = pd.to_numeric(monthly_df[col_id], errors="coerce").dropna()
+            if not s_td.empty:
+                last_idx_t = s_td.index[-1]
+                val_t = round(float(s_td.iloc[-1]), 3)
+                ref_t = str(monthly_df.loc[last_idx_t, "ref_month"])
+                spark_t = [round(float(v), 3) for v in s_td.tail(18).tolist()]
+        if val_t is None:
+            reading_t = "sem dados"
+        elif col_id == "tesouro_curve_stress_score":
+            reading_t = "stress elevado" if val_t >= 0.75 else ("alívio" if val_t <= -0.75 else "neutro")
+        elif col_id == "tesouro_be_focus_gap":
+            reading_t = "acima do Focus" if val_t >= 1.2 else ("abaixo do Focus" if val_t <= -0.5 else "alinhado")
+        elif col_id == "tesouro_pre_selic_spread":
+            reading_t = "aperto / prêmio" if val_t >= 2.0 else ("precifica cortes" if val_t <= -1.0 else "neutro")
+        elif col_id == "tesouro_ipca_long_delta_3m":
+            reading_t = "abertura forte" if val_t >= 0.6 else ("fechamento" if val_t <= -0.6 else "estável")
+        else:
+            reading_t = "monitorado"
+        tesouro_curve_signals.append({
+            "id": col_id,
+            "label_pt": label_pt,
+            "unit": unit_pt,
+            "tooltip_pt": tip_pt,
+            "ref_month": ref_t,
+            "value": val_t,
+            "reading": reading_t,
+            "sparkline": spark_t,
         })
 
     # Grava arquivos JSON otimizados
@@ -729,6 +801,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         "history_daily": daily[-180:],
         "target_labels": TARGET_LABELS_PT,
         "global_outlook": global_outlook,
+        "tesouro_curve_signals": tesouro_curve_signals,
     })
     _write_json(out_dir / "historico.json", {
         "runs": runs,
@@ -806,6 +879,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         portfolio_data,
         external_scores,
         global_outlook,
+        tesouro_curve_signals,
     )
     (out_dir / "report_latest.md").write_text(report_md, encoding="utf-8")
 

@@ -86,6 +86,19 @@
   <div id="triggers-list" class="triggers-grid"></div>
 </section>
 
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <div class="panel-title-row">
+        <h2>Sinais da Curva do Tesouro Direto</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler os sinais da curva do Tesouro Direto">i<span class="info-tip-box"><strong>O que mostra:</strong> vértices constantes (2Y/5Y/10Y), inflação implícita (breakeven), spreads contra Selic/Focus/EUA e o score composto de estresse da curva extraídos do Tesouro Direto.<br /><br /><strong>Como ler:</strong> quando a inflação implícita supera o Focus ou o spread pré × Selic abre, o mercado embute prêmio fiscal/inflacionário — sinal capturado tanto pelo modelo de Regra quanto pelas features do ML (Ridge). O BVAR segue enxuto nas 6 variáveis centrais.</span></button>
+      </div>
+      <div class="panel-sub" id="td-curve-signals-sub">Sinais causais que alimentam o modelo de Regra e o ML (Ridge).</div>
+    </div>
+  </div>
+  <div id="td-curve-signals-table" class="table-wrap"></div>
+</section>
+
 <div id="global-panorama" class="global-section-head">
   <h2>Panorama Global, Recessão EUA (12m) &amp; Inferências para Ativos Externos</h2>
   <p>Leitura estritamente causal da economia americana, global e de commodities — base preparatória para um futuro portfólio internacional (Ouro, Petróleo, Ações EUA, Globais e Agrárias).</p>

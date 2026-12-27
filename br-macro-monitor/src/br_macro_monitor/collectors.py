@@ -337,7 +337,13 @@ def collect_bcb_focus(
     return res
 
 
-def parse_tesouro_csv(content: bytes, *, cutoff_date: date | None = None, ingested_at: str | None = None) -> list[tuple[Any, ...]]:
+def parse_tesouro_csv(
+    content: bytes,
+    *,
+    cutoff_date: date | None = None,
+    weekly_before_date: date | None = None,
+    ingested_at: str | None = None,
+) -> list[tuple[Any, ...]]:
     """Parser resiliente a encoding/separador para CSV público do Tesouro Transparente."""
     now_iso = ingested_at or utc_now_iso()
     text: str | None = None
@@ -384,6 +390,7 @@ def parse_tesouro_csv(content: bytes, *, cutoff_date: date | None = None, ingest
         "Tesouro IGPM+",
     )
     cutoff_iso = cutoff_date.isoformat() if cutoff_date else None
+    weekly_iso = weekly_before_date.isoformat() if weekly_before_date else None
     rows: list[tuple[Any, ...]] = []
 
     for rec in df.to_dict(orient="records"):
@@ -395,11 +402,15 @@ def parse_tesouro_csv(content: bytes, *, cutoff_date: date | None = None, ingest
         if raw_base is None or raw_venc is None:
             continue
         try:
-            ref_dt = pd.to_datetime(raw_base, dayfirst=True).date().isoformat()
+            ref_d = pd.to_datetime(raw_base, dayfirst=True).date()
+            ref_dt = ref_d.isoformat()
             mat_dt = pd.to_datetime(raw_venc, dayfirst=True).date().isoformat()
         except Exception:  # noqa: BLE001
             continue
         if cutoff_iso and ref_dt < cutoff_iso:
+            continue
+        # Mantém consistência com compact_raw_tables: antes da janela diária, preserva só sextas-feiras
+        if weekly_iso and ref_dt < weekly_iso and ref_d.weekday() != 4:
             continue
         rows.append(
             (
@@ -535,7 +546,8 @@ def parse_tesouro_api_json(
 def collect_tesouro(conn: Any, settings: Settings) -> SourceResult:
     """Coleta taxas indicativas e PUs do Tesouro Direto (CSV oficial + API treasurybondsinfo.json)."""
     res = SourceResult(source="tesouro_direto", status="ok")
-    cutoff = date.today() - timedelta(days=settings.tesouro_retention_days)
+    history_cutoff = settings.history_start_date
+    weekly_before = date.today() - timedelta(days=settings.tesouro_retention_days)
     now_iso = utc_now_iso()
     try:
         with httpx.Client(timeout=max(settings.http_timeout_seconds, 45.0), follow_redirects=True) as client:
@@ -550,9 +562,16 @@ def collect_tesouro(conn: Any, settings: Settings) -> SourceResult:
                 backoff_base=settings.http_backoff_base,
                 label="Tesouro Direto CSV",
             )
-            rows = parse_tesouro_csv(content, cutoff_date=cutoff, ingested_at=now_iso)
+            rows = parse_tesouro_csv(
+                content,
+                cutoff_date=history_cutoff,
+                weekly_before_date=weekly_before,
+                ingested_at=now_iso,
+            )
             res.rows_upserted = upsert_raw_tesouro(conn, rows)
             res.details["rows_parsed"] = len(rows)
+            res.details["history_cutoff"] = history_cutoff.isoformat()
+            res.details["weekly_before"] = weekly_before.isoformat()
 
             # Enriquecimento oficial opcional via API JSON do Tesouro Direto (resiliente a bloqueios)
             try:

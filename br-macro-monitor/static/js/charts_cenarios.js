@@ -361,6 +361,36 @@ document.addEventListener('DOMContentLoaded', async () => {
       <ul>${(f.triggers || []).map((t) => `<li>${t}</li>`).join('')}</ul>
     </div>`).join('');
 
+  // ---- Sinais da Curva do Tesouro Direto ----
+  const tdSignals = data.tesouro_curve_signals || [];
+  const tdSubEl = document.getElementById('td-curve-signals-sub');
+  const tdTableEl = document.getElementById('td-curve-signals-table');
+  const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  if (tdTableEl) {
+    if (!tdSignals.length) {
+      tdTableEl.innerHTML = '<div class="chart-error">Aguardando série histórica do Tesouro Direto (execute coleta com skip_ingest: false).</div>';
+    } else {
+      const refMonths = tdSignals.map((s) => s.ref_month).filter(Boolean).sort();
+      if (tdSubEl && refMonths.length) {
+        tdSubEl.textContent = `Sinais causais que alimentam o modelo de Regra e o ML (Ridge) · ref. ${refMonths[refMonths.length - 1]}.`;
+      }
+      BRMM.createInteractiveTable('td-curve-signals-table', {
+        rows: tdSignals,
+        pageSize: 10,
+        columns: [
+          {
+            key: 'label_pt',
+            label: 'Sinal da Curva',
+            render: (v, r) => `${escHtml(v)}${r.tooltip_pt ? `<div class="panel-sub" style="margin-top:2px;font-size:0.75rem;">${escHtml(r.tooltip_pt)}</div>` : ''}`,
+          },
+          { key: 'ref_month', label: 'Ref.' },
+          { key: 'value', label: 'Valor', numeric: true, render: (v, r) => (v === null || v === undefined ? '—' : `${BRMM.fmtNum(v, 2)} ${escHtml(r.unit || '')}`) },
+          { key: 'reading', label: 'Leitura', render: (v) => escHtml(v || '—') },
+        ],
+      });
+    }
+  }
+
   // ---- Panorama Global, Recessão EUA & Inferências para Portfólio Global ----
   const go = data.global_outlook || {};
   const rec = go.us_recession || {};
@@ -369,7 +399,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const gScens = go.global_scenarios || [];
   const gAssets = go.asset_inferences || [];
   const gCorr = go.correlation || { labels: [], matrix: [], n_months: 0 };
-  const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
   const metaEl = document.getElementById('cenarios-meta');
   if (metaEl && rec.available && greg.label) {

@@ -134,6 +134,7 @@ def _calibrate_probabilities(
     global_demand_score: float = 0.0,
     gold_demand_score: float = 0.0,
     agri_demand_score: float = 0.0,
+    curve_stress_score: float = 0.0,
 ) -> dict[str, float]:
     """Calibra probabilidades transparentes que somam exatamente 100%."""
     risk_index = (
@@ -146,6 +147,7 @@ def _calibrate_probabilities(
         + 0.08 * np.clip(gold_demand_score, -2.0, 2.0)
         - 0.12 * np.clip(global_demand_score, -2.0, 2.0)
         - 0.08 * np.clip(agri_demand_score, -2.0, 2.0)
+        + 0.10 * np.clip(curve_stress_score, -2.0, 2.0)
     )
     # Base ancorada em 55%; inclinação para pessimista ou otimista conforme índice de risco
     p_pess = float(np.clip(0.24 + 0.10 * risk_index, 0.12, 0.48))
@@ -312,6 +314,9 @@ def generate_outlook(
     def _m_val(col: str) -> float:
         return float(last_m[col]) if col in last_m.index and pd.notna(last_m[col]) else 0.0
 
+    def _m_opt(col: str) -> float | None:
+        return float(last_m[col]) if col in last_m.index and pd.notna(last_m[col]) else None
+
     growth_score = _m_val("regime_growth_score")
     inflation_score = _m_val("regime_inflation_score")
     fiscal_pressure = _m_val("fiscal_pressure")
@@ -323,7 +328,20 @@ def generate_outlook(
     gold_demand_score = _m_val("gold_demand_score")
     agri_demand_score = _m_val("agri_demand_score")
 
-    regime_label, regime_summary = classify_regime(growth_score, inflation_score, fiscal_pressure, global_fci)
+    # Sinais opcionais da curva do Tesouro Direto (None = sem ajuste artificial se série faltar)
+    td_curve_stress_opt = _m_opt("tesouro_curve_stress_score")
+    td_curve_stress = td_curve_stress_opt if td_curve_stress_opt is not None else 0.0
+    td_be_focus_gap = _m_opt("tesouro_be_focus_gap")
+    td_pre_selic_spread = _m_opt("tesouro_pre_selic_spread")
+    td_ipca_long_d3m = _m_opt("tesouro_ipca_long_delta_3m")
+
+    regime_label, regime_summary = classify_regime(
+        growth_score,
+        inflation_score,
+        fiscal_pressure,
+        global_fci,
+        curve_stress_score=td_curve_stress_opt,
+    )
     ext_notes: list[str] = []
     if us_inflation_score >= 0.6:
         ext_notes.append("inflação EUA pressionada")
@@ -344,6 +362,22 @@ def generate_outlook(
     if ext_notes:
         regime_summary = f"{regime_summary} Sinais externos: {', '.join(ext_notes)}."
 
+    curve_notes: list[str] = []
+    if td_be_focus_gap is not None and td_be_focus_gap >= 1.2:
+        curve_notes.append("inflação implícita (breakeven 2a) bem acima do Focus")
+    elif td_be_focus_gap is not None and td_be_focus_gap <= -0.5:
+        curve_notes.append("breakeven 2a abaixo do Focus")
+    if td_pre_selic_spread is not None and td_pre_selic_spread >= 2.0:
+        curve_notes.append("curva Pre 2a precificando aperto ou prêmio elevado")
+    elif td_pre_selic_spread is not None and td_pre_selic_spread <= -1.0:
+        curve_notes.append("curva Pre 2a precificando cortes de Selic")
+    if td_ipca_long_d3m is not None and td_ipca_long_d3m >= 0.6:
+        curve_notes.append("abertura forte no juro real longo (3m)")
+    elif td_ipca_long_d3m is not None and td_ipca_long_d3m <= -0.6:
+        curve_notes.append("fechamento relevante no juro real longo (3m)")
+    if curve_notes:
+        regime_summary = f"{regime_summary} Curva Tesouro Direto: {', '.join(curve_notes)}."
+
     probs = _calibrate_probabilities(
         growth_score,
         inflation_score,
@@ -354,6 +388,7 @@ def generate_outlook(
         global_demand_score=global_demand_score,
         gold_demand_score=gold_demand_score,
         agri_demand_score=agri_demand_score,
+        curve_stress_score=td_curve_stress,
     )
     horizons = (settings.horizon_du_short, settings.horizon_du_macro)
 
@@ -381,6 +416,7 @@ def generate_outlook(
                     0.03 * global_demand_score
                     + 0.015 * agri_demand_score
                     - 0.015 * gold_demand_score
+                    - 0.015 * float(np.clip(td_curve_stress, -2.0, 2.0))
                 )
                 recent_slope_1y = cur * float(
                     np.clip(0.06 - 0.04 * global_fci + 0.02 * growth_score + ext_eq, -0.10, 0.18)
@@ -409,17 +445,27 @@ def generate_outlook(
             else:
                 base_val = cur + recent_slope_1y * scale
 
-            # Ajustes externos limitados (repasses de commodities agrárias, termos de troca e demanda defensiva)
+            # Ajustes externos e da curva do Tesouro Direto (limitados e somente se a série estiver disponível)
             if var == "ipca_12m":
                 base_val += 0.18 * float(np.clip(agri_demand_score, -2.0, 2.0)) * scale
+                if td_be_focus_gap is not None:
+                    # Desconta prêmio típico de liquidez/risco (~0,50 p.p.) embutido no breakeven
+                    base_val += 0.10 * float(np.clip(td_be_focus_gap - 0.50, -2.5, 2.5)) * scale
+            elif var == "selic_meta":
+                if td_pre_selic_spread is not None:
+                    # Desconta prêmio de prazo típico (~0,60 p.p.) entre Prefixado 2a e Selic spot
+                    base_val += 0.15 * float(np.clip(td_pre_selic_spread - 0.60, -3.5, 3.5)) * scale
             elif var == "ptax_venda":
                 fx_adj = (
                     -0.015 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5))
                     + 0.012 * float(np.clip(gold_demand_score, -2.0, 2.0))
+                    + 0.008 * float(np.clip(td_curve_stress, -2.0, 2.0))
                 )
                 base_val += cur * fx_adj * scale
             elif var == "ibcbr_sa":
                 base_val += cur * 0.006 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5)) * scale
+                if td_ipca_long_d3m is not None:
+                    base_val -= cur * 0.004 * float(np.clip(td_ipca_long_d3m, -2.5, 2.5)) * scale
 
             # Spreads dos cenários Pessimista e Otimista
             pess_val = base_val + sign_pess * (0.95 * vol_h)

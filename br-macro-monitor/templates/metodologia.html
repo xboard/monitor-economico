@@ -101,7 +101,7 @@
   <p>O bloco <strong>Cenários Calibrados (252 DU)</strong> da <em>Visão Executiva</em> resume o <strong>modelo por Regra</strong> para o horizonte de 12 meses úteis (<code>horizon_du = 252</code>), exibindo os 3 cenários (<em>Pessimista</em>, <em>Base</em> e <em>Otimista</em>) e as projeções de <strong>IPCA 12m</strong>, <strong>Selic Meta</strong>, <strong>Câmbio PTAX</strong> e <strong>Ibovespa</strong>. As demais variáveis (IBC-Br e DBGG/PIB) seguem exatamente a mesma lógica e aparecem na página <em>Cenários</em>.</p>
 
   <h3>1. Índice de risco composto (<code>risk_index</code>)</h3>
-  <p>As probabilidades partem de nove sinais causais (5 domésticos/globais + 4 externos compostos, sem <em>look-ahead</em>, usando dados até <code>as_of_date</code>) combinados em uma soma ponderada:</p>
+  <p>As probabilidades partem de dez sinais causais (5 domésticos/globais + 4 externos compostos + 1 sinal de curva soberana local do Tesouro Direto, sem <em>look-ahead</em>, usando dados até <code>as_of_date</code>) combinados em uma soma ponderada:</p>
   <div class="table-wrap">
     <table class="data-table">
       <thead>
@@ -167,10 +167,16 @@
           <td>−0,08</td>
           <td>[−2,0; +2,0]</td>
         </tr>
+        <tr>
+          <td><strong>Stress da Curva TD</strong> (<code>tesouro_curve_stress_score</code>)</td>
+          <td>Média z-score 36m de (Breakeven 2a − Focus), Juro Real 5a (IPCA+), Δ3m Real Longo e (Pre 5a − Treasury 10Y)</td>
+          <td>+0,10</td>
+          <td>[−2,0; +2,0]</td>
+        </tr>
       </tbody>
     </table>
   </div>
-  <p><code>risk_index = 0,32·inflação − 0,22·crescimento + 0,18·(fiscal/3) + 0,16·global_fci + 0,12·div_Focus + 0,10·infl_EUA + 0,08·ouro − 0,12·dem_global − 0,08·agro</code>. Quanto maior o índice, mais inclinado para o cenário adverso; quanto mais negativo, mais construtivo (termos de troca favoráveis via demanda global e agrária reduzem o risco agregado brasileiro).</p>
+  <p><code>risk_index = 0,32·inflação − 0,22·crescimento + 0,18·(fiscal/3) + 0,16·global_fci + 0,12·div_Focus + 0,10·infl_EUA + 0,08·ouro − 0,12·dem_global − 0,08·agro + 0,10·stress_curva_TD</code>. Quanto maior o índice, mais inclinado para o cenário adverso; quanto mais negativo, mais construtivo (termos de troca favoráveis e alívio na curva soberana reduzem o risco agregado brasileiro). Quando não há histórico do Tesouro Direto em uma execução, o termo entra neutro (0).</p>
 
   <h3>2. Probabilidades calibradas (soma exata = 100%)</h3>
   <p>• <strong>Pessimista:</strong> <code>clip(0,24 + 0,10 × risk_index; 0,12; 0,48)</code> (entre 12% e 48%).</p>
@@ -178,11 +184,12 @@
   <p>• <strong>Base:</strong> <code>1 − P(Pessimista) − P(Otimista)</code> — com todos os sinais neutros (<code>risk_index = 0</code>), o ponto de partida é <strong>24% Pessimista, 55% Base e 21% Otimista</strong>. Os arredondamentos fecham exatamente em 100%.</p>
 
   <h3>3. Como saem os números de cada cenário (e ajustes externos)</h3>
-  <p>O cenário <strong>Base</strong> parte da projeção ancorada no Focus/tendência e recebe pequenos ajustes externos escalados pelo horizonte (<code>scale = h / 252</code>):</p>
-  <p>• <strong>IPCA 12m:</strong> <code>+0,18 × clip(agri_demand_score; −2; 2) × scale</code> p.p. (repasse de alimentos/commodities agrárias).</p>
-  <p>• <strong>Câmbio PTAX:</strong> <code>PTAX<sub>0</sub> × (−0,015·clip(global + 0,5·agro; −2,5; 2,5) + 0,012·clip(ouro; −2; 2)) × scale</code> (termos de troca vs. aversão a risco).</p>
-  <p>• <strong>IBC-Br:</strong> <code>IBC<sub>0</sub> × 0,006·clip(global + 0,5·agro; −2,5; 2,5) × scale</code>.</p>
-  <p>• <strong>Ibovespa:</strong> incorpora <code>+0,03·global + 0,015·agro − 0,015·ouro</code> na deriva anual (recortada em <code>[−10%; +18%]</code>).</p>
+  <p>O cenário <strong>Base</strong> parte da projeção ancorada no Focus/tendência e recebe pequenos ajustes externos e da curva do Tesouro Direto (aplicados somente quando a série existe), escalados pelo horizonte (<code>scale = h / 252</code>):</p>
+  <p>• <strong>IPCA 12m:</strong> <code>+0,18 × clip(agri_demand_score; −2; 2) × scale + 0,10 × clip(breakeven_2a − Focus − 0,50; −2,5; 2,5) × scale</code> p.p. (desconta prêmio típico de liquidez/risco de 0,50 p.p. no breakeven).</p>
+  <p>• <strong>Selic Meta:</strong> <code>+0,15 × clip(Pre_2a − Selic − 0,60; −3,5; 3,5) × scale</code> p.p. (desconta prêmio de prazo típico de 0,60 p.p.).</p>
+  <p>• <strong>Câmbio PTAX:</strong> <code>PTAX<sub>0</sub> × (−0,015·clip(global + 0,5·agro; −2,5; 2,5) + 0,012·clip(ouro; −2; 2) + 0,008·clip(stress_curva_TD; −2; 2)) × scale</code> (termos de troca vs. aversão a risco e prêmio doméstico).</p>
+  <p>• <strong>IBC-Br:</strong> <code>IBC<sub>0</sub> × (0,006·clip(global + 0,5·agro; −2,5; 2,5) − 0,004·clip(Δ3m_real_longo; −2,5; 2,5)) × scale</code>.</p>
+  <p>• <strong>Ibovespa:</strong> incorpora <code>+0,03·global + 0,015·agro − 0,015·ouro − 0,015·stress_curva_TD</code> na deriva anual (recortada em <code>[−10%; +18%]</code>).</p>
   <p>A partir da projeção Base, aplicam-se deslocamentos proporcionais à volatilidade do horizonte (<code>vol_h</code>, que mistura histórico recente e dispersão do Focus quando disponível):</p>
   <p>• <strong>Pessimista:</strong> <code>Base + sinal × (0,95 × vol_h)</code></p>
   <p>• <strong>Otimista:</strong> <code>Base − sinal × (0,85 × vol_h)</code></p>
@@ -261,44 +268,44 @@
       <tbody>
         <tr>
           <td><strong>IPCA 12m</strong> (<code>ipca_12m</code>)</td>
-          <td class="num">7</td>
-          <td><code>ipca_accel_3m</code>, <code>cores_mean</code>, <code>ipca_difusao</code>, <code>real_rate_ex_ante</code>, <code>focus_ipca_y1</code>, <code>ptax_yoy</code>, <code>agri_demand_score</code></td>
-          <td>Aceleração trimestral, média dos núcleos, difusão, juro real ex-ante, expectativa t+1, repasse cambial 12m e pressão agrária</td>
+          <td class="num">9</td>
+          <td><code>ipca_accel_3m</code>, <code>cores_mean</code>, <code>ipca_difusao</code>, <code>real_rate_ex_ante</code>, <code>focus_ipca_y1</code>, <code>ptax_yoy</code>, <code>agri_demand_score</code>, <code>tesouro_be_2y</code>, <code>tesouro_be_focus_gap</code></td>
+          <td>Aceleração trimestral, núcleos, difusão, juro real ex-ante, Focus t+1, câmbio 12m, agro, breakeven 2a e seu descolamento vs. Focus</td>
         </tr>
         <tr>
           <td><strong>Selic Meta</strong> (<code>selic_meta</code>)</td>
-          <td class="num">6</td>
-          <td><code>selic_focus_gap</code>, <code>ipca_gap</code>, <code>real_rate_ex_ante</code>, <code>ibcbr_yoy</code>, <code>focus_ipca_y1</code>, <code>selic_delta_3m</code></td>
-          <td>Distância para o Focus (ano corrente), desvio do IPCA frente à meta (3,0%), juro real, hiato/atividade, Focus IPCA t+1 e inércia da Selic em 3m</td>
+          <td class="num">8</td>
+          <td><code>selic_focus_gap</code>, <code>ipca_gap</code>, <code>real_rate_ex_ante</code>, <code>ibcbr_yoy</code>, <code>focus_ipca_y1</code>, <code>selic_delta_3m</code>, <code>tesouro_pre_selic_spread</code>, <code>curve_slope_pre</code></td>
+          <td>Distância para o Focus, desvio do IPCA frente à meta (3,0%), juro real, atividade, Focus IPCA t+1, inércia 3m, spread Pre 2a−Selic e inclinação da curva</td>
         </tr>
         <tr>
           <td><strong>Câmbio PTAX</strong> (<code>ptax_venda</code>)</td>
-          <td class="num">7</td>
-          <td><code>ptax_delta_3m_pct</code>, <code>real_rate_ex_ante</code>, <code>dtwexbgs_yoy</code>, <code>dgs10</code>, <code>fiscal_pressure</code>, <code>global_demand_score</code>, <code>gold_demand_score</code></td>
-          <td>Momentum cambial 3m, diferencial de juro real, dólar global 12m, Treasury 10a, fiscal 12m, demanda global (termos de troca) e demanda defensiva por ouro</td>
+          <td class="num">9</td>
+          <td><code>ptax_delta_3m_pct</code>, <code>real_rate_ex_ante</code>, <code>dtwexbgs_yoy</code>, <code>dgs10</code>, <code>fiscal_pressure</code>, <code>global_demand_score</code>, <code>gold_demand_score</code>, <code>tesouro_br_us_spread_5y</code>, <code>tesouro_ipca_long_delta_3m</code></td>
+          <td>Momentum cambial, juro real, dólar global, Treasury 10a, fiscal 12m, demanda global, ouro, diferencial Pre 5a−UST10Y e abertura do juro real longo</td>
         </tr>
         <tr>
           <td><strong>IBC-Br</strong> (<code>ibcbr_sa</code>)</td>
-          <td class="num">7</td>
-          <td><code>ibcbr_yoy</code>, <code>ibcbr_qoq_ann</code>, <code>real_rate_ex_ante</code>, <code>focus_pib_y0</code>, <code>global_fci</code>, <code>global_demand_score</code>, <code>agri_demand_score</code></td>
-          <td>Dinâmica de atividade (YoY e QoQ anualizado), aperto monetário, expectativa Focus de PIB, condições globais, ciclo industrial global e agro</td>
+          <td class="num">9</td>
+          <td><code>ibcbr_yoy</code>, <code>ibcbr_qoq_ann</code>, <code>real_rate_ex_ante</code>, <code>focus_pib_y0</code>, <code>global_fci</code>, <code>global_demand_score</code>, <code>agri_demand_score</code>, <code>curve_slope_pre</code>, <code>tesouro_ipca_5y</code></td>
+          <td>Dinâmica de atividade, aperto monetário, Focus PIB, condições globais, ciclo industrial global, agro, inclinação nominal e juro real 5a</td>
         </tr>
         <tr>
           <td><strong>DBGG / PIB</strong> (<code>dbgg_pib</code>)</td>
-          <td class="num">4</td>
-          <td><code>dbgg_delta_12m</code>, <code>real_rate_ex_post</code>, <code>ibcbr_yoy</code>, <code>selic_meta</code></td>
-          <td>Inércia da dívida em 12m, juro real ex-post, crescimento do IBC-Br e custo nominal da Selic</td>
+          <td class="num">6</td>
+          <td><code>dbgg_delta_12m</code>, <code>real_rate_ex_post</code>, <code>ibcbr_yoy</code>, <code>selic_meta</code>, <code>tesouro_ipca_5y</code>, <code>tesouro_curve_stress_score</code></td>
+          <td>Inércia da dívida em 12m, juro real ex-post, crescimento do IBC-Br, Selic, juro real 5a e stress da curva local</td>
         </tr>
         <tr>
           <td><strong>Ibovespa</strong> (<code>bvsp</code>)</td>
-          <td class="num">7</td>
-          <td><code>bvsp_yoy</code>, <code>real_rate_ex_ante</code>, <code>global_fci</code>, <code>dgs10</code>, <code>ibcbr_yoy</code>, <code>global_demand_score</code>, <code>us_inflation_score</code></td>
-          <td>Momentum 12m da bolsa, juro real ex-ante, aperto financeiro global, Treasury 10a, atividade doméstica, demanda global e inflação EUA</td>
+          <td class="num">9</td>
+          <td><code>bvsp_yoy</code>, <code>real_rate_ex_ante</code>, <code>global_fci</code>, <code>dgs10</code>, <code>ibcbr_yoy</code>, <code>global_demand_score</code>, <code>us_inflation_score</code>, <code>tesouro_ipca_5y</code>, <code>tesouro_ipca_long_delta_3m</code></td>
+          <td>Momentum 12m da bolsa, juro real ex-ante, FCI global, Treasury 10a, atividade, demanda global, inflação EUA e nível/variação do juro real longo</td>
         </tr>
       </tbody>
     </table>
   </div>
-  <p>Todas as features derivadas são estritamente causais (apenas passado → presente): <code>ipca_gap = IPCA_12m − 3,0</code>; <code>selic_focus_gap = Focus_Selic_y0 − Selic</code>; <code>selic_delta_3m = Δ3m(Selic)</code>; <code>ptax_yoy</code>, <code>dtwexbgs_yoy</code> e <code>bvsp_yoy</code> são variações percentuais em 12 meses; e <code>ptax_delta_3m_pct</code> é a variação percentual em 3 meses.</p>
+  <p>Todas as features derivadas são estritamente causais (apenas passado → presente): <code>ipca_gap = IPCA_12m − 3,0</code>; <code>selic_focus_gap = Focus_Selic_y0 − Selic</code>; <code>selic_delta_3m = Δ3m(Selic)</code>; <code>ptax_yoy</code>, <code>dtwexbgs_yoy</code> e <code>bvsp_yoy</code> são variações percentuais em 12 meses; e <code>ptax_delta_3m_pct</code> é a variação percentual em 3 meses. O histórico oficial do Tesouro Transparente (<code>raw_tesouro</code>) preserva dados <strong>diários nos últimos 3 anos</strong> e fechamentos <strong>semanais (sextas-feiras) desde 2016</strong> para manter o SQLite compacto e dar profundidade às séries mensais.</p>
   <p>• <strong>Validação cruzada expansiva com purga (<em>Purged Walk-Forward CV</em>):</strong> um ponto de treino só entra na validação se seu alvo futuro já tiver ocorrido antes da data validada (<code>t_treino + h ≤ t_val</code>). Imputação por mediana e padronização (<em>z-score</em>) são ajustadas <strong>exclusivamente dentro de cada fold de treino</strong>.</p>
   <p>• <strong>Regularização L2 + <em>Shrinkage</em> adaptativo:</strong> o hiperparâmetro <code>α</code> é escolhido fora da amostra na grade <code>[0,3; 1; 3; 10; 30; 100; 300]</code> (evitando tanto overfitting com <code>α</code> baixo quanto underfitting com <code>α</code> alto). Em seguida, aplica-se um peso de encolhimento (<code>0,00</code> a <code>1,00</code>) em direção ao modelo ingênuo (<code>Δy = 0</code>): se o Ridge não superar o passeio aleatório fora da amostra, seu peso é automaticamente reduzido.</p>
   <p>• <strong>Intervalo de confiança de 80% e 95% (<em>Conformal Prediction</em>):</strong> em vez de assumir erros Gaussianos, os quantis de amostra finita dos resíduos fora da amostra da CV definem as faixas <code>[ŷ − q<sub>80</sub>, ŷ + q<sub>80</sub>]</code> e <code>[ŷ − q<sub>95</sub>, ŷ + q<sub>95</sub>]</code> (<code>conformal_oos</code> quando há ≥ 12 resíduos; fallback Normal caso contrário). A cobertura empírica (<code>cv_cov_80</code>) é publicada ao lado da projeção.</p>

@@ -87,6 +87,37 @@ def _extract_focus_12m_daily(conn: sqlite3.Connection, *, as_of_date: str | None
     return s
 
 
+def _interp_curve_rate(points: list[tuple[float, float]], target_years: float) -> float:
+    """Interpolação linear causal de taxa para prazo constante (sem extrapolação extrema)."""
+    if not points:
+        return float("nan")
+    pts = sorted(points, key=lambda x: x[0])
+    if len(pts) == 1:
+        return pts[0][1] if abs(pts[0][0] - target_years) <= 1.25 else float("nan")
+    if target_years < pts[0][0] - 0.5 or target_years > pts[-1][0] + 0.5:
+        return float("nan")
+    if target_years <= pts[0][0]:
+        return pts[0][1]
+    if target_years >= pts[-1][0]:
+        return pts[-1][1]
+    for i in range(len(pts) - 1):
+        x0, y0 = pts[i]
+        x1, y1 = pts[i + 1]
+        if x0 <= target_years <= x1:
+            if abs(x1 - x0) < 1e-9:
+                return y0
+            t = (target_years - x0) / (x1 - x0)
+            return y0 + t * (y1 - y0)
+    return float("nan")
+
+
+def _fisher_breakeven(pre_rate: float, ipca_rate: float) -> float:
+    if not (np.isfinite(pre_rate) and np.isfinite(ipca_rate)) or ipca_rate <= -50.0:
+        return float("nan")
+    be = ((1.0 + pre_rate / 100.0) / (1.0 + ipca_rate / 100.0) - 1.0) * 100.0
+    return float(be) if (np.isfinite(be) and -5.0 < be < 30.0) else float("nan")
+
+
 def _extract_tesouro_curve_daily(conn: sqlite3.Connection, *, as_of_date: str | None = None) -> pd.DataFrame:
     sql = """
         SELECT ref_date, bond_type, maturity_date, sell_rate, buy_rate
@@ -109,15 +140,44 @@ def _extract_tesouro_curve_daily(conn: sqlite3.Connection, *, as_of_date: str | 
 
     records: list[dict[str, Any]] = []
     for ref_dt, grp in df.groupby("ref_dt"):
-        pre = grp[grp["bond_type"].str.startswith("Tesouro Prefixado")].sort_values("years_to_mat")
-        ipca = grp[grp["bond_type"].str.startswith("Tesouro IPCA+")].sort_values("years_to_mat")
+        pre_all = grp[grp["bond_type"].str.startswith("Tesouro Prefixado")].sort_values("years_to_mat")
+        ipca_all = grp[grp["bond_type"].str.startswith("Tesouro IPCA+")].sort_values("years_to_mat")
+
+        # Prioriza títulos bullet (sem cupom semestral) para interpolar vértices constantes mais limpos
+        pre_bullet = pre_all[~pre_all["bond_type"].str.contains("Juros", case=False, na=False)]
+        ipca_bullet = ipca_all[~ipca_all["bond_type"].str.contains("Juros", case=False, na=False)]
+        pre_fit = pre_bullet if len(pre_bullet) >= 2 else pre_all
+        ipca_fit = ipca_bullet if len(ipca_bullet) >= 2 else ipca_all
+
+        pre_pts = [(float(y), float(r)) for y, r in zip(pre_fit["years_to_mat"], pre_fit["rate"], strict=False)]
+        ipca_pts = [(float(y), float(r)) for y, r in zip(ipca_fit["years_to_mat"], ipca_fit["rate"], strict=False)]
+
+        pre_2y = _interp_curve_rate(pre_pts, 2.0)
+        pre_5y = _interp_curve_rate(pre_pts, 5.0)
+        ipca_2y = _interp_curve_rate(ipca_pts, 2.0)
+        ipca_5y = _interp_curve_rate(ipca_pts, 5.0)
+        ipca_10y = _interp_curve_rate(ipca_pts, 10.0)
+
+        pre_short = float(pre_all["rate"].iloc[0]) if not pre_all.empty else float("nan")
+        pre_long = float(pre_all["rate"].iloc[-1]) if len(pre_all) >= 2 else pre_short
+        ipca_short = float(ipca_all["rate"].iloc[0]) if not ipca_all.empty else float("nan")
+        ipca_long = float(ipca_all["rate"].iloc[-1]) if len(ipca_all) >= 2 else ipca_short
+
         records.append(
             {
                 "ref_dt": ref_dt,
-                "tesouro_pre_short": float(pre["rate"].iloc[0]) if not pre.empty else np.nan,
-                "tesouro_pre_long": float(pre["rate"].iloc[-1]) if len(pre) >= 2 else (float(pre["rate"].iloc[0]) if not pre.empty else np.nan),
-                "tesouro_ipca_short": float(ipca["rate"].iloc[0]) if not ipca.empty else np.nan,
-                "tesouro_ipca_long": float(ipca["rate"].iloc[-1]) if len(ipca) >= 2 else (float(ipca["rate"].iloc[0]) if not ipca.empty else np.nan),
+                "tesouro_pre_short": pre_short,
+                "tesouro_pre_long": pre_long,
+                "tesouro_ipca_short": ipca_short,
+                "tesouro_ipca_long": ipca_long,
+                "tesouro_pre_2y": pre_2y,
+                "tesouro_pre_5y": pre_5y,
+                "tesouro_ipca_2y": ipca_2y,
+                "tesouro_ipca_5y": ipca_5y,
+                "tesouro_ipca_10y": ipca_10y,
+                "tesouro_be_2y": _fisher_breakeven(pre_2y, ipca_2y),
+                "tesouro_be_5y": _fisher_breakeven(pre_5y, ipca_5y),
+                "curve_slope_ipca": (ipca_long - ipca_short) if (np.isfinite(ipca_long) and np.isfinite(ipca_short)) else float("nan"),
             }
         )
     out = pd.DataFrame(records).set_index("ref_dt").sort_index()
@@ -130,6 +190,7 @@ def classify_regime(
     inflation_score: float | None,
     fiscal_pressure: float | None = None,
     global_fci: float | None = None,
+    curve_stress_score: float | None = None,
 ) -> tuple[str, str]:
     """Classificação determinística e auditável de regime macro (Crescimento × Inflação)."""
     if growth_score is None or np.isnan(growth_score) or inflation_score is None or np.isnan(inflation_score):
@@ -162,6 +223,11 @@ def classify_regime(
             extras.append("ambiente global restritivo")
         elif global_fci <= -0.75:
             extras.append("ambiente global construtivo")
+    if curve_stress_score is not None and not np.isnan(curve_stress_score):
+        if curve_stress_score >= 0.75:
+            extras.append("prêmio de curva local elevado (Tesouro Direto)")
+        elif curve_stress_score <= -0.75:
+            extras.append("alívio na curva de juros doméstica (Tesouro Direto)")
 
     summary = base_desc if not extras else f"{base_desc} Contexto adicional: {', '.join(extras)}."
     return label, summary
@@ -329,9 +395,24 @@ def build_macro_panels(
         ((1.0 + daily["focus_selic_12m"] / 100.0) / (1.0 + daily["focus_ipca_12m"] / 100.0)) - 1.0
     ) * 100.0
 
-    # Curva Tesouro Direto
+    # Curva Tesouro Direto (vértices brutos + prazos constantes + breakevens Fisher)
     td = _extract_tesouro_curve_daily(conn, as_of_date=as_of_date)
-    for col in ("tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long", "curve_slope_pre"):
+    td_cols = (
+        "tesouro_pre_short",
+        "tesouro_pre_long",
+        "tesouro_ipca_short",
+        "tesouro_ipca_long",
+        "curve_slope_pre",
+        "tesouro_pre_2y",
+        "tesouro_pre_5y",
+        "tesouro_ipca_2y",
+        "tesouro_ipca_5y",
+        "tesouro_ipca_10y",
+        "tesouro_be_2y",
+        "tesouro_be_5y",
+        "curve_slope_ipca",
+    )
+    for col in td_cols:
         if not td.empty and col in td.columns:
             daily[col] = (
                 td[col].reindex(bday_idx.union(pd.DatetimeIndex(td.index)))
@@ -341,6 +422,13 @@ def build_macro_panels(
             )
         else:
             daily[col] = np.nan
+
+    daily["tesouro_pre_selic_spread"] = (
+        daily["tesouro_pre_2y"].combine_first(daily["tesouro_pre_short"]) - daily["selic_meta"]
+    )
+    daily["tesouro_br_us_spread_5y"] = (
+        daily["tesouro_pre_5y"].combine_first(daily["tesouro_pre_long"]) - daily["dgs10"]
+    )
 
     # Índice composto de condições financeiras globais (positivo = mais restritivo)
     z_dgs10 = _safe_zscore(daily["dgs10"], window=252, min_periods=40)
@@ -405,6 +493,21 @@ def build_macro_panels(
     m_daily["focus_div_ipca"] = m_daily["focus_top5_ipca_y0"] - m_daily["focus_ipca_y0"]
     m_daily["focus_div_selic"] = m_daily["focus_top5_selic_y0"] - m_daily["focus_selic_y0"]
 
+    # Sinais mensais derivados da curva do Tesouro Direto (estritamente causais)
+    be_focus_ref = m_daily["focus_ipca_12m"].combine_first(m_daily["focus_ipca_y1"])
+    m_daily["tesouro_be_focus_gap"] = m_daily["tesouro_be_2y"] - be_focus_ref
+    real_long_ref = m_daily["tesouro_ipca_5y"].combine_first(m_daily["tesouro_ipca_long"])
+    m_daily["tesouro_ipca_long_delta_3m"] = real_long_ref.diff(3)
+    m_daily["tesouro_curve_stress_score"] = pd.concat(
+        [
+            _safe_zscore(m_daily["tesouro_be_focus_gap"], window=36, min_periods=6).clip(-3.0, 3.0),
+            _safe_zscore(real_long_ref, window=36, min_periods=6).clip(-3.0, 3.0),
+            _safe_zscore(m_daily["tesouro_ipca_long_delta_3m"], window=36, min_periods=6).clip(-3.0, 3.0),
+            _safe_zscore(m_daily["tesouro_br_us_spread_5y"], window=36, min_periods=6).clip(-3.0, 3.0),
+        ],
+        axis=1,
+    ).mean(axis=1, skipna=True)
+
     # Scores causais de regime (Crescimento × Inflação)
     g_raw = m_daily["ibcbr_qoq_ann"].combine_first(m_daily["ibcbr_yoy"])
     m_daily["regime_growth_score"] = _safe_zscore(g_raw, window=36, min_periods=6).clip(-3.0, 3.0)
@@ -416,8 +519,10 @@ def build_macro_panels(
     m_daily["fiscal_pressure"] = m_daily["dbgg_delta_12m"].fillna(0.0)
 
     labels: list[str] = []
-    for row in m_daily[["regime_growth_score", "regime_inflation_score", "fiscal_pressure", "global_fci"]].itertuples(index=False):
-        lbl, _ = classify_regime(row[0], row[1], row[2], row[3])
+    for row in m_daily[
+        ["regime_growth_score", "regime_inflation_score", "fiscal_pressure", "global_fci", "tesouro_curve_stress_score"]
+    ].itertuples(index=False):
+        lbl, _ = classify_regime(row[0], row[1], row[2], row[3], row[4])
         labels.append(lbl)
     m_daily["regime_label"] = labels
 
@@ -546,6 +651,9 @@ def build_macro_panels(
         "debb11", "lfin11", "kncr11", "kdif11", "juro11",
         "usdb11", "wrld11", "nasd11", "divo11", "ndiv11",
         "ib5m11", "gold11", "cmdb11", "agri11", "hash11",
+        "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
+        "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+        "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
     ]
     daily_out = daily_out[daily_cols]
 
@@ -574,6 +682,12 @@ def build_macro_panels(
         "gold_yoy", "dba_yoy", "dbc_yoy",
         "us_growth_score", "us_inflation_score", "global_demand_score",
         "gold_demand_score", "agri_demand_score",
+        "tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long",
+        "curve_slope_pre",
+        "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
+        "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+        "tesouro_pre_selic_spread", "tesouro_be_focus_gap", "tesouro_ipca_long_delta_3m",
+        "tesouro_br_us_spread_5y", "tesouro_curve_stress_score",
     ]
     monthly_out = monthly_out[monthly_cols]
 
@@ -593,6 +707,7 @@ def _semantic_signal(indicator_id: str, current: float, delta_3m: float | None, 
     if indicator_id in {
         "ipca_12m", "cores_mean_12m_est", "ipca_difusao", "dbgg_pib", "vix", "dgs10", "ptax_venda",
         "us_cpi_yoy", "us_core_pce_yoy", "hy_spread", "us_unrate", "us_inflation_score", "gold_demand_score",
+        "tesouro_be_2y", "tesouro_be_5y", "tesouro_ipca_5y", "tesouro_curve_stress_score",
     }:
         if z_score >= 1.0 or (delta_3m is not None and delta_3m > 0.6 and indicator_id in {"ipca_12m", "dbgg_pib"}):
             return "alerta"
@@ -620,6 +735,12 @@ def compute_indicators_summary(monthly_df: pd.DataFrame) -> pd.DataFrame:
         ("selic_meta", "Selic Meta", "Juros", "% a.a."),
         ("real_rate_ex_ante", "Juro Real ex-ante", "Juros", "% a.a."),
         ("real_rate_ex_post", "Juro Real ex-post", "Juros", "% a.a."),
+        ("tesouro_be_2y", "Breakeven 2a (Tesouro)", "Juros", "% a.a."),
+        ("tesouro_be_5y", "Breakeven 5a (Tesouro)", "Juros", "% a.a."),
+        ("tesouro_pre_selic_spread", "Spread Pre 2a − Selic", "Juros", "p.p."),
+        ("curve_slope_pre", "Inclinação Pre (Longo−Curto)", "Juros", "p.p."),
+        ("tesouro_ipca_5y", "Juro Real 5a (IPCA+)", "Juros", "% a.a."),
+        ("tesouro_curve_stress_score", "Score Stress da Curva TD", "Juros", "z-score"),
         ("ipca_12m", "IPCA 12m", "Inflação", "%"),
         ("cores_mean_12m_est", "Média dos Núcleos (12m est.)", "Inflação", "%"),
         ("ipca_difusao", "Difusão do IPCA", "Inflação", "%"),

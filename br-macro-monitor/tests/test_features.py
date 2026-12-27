@@ -12,6 +12,7 @@ from br_macro_monitor.db import (
     upsert_raw_fred,
     upsert_raw_market,
     upsert_raw_sgs,
+    upsert_raw_tesouro,
 )
 from br_macro_monitor.features import build_macro_panels, classify_regime
 
@@ -86,3 +87,38 @@ def test_classify_regime_quadrants() -> None:
     assert classify_regime(1.0, 0.8)[0] == "Superaquecimento / Aperto"
     assert classify_regime(-1.0, 0.8)[0] == "Estagflação"
     assert classify_regime(-1.0, -0.5)[0] == "Reflação / Desaceleração"
+
+
+def test_tesouro_curve_vertices_and_breakeven_no_lookahead(tmp_path: Path) -> None:
+    db_path = tmp_path / "tesouro_features.db"
+    with db_session(db_path) as conn:
+        init_db(conn)
+        dates = pd.date_range("2023-01-31", "2024-12-31", freq="ME")
+        sgs_rows = []
+        td_rows = []
+        for i, dt in enumerate(dates):
+            iso = dt.date().isoformat()
+            shock = 4.0 if i >= 18 else 0.0  # choque após 2024-06-30
+            sgs_rows.extend([
+                ("selic_meta", 432, iso, 10.75 + shock * 0.5, iso),
+                ("ipca_12m", 13522, iso, 4.2 + shock * 0.3, iso),
+                ("ibcbr_sa", 24364, iso, 100.0 + i * 0.1, iso),
+            ])
+            td_rows.extend([
+                ("Tesouro Prefixado", "2026-01-01", iso, 11.5 + shock, 11.6 + shock, 800.0, 798.0, iso),
+                ("Tesouro Prefixado", "2031-01-01", iso, 12.2 + shock, 12.3 + shock, 500.0, 498.0, iso),
+                ("Tesouro IPCA+", "2026-08-15", iso, 6.2 + shock * 0.5, 6.3 + shock * 0.5, 3200.0, 3190.0, iso),
+                ("Tesouro IPCA+", "2035-05-15", iso, 6.5 + shock * 0.5, 6.6 + shock * 0.5, 2100.0, 2090.0, iso),
+            ])
+        upsert_raw_sgs(conn, sgs_rows)
+        upsert_raw_tesouro(conn, td_rows)
+        conn.commit()
+
+        daily_cut, monthly_cut = build_macro_panels(conn, as_of_date="2024-06-30")
+        assert not daily_cut.empty and not monthly_cut.empty
+        assert daily_cut["tesouro_pre_2y"].notna().any()
+        assert daily_cut["tesouro_be_2y"].notna().any()
+        assert monthly_cut["tesouro_pre_selic_spread"].notna().any()
+        assert monthly_cut["tesouro_curve_stress_score"].notna().any()
+        # Choque futuro após 2024-06-30 não vazou para o corte
+        assert monthly_cut["tesouro_pre_2y"].max() < 13.0

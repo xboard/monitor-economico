@@ -172,7 +172,17 @@ CREATE TABLE IF NOT EXISTS macro_panel_daily (
     gold11 REAL,
     cmdb11 REAL,
     agri11 REAL,
-    hash11 REAL
+    hash11 REAL,
+    tesouro_pre_2y REAL,
+    tesouro_pre_5y REAL,
+    tesouro_ipca_2y REAL,
+    tesouro_ipca_5y REAL,
+    tesouro_ipca_10y REAL,
+    tesouro_be_2y REAL,
+    tesouro_be_5y REAL,
+    curve_slope_ipca REAL,
+    tesouro_pre_selic_spread REAL,
+    tesouro_br_us_spread_5y REAL
 );
 
 CREATE TABLE IF NOT EXISTS macro_panel_monthly (
@@ -274,7 +284,25 @@ CREATE TABLE IF NOT EXISTS macro_panel_monthly (
     us_inflation_score REAL,
     global_demand_score REAL,
     gold_demand_score REAL,
-    agri_demand_score REAL
+    agri_demand_score REAL,
+    tesouro_pre_short REAL,
+    tesouro_pre_long REAL,
+    tesouro_ipca_short REAL,
+    tesouro_ipca_long REAL,
+    curve_slope_pre REAL,
+    tesouro_pre_2y REAL,
+    tesouro_pre_5y REAL,
+    tesouro_ipca_2y REAL,
+    tesouro_ipca_5y REAL,
+    tesouro_ipca_10y REAL,
+    tesouro_be_2y REAL,
+    tesouro_be_5y REAL,
+    curve_slope_ipca REAL,
+    tesouro_pre_selic_spread REAL,
+    tesouro_be_focus_gap REAL,
+    tesouro_ipca_long_delta_3m REAL,
+    tesouro_br_us_spread_5y REAL,
+    tesouro_curve_stress_score REAL
 );
 
 CREATE TABLE IF NOT EXISTS indicators_summary (
@@ -602,6 +630,9 @@ DAILY_MIGRATION_COLS: tuple[str, ...] = (
     "debb11", "lfin11", "kncr11", "kdif11", "juro11",
     "usdb11", "wrld11", "nasd11", "divo11", "ndiv11",
     "ib5m11", "gold11", "cmdb11", "agri11", "hash11",
+    "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
+    "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+    "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
 )
 
 MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
@@ -617,6 +648,12 @@ MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
     "gold_yoy", "dba_yoy", "dbc_yoy",
     "us_growth_score", "us_inflation_score", "global_demand_score",
     "gold_demand_score", "agri_demand_score",
+    "tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long",
+    "curve_slope_pre",
+    "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
+    "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+    "tesouro_pre_selic_spread", "tesouro_be_focus_gap", "tesouro_ipca_long_delta_3m",
+    "tesouro_br_us_spread_5y", "tesouro_curve_stress_score",
 )
 
 
@@ -636,7 +673,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '5', ?)
+        VALUES ('schema_version', '6', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),

@@ -30,6 +30,8 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "focus_ipca_y1",
         "ptax_yoy",
         "agri_demand_score",
+        "tesouro_be_2y",
+        "tesouro_be_focus_gap",
     ),
     "selic_meta": (
         "selic_focus_gap",
@@ -38,6 +40,8 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "ibcbr_yoy",
         "focus_ipca_y1",
         "selic_delta_3m",
+        "tesouro_pre_selic_spread",
+        "curve_slope_pre",
     ),
     "ptax_venda": (
         "ptax_delta_3m_pct",
@@ -47,6 +51,8 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "fiscal_pressure",
         "global_demand_score",
         "gold_demand_score",
+        "tesouro_br_us_spread_5y",
+        "tesouro_ipca_long_delta_3m",
     ),
     "ibcbr_sa": (
         "ibcbr_yoy",
@@ -56,12 +62,16 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "global_fci",
         "global_demand_score",
         "agri_demand_score",
+        "curve_slope_pre",
+        "tesouro_ipca_5y",
     ),
     "dbgg_pib": (
         "dbgg_delta_12m",
         "real_rate_ex_post",
         "ibcbr_yoy",
         "selic_meta",
+        "tesouro_ipca_5y",
+        "tesouro_curve_stress_score",
     ),
     "bvsp": (
         "bvsp_yoy",
@@ -71,6 +81,8 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "ibcbr_yoy",
         "global_demand_score",
         "us_inflation_score",
+        "tesouro_ipca_5y",
+        "tesouro_ipca_long_delta_3m",
     ),
 }
 

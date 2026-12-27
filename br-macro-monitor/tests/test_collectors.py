@@ -117,3 +117,22 @@ def test_parse_tesouro_csv_latin1_semicolon() -> None:
     assert len(rows) == 2
     assert rows[0][3] == 13.45
     assert rows[1][5] == 2450.0
+
+
+def test_parse_tesouro_csv_weekly_retention() -> None:
+    csv_text = (
+        "Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha\n"
+        # 2020-01-02 é quinta (descartado antes do corte semanal), 2020-01-03 é sexta (mantido)
+        "Tesouro Prefixado;01/01/2026;02/01/2020;6,50;6,60;700,00;698,00\n"
+        "Tesouro Prefixado;01/01/2026;03/01/2020;6,55;6,65;699,00;697,00\n"
+        # 2025-05-08 é quinta dentro da janela diária (mantido)
+        "Tesouro Prefixado;01/01/2029;08/05/2025;13,40;13,52;651,00;649,00\n"
+    ).encode("latin-1")
+    rows = parse_tesouro_csv(
+        csv_text,
+        cutoff_date=date(2016, 1, 1),
+        weekly_before_date=date(2023, 1, 1),
+        ingested_at="2025-05-10T00:00:00+00:00",
+    )
+    dates_kept = [r[2] for r in rows]
+    assert dates_kept == ["2020-01-03", "2025-05-08"]
