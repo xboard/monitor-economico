@@ -1,20 +1,26 @@
 document.addEventListener('DOMContentLoaded', async () => {
   const buttons = document.querySelectorAll('.tab-btn');
   const panels = document.querySelectorAll('.tab-panel');
+  const activateTab = (target) => {
+    const matched = [...buttons].some((b) => b.getAttribute('data-tab') === target);
+    if (!matched) return;
+    buttons.forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === target));
+    panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+  };
   buttons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.getAttribute('data-tab');
-      buttons.forEach((b) => b.classList.toggle('active', b === btn));
-      panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
-      setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
-    });
+    btn.addEventListener('click', () => activateTab(btn.getAttribute('data-tab')));
   });
+  if (window.location.hash) {
+    activateTab(window.location.hash.replace(/^#/, ''));
+  }
 
   const data = await BRMM.fetchJson('data/indicadores.json');
   const monthly = data.monthly || [];
   const daily = data.daily || [];
   const months = monthly.map((r) => r.ref_month);
   const dates = daily.map((r) => r.ref_date);
+  const beFreqSel = document.getElementById('be-freq-select');
 
   const lineOpt = (xData, series, extra = {}) => {
     const p = BRMM.themePalette();
@@ -38,6 +44,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       { name: 'IPCA 12m', type: 'line', data: monthly.map((r) => r.ipca_12m), smooth: true, lineStyle: { color: p.primary, width: 2.2 }, showSymbol: false },
       { name: 'Média Núcleos (12m est.)', type: 'line', data: monthly.map((r) => r.cores_mean_12m_est), smooth: true, lineStyle: { color: p.warn, width: 1.8, type: 'dashed' }, showSymbol: false },
     ]));
+
+    renderBreakeven();
 
     BRMM.createChart('chart-difusao')?.setOption(lineOpt(months, [
       { name: 'Difusão (%)', type: 'bar', data: monthly.map((r) => r.ipca_difusao), itemStyle: { color: p.primary } },
@@ -211,6 +219,85 @@ document.addEventListener('DOMContentLoaded', async () => {
     ]));
   };
 
+  const renderBreakeven = () => {
+    const p = BRMM.themePalette();
+    const el = document.getElementById('chart-inflacao-implicita');
+    if (!el) return;
+    const mode = beFreqSel ? beFreqSel.value : 'monthly';
+    const src = mode === 'daily' ? daily : monthly;
+    const firstIdx = src.findIndex((r) => (r.tesouro_be_2y !== null && r.tesouro_be_2y !== undefined) || (r.tesouro_be_5y !== null && r.tesouro_be_5y !== undefined));
+    if (firstIdx < 0) {
+      if (typeof window.echarts !== 'undefined') {
+        const existing = window.echarts.getInstanceByDom(el);
+        if (existing) existing.dispose();
+      }
+      el.innerHTML = '<div class="chart-error">Sem histórico de inflação implícita do Tesouro Direto disponível (execute a coleta com skip_ingest: false).</div>';
+      return;
+    }
+    el.innerHTML = '';
+    const slice = src.slice(firstIdx);
+    const xData = slice.map((r) => (mode === 'daily' ? r.ref_date : r.ref_month));
+    const series = [
+      {
+        name: 'Inflação Implícita 2a (%)',
+        type: 'line',
+        data: slice.map((r) => r.tesouro_be_2y),
+        smooth: true,
+        showSymbol: false,
+        lineStyle: { color: p.primary, width: 2.2 },
+        itemStyle: { color: p.primary },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { color: p.muted, type: 'dashed', width: 1 },
+          data: [{ yAxis: 3.0, label: { formatter: 'Meta 3%', color: p.muted } }],
+        },
+      },
+      {
+        name: 'Inflação Implícita 5a (%)',
+        type: 'line',
+        data: slice.map((r) => r.tesouro_be_5y),
+        smooth: true,
+        showSymbol: false,
+        lineStyle: { color: p.warn, width: 2.2 },
+        itemStyle: { color: p.warn },
+      },
+      {
+        name: 'Focus IPCA 12m (%)',
+        type: 'line',
+        data: slice.map((r) => r.focus_ipca_12m),
+        smooth: true,
+        showSymbol: false,
+        lineStyle: { color: p.ok, width: 1.7, type: 'dashed' },
+        itemStyle: { color: p.ok },
+      },
+    ];
+    if (mode === 'monthly') {
+      series.push({
+        name: 'IPCA 12m (%)',
+        type: 'line',
+        data: slice.map((r) => r.ipca_12m),
+        smooth: true,
+        showSymbol: false,
+        lineStyle: { color: p.neutral, width: 1.4, type: 'dotted' },
+        itemStyle: { color: p.neutral },
+      });
+    }
+    BRMM.createChart('chart-inflacao-implicita')?.setOption(lineOpt(xData, series, {
+      tooltip: {
+        trigger: 'axis',
+        valueFormatter: (v) => (v === null || v === undefined ? '—' : `${BRMM.fmtNum(v, 2)}%`),
+      },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        axisLabel: { color: p.muted, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: p.grid } },
+      },
+    }));
+  };
+
+  if (beFreqSel) beFreqSel.addEventListener('change', renderBreakeven);
   renderAll();
   document.addEventListener('brmm:themechange', renderAll);
 });

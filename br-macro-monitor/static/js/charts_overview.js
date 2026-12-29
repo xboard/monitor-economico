@@ -10,20 +10,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('changes-prev').textContent = lr.changes_from_prev || 'Primeira execução registrada.';
 
     // KPI Cards
-    const primaryIds = ['selic_meta', 'real_rate_ex_ante', 'ipca_12m', 'cores_mean_12m_est', 'ptax_venda', 'ibcbr_sa', 'dbgg_pib', 'bvsp'];
+    const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const primaryIds = [
+      'selic_meta', 'real_rate_ex_ante', 'ipca_12m', 'cores_mean_12m_est', 'ptax_venda',
+      'tesouro_be_2y', 'tesouro_be_5y', 'ibcbr_sa', 'dbgg_pib', 'bvsp',
+    ];
+    const kpiTips = {
+      tesouro_be_2y: 'Inflação implícita de 2 anos (equação de Fisher entre Tesouro Prefixado 2a e IPCA+ 2a bullet). Incorpora expectativa de inflação + prêmio de risco.',
+      tesouro_be_5y: 'Inflação implícita de 5 anos (equação de Fisher entre Tesouro Prefixado 5a e IPCA+ 5a bullet). Mede ancoragem inflacionária e prêmio fiscal de médio prazo.',
+    };
     const kpis = data.kpis || [];
     const ordered = primaryIds.map((id) => kpis.find((k) => k.indicator_id === id)).filter(Boolean);
     const pal = BRMM.themePalette();
-    document.getElementById('kpi-grid').innerHTML = ordered.map((k) => `
+    document.getElementById('kpi-grid').innerHTML = ordered.map((k, idx) => {
+      const tip = kpiTips[k.indicator_id];
+      const align = idx % 5 === 0 ? 'info-tip-left' : idx % 5 === 4 ? 'info-tip-right' : '';
+      const labelHtml = tip
+        ? `<div class="kpi-label-row"><div class="kpi-label">${escHtml(k.label_pt)} · ${escHtml(k.unit)}</div><button type="button" class="info-tip ${align}" aria-label="Definição de ${escHtml(k.label_pt)}">i<span class="info-tip-box">${escHtml(tip)}</span></button></div>`
+        : `<div class="kpi-label">${escHtml(k.label_pt)} · ${escHtml(k.unit)}</div>`;
+      return `
       <div class="kpi-card">
-        <div class="kpi-label">${k.label_pt} · ${k.unit}</div>
+        ${labelHtml}
         <div class="kpi-value">${BRMM.fmtNum(k.current_value, k.indicator_id === 'bvsp' ? 0 : 2)}</div>
         <div class="kpi-delta">Δ1m: ${BRMM.fmtNum(k.delta_1m, 2)} · Δ12m: ${BRMM.fmtNum(k.delta_12m, 2)}</div>
         ${BRMM.renderSparklineSvg(k.sparkline, pal.primary)}
-      </div>`).join('');
+      </div>`;
+    }).join('');
 
     // External Scores Strip
-    const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const extGrid = document.getElementById('ext-scores-band-grid');
     const extScores = data.external_scores || [];
     if (extGrid) {
@@ -126,8 +140,86 @@ document.addEventListener('DOMContentLoaded', async () => {
         }],
       });
     };
+    const renderBreakevenChart = () => {
+      const p = BRMM.themePalette();
+      const el = document.getElementById('chart-overview-breakeven');
+      const hist = data.breakeven_history || [];
+      if (!el) return;
+      if (!hist.length) {
+        el.innerHTML = '<div class="chart-error">Aguardando série histórica de taxas do Tesouro Direto (execute coleta com skip_ingest: false).</div>';
+        return;
+      }
+      const chart = BRMM.createChart('chart-overview-breakeven');
+      if (!chart) return;
+      chart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'axis',
+          valueFormatter: (v) => (v === null || v === undefined ? '—' : `${BRMM.fmtNum(v, 2)}%`),
+        },
+        legend: { top: 0, textStyle: { color: p.muted } },
+        grid: { left: 48, right: 24, top: 36, bottom: 48 },
+        xAxis: { type: 'category', data: hist.map((r) => r.ref_month), axisLabel: { color: p.muted } },
+        yAxis: {
+          type: 'value',
+          scale: true,
+          axisLabel: { color: p.muted, formatter: '{value}%' },
+          splitLine: { lineStyle: { color: p.grid } },
+        },
+        dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 8 }],
+        series: [
+          {
+            name: 'Inflação Implícita 2a (%)',
+            type: 'line',
+            data: hist.map((r) => r.tesouro_be_2y),
+            smooth: true,
+            showSymbol: false,
+            lineStyle: { color: p.primary, width: 2.2 },
+            itemStyle: { color: p.primary },
+            markLine: {
+              silent: true,
+              symbol: 'none',
+              lineStyle: { color: p.muted, type: 'dashed', width: 1 },
+              data: [{ yAxis: 3.0, label: { formatter: 'Meta 3%', color: p.muted } }],
+            },
+          },
+          {
+            name: 'Inflação Implícita 5a (%)',
+            type: 'line',
+            data: hist.map((r) => r.tesouro_be_5y),
+            smooth: true,
+            showSymbol: false,
+            lineStyle: { color: p.warn, width: 2.2 },
+            itemStyle: { color: p.warn },
+          },
+          {
+            name: 'Focus IPCA 12m (%)',
+            type: 'line',
+            data: hist.map((r) => r.focus_ipca_12m),
+            smooth: true,
+            showSymbol: false,
+            lineStyle: { color: p.ok, width: 1.7, type: 'dashed' },
+            itemStyle: { color: p.ok },
+          },
+          {
+            name: 'IPCA 12m (%)',
+            type: 'line',
+            data: hist.map((r) => r.ipca_12m),
+            smooth: true,
+            showSymbol: false,
+            lineStyle: { color: p.neutral, width: 1.4, type: 'dotted' },
+            itemStyle: { color: p.neutral },
+          },
+        ],
+      });
+    };
+
     renderRegimeChart();
-    document.addEventListener('brmm:themechange', renderRegimeChart);
+    renderBreakevenChart();
+    document.addEventListener('brmm:themechange', () => {
+      renderRegimeChart();
+      renderBreakevenChart();
+    });
 
     BRMM.createInteractiveTable('ind-table-wrap', {
       rows: kpis,

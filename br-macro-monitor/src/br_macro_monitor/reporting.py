@@ -751,6 +751,30 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         "sparkline": rec.get("sparkline", []),
     }
 
+    first_be_idx = next(
+        (
+            idx
+            for idx, r in enumerate(monthly)
+            if r.get("tesouro_be_2y") is not None or r.get("tesouro_be_5y") is not None
+        ),
+        None,
+    )
+    breakeven_history = (
+        [
+            {
+                "ref_month": r["ref_month"],
+                "tesouro_be_2y": r.get("tesouro_be_2y"),
+                "tesouro_be_5y": r.get("tesouro_be_5y"),
+                "focus_ipca_12m": r.get("focus_ipca_12m"),
+                "ipca_12m": r.get("ipca_12m"),
+                "tesouro_be_focus_gap": r.get("tesouro_be_focus_gap"),
+            }
+            for r in monthly[first_be_idx:]
+        ]
+        if first_be_idx is not None
+        else []
+    )
+
     _write_json(out_dir / "meta.json", meta)
     _write_json(out_dir / "overview.json", {
         "meta": meta,
@@ -771,6 +795,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
             for r in monthly[-18:]
             if r.get("regime_growth_score") is not None and r.get("regime_inflation_score") is not None
         ],
+        "breakeven_history": breakeven_history,
         "latest_scenarios": [s for s in latest_scenarios if s["horizon_du"] == 252],
         "latest_ml": [m for m in latest_ml if m["horizon_du"] == 252],
         "latest_bvar": [b for b in latest_bvar if b["horizon_du"] == 252],
