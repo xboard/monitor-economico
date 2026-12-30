@@ -53,6 +53,15 @@
       <p>A inflação implícita (breakeven) reflete a inflação média anual que iguala o retorno de um título Prefixado ao de um IPCA+ de mesmo prazo — incorporando expectativas de inflação e prêmio de risco. Nos períodos sem vencimento bullet próximo ao vértice de 2a ou 5a, a curva é complementada com títulos com Juros Semestrais (ajustados pela duration de Macaulay) e destacada em tracejado curto.</p>
     </details>
   </div>
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>IPCA-15, Serviços Subjacentes &amp; Média dos Núcleos (% m/m)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler IPCA-15 e Serviços Subjacentes">i<span class="info-tip-box"><strong>O que mostra:</strong> variação mensal da prévia quinzenal (IPCA-15), do núcleo de <strong>Serviços Subjacentes</strong> (principal foco do Copom para inércia inflacionária) e da média dos núcleos (EX0, MS e EX2).<br /><br /><strong>Como ler:</strong> serviços subjacentes persistentemente acima de ~0,45% m/m (~5,5% anualizado) sinalizam mercado de trabalho apertado e dificultam cortes de juros, mesmo quando o índice cheio desacelera.</span></button>
+      </div>
+    </div>
+    <div id="chart-ipca-servicos" class="chart-box chart-sm"></div>
+  </div>
   <div class="split-grid">
     <div class="panel">
       <div class="panel-head">
@@ -98,6 +107,24 @@
       <p>Deslocamentos para cima indicam abertura da curva (exigência de maior prêmio de risco); deslocamentos para baixo refletem fechamento das taxas futuras.</p>
     </details>
   </div>
+  <div class="panel">
+    <div class="panel-head">
+      <div>
+        <div class="panel-title-row">
+          <h2>Risco-País (EMBI+ Brasil) vs. Spread Soberano BR–EUA 5a &amp; Juro Real 5a</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler EMBI+ Brasil e spread soberano">i<span class="info-tip-box"><strong>O que mostra:</strong> o <strong>EMBI+ Brasil</strong> (J.P. Morgan / Ipeadata, em pontos-base sobre Treasuries dos EUA) comparado ao diferencial de juro nominal 5a BR–EUA e ao juro real do Tesouro IPCA+ 5a.<br /><br /><strong>Como ler:</strong> alta do EMBI+ acima de ~250–300 bps indica elevação direta da percepção de risco soberano, pressionando dólar, crédito privado e bolsa doméstica; queda sustentada abaixo de ~180 bps reflete compressão de prêmio de risco.</span></button>
+        </div>
+        <div class="panel-sub">Fonte: Ipeadata (JPM366_EMBI366) &amp; Tesouro Direto / FRED. Alterne entre histórico mensal e diário.</div>
+      </div>
+      <div class="table-controls">
+        <select id="embi-freq-select" class="select" aria-label="Frequência do EMBI+ Brasil">
+          <option value="monthly" selected>Mensal (histórico completo)</option>
+          <option value="daily">Diário (últimos 2 anos)</option>
+        </select>
+      </div>
+    </div>
+    <div id="chart-embi-spread" class="chart-box"></div>
+  </div>
 </section>
 
 <section id="tab-atividade" class="tab-panel">
@@ -114,11 +141,31 @@
     <div class="panel">
       <div class="panel-head">
         <div class="panel-title-row">
-          <h2>DBGG / PIB (%)</h2>
-          <button type="button" class="info-tip info-tip-right" aria-label="Como ler DBGG sobre PIB">i<span class="info-tip-box"><strong>O que mostra:</strong> Dívida Bruta do Governo Geral em percentual do PIB, principal termômetro fiscal brasileiro.<br /><br /><strong>Como ler:</strong> trajetória de alta sinaliza deterioração fiscal (tende a pressionar juros longos e câmbio); estabilidade ou queda indica consolidação e menor prêmio de risco soberano.</span></button>
+          <h2>DBGG / PIB (%) vs. Expectativa Focus (Ano Atual)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler DBGG sobre PIB">i<span class="info-tip-box"><strong>O que mostra:</strong> Dívida Bruta do Governo Geral em percentual do PIB realizada junto à mediana Focus esperada para o fim do ano corrente.<br /><br /><strong>Como ler:</strong> trajetória de alta ou Focus persistentemente acima da dívida realizada sinalizam deterioração fiscal esperada (tende a pressionar juros longos, EMBI+ e câmbio).</span></button>
         </div>
       </div>
       <div id="chart-dbgg" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Atividade Setorial (PIM-PF &amp; PMC Varejo YoY) vs. Desocupação PNAD</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler PIM-PF, PMC e PNAD">i<span class="info-tip-box"><strong>O que mostra:</strong> crescimento anual da produção industrial (PIM-PF) e das vendas no varejo (PMC) em conjunto com a taxa de desocupação (PNAD Contínua/IBGE).<br /><br /><strong>Como ler:</strong> varejo aquecido com desocupação em mínimas tende a sustentar serviços e exigir juros mais altos; desaceleração simultânea da indústria e do varejo antecipa esfriamento do PIB.</span></button>
+        </div>
+      </div>
+      <div id="chart-atividade-setores" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Resultado Primário 12m (% PIB) vs. Focus Primário</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler o resultado primário">i<span class="info-tip-box"><strong>O que mostra:</strong> resultado primário acumulado em 12 meses do setor público consolidado (convertido de NFSP para a convenção <strong>positivo = superávit, negativo = déficit</strong>) comparado à mediana Focus do ano corrente.<br /><br /><strong>Como ler:</strong> déficits primários recorrentes (abaixo de 0% do PIB) aceleram a trajetória da DBGG/PIB e ampliam o prêmio de risco fiscal.</span></button>
+        </div>
+      </div>
+      <div id="chart-fiscal-primario" class="chart-box chart-sm"></div>
     </div>
   </div>
   <div class="split-grid">
@@ -139,6 +186,26 @@
         </div>
       </div>
       <div id="chart-ptax" class="chart-box chart-sm"></div>
+    </div>
+  </div>
+  <div class="split-grid">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Conta Corrente 12m (% PIB) &amp; Reservas Internacionais (US$ bi)</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler conta corrente e reservas">i<span class="info-tip-box"><strong>O que mostra:</strong> saldo em transações correntes (12m, % PIB) e colchão de reservas internacionais do Banco Central (em bilhões de dólares, conceito liquidez).<br /><br /><strong>Como ler:</strong> déficit em conta corrente contido (acima de −2,5% do PIB) com reservas elevadas (&gt; US$ 320 bi) reduz vulnerabilidade externa e amortece choques cambiais.</span></button>
+        </div>
+      </div>
+      <div id="chart-externo-br" class="chart-box chart-sm"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title-row">
+          <h2>Índice de Commodities Brasil — IC-Br (BRL) &amp; YoY (%)</h2>
+          <button type="button" class="info-tip info-tip-right" aria-label="Como ler o IC-Br">i<span class="info-tip-box"><strong>O que mostra:</strong> índice de commodities relevantes para a economia brasileira calculado pelo BCB em reais (nível e variação 12m YoY).<br /><br /><strong>Como ler:</strong> alta do IC-Br em BRL melhora termos de troca e exportações, mas também antecipa repasse inflacionário para alimentos, combustíveis e IGP-M/IPCA.</span></button>
+        </div>
+      </div>
+      <div id="chart-icbr" class="chart-box chart-sm"></div>
     </div>
   </div>
 </section>
@@ -163,6 +230,15 @@
       </div>
       <div id="chart-global-fx" class="chart-box chart-sm"></div>
     </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title-row">
+        <h2>Condições Financeiras (NFCI &amp; Global FCI) vs. Spreads de Crédito EUA (HY &amp; IG)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler NFCI e spreads de crédito EUA">i<span class="info-tip-box"><strong>O que mostra:</strong> Índice Nacional de Condições Financeiras do Fed de Chicago (NFCI) e Global FCI (eixo esquerdo; valores &gt; 0 = aperto financeiro) contra spreads de crédito corporativo High Yield e Investment Grade nos EUA (eixo direito, em p.p.).<br /><br /><strong>Como ler:</strong> NFCI positivo combinado com abertura simultânea dos spreads HY e IG sinaliza estresse de liquidez global e maior pressão sobre ativos de risco e moedas emergentes.</span></button>
+      </div>
+    </div>
+    <div id="chart-fci-credito" class="chart-box chart-sm"></div>
   </div>
   <div class="panel">
     <div class="panel-head">

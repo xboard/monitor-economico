@@ -245,6 +245,7 @@ def _calibrate_probabilities(
     agri_demand_score: float = 0.0,
     curve_stress_score: float = 0.0,
     us_recession_prob: float | None = None,
+    embi_zscore: float = 0.0,
 ) -> dict[str, float]:
     """Calibra probabilidades transparentes que somam exatamente 100%."""
     rec_signal = (
@@ -265,6 +266,7 @@ def _calibrate_probabilities(
         - 0.07 * np.clip(agri_demand_score, -2.0, 2.0)
         + 0.10 * np.clip(curve_stress_score, -2.0, 2.0)
         + 0.14 * rec_signal
+        + 0.09 * np.clip(embi_zscore, -2.0, 2.0)
     )
     # Base ancorada em 55%; inclinação para pessimista ou otimista conforme índice de risco
     p_pess = float(np.clip(0.24 + 0.10 * risk_index, 0.12, 0.48))
@@ -459,6 +461,9 @@ def generate_outlook(
     ic_br_yoy = _m_opt("ic_br_yoy")
     nfsp_primario = _m_opt("nfsp_primario_pib")
     focus_primario = _m_opt("focus_primario_y0")
+    embi_brasil = _m_opt("embi_brasil")
+    embi_z_opt = _m_opt("embi_zscore")
+    embi_z = embi_z_opt if embi_z_opt is not None else 0.0
 
     # Sinais causais extras derivados do histórico até as_of_date
     def _last_z(col: str, window: int = 36) -> float:
@@ -532,8 +537,13 @@ def generate_outlook(
         curve_notes.append("abertura forte no juro real longo (3m)")
     elif td_ipca_long_d3m is not None and td_ipca_long_d3m <= -0.6:
         curve_notes.append("fechamento relevante no juro real longo (3m)")
+    if embi_brasil is not None and embi_z_opt is not None:
+        if embi_z_opt >= 0.8:
+            curve_notes.append(f"risco-país EMBI+ Brasil elevado ({embi_brasil:.0f} bps)")
+        elif embi_z_opt <= -0.8:
+            curve_notes.append(f"risco-país EMBI+ Brasil comprimido ({embi_brasil:.0f} bps)")
     if curve_notes:
-        regime_summary = f"{regime_summary} Curva Tesouro Direto: {', '.join(curve_notes)}."
+        regime_summary = f"{regime_summary} Curva & Risco-País: {', '.join(curve_notes)}."
 
     probs = _calibrate_probabilities(
         growth_score,
@@ -548,6 +558,7 @@ def generate_outlook(
         agri_demand_score=agri_demand_score,
         curve_stress_score=td_curve_stress,
         us_recession_prob=us_rec_prob,
+        embi_zscore=embi_z,
     )
     horizons = (settings.horizon_du_short, settings.horizon_du_macro)
 
@@ -629,6 +640,7 @@ def generate_outlook(
                     + 0.011 * float(np.clip(gold_demand_score, -2.0, 2.0))
                     + 0.015 * us_rec_excess
                     + 0.009 * float(np.clip(td_curve_stress, -2.0, 2.0))
+                    + 0.011 * float(np.clip(embi_z, -2.0, 2.0))
                 )
                 base_val += cur * float(np.clip(fx_adj, -0.09, 0.12)) * scale
 
@@ -771,6 +783,7 @@ def generate_outlook(
                     - 0.014 * gold_demand_score
                     - 0.032 * us_rec_excess
                     - 0.015 * float(np.clip(td_curve_stress, -2.0, 2.0))
+                    - 0.018 * float(np.clip(embi_z, -2.0, 2.0))
                 )
                 dom_eq = (
                     0.065

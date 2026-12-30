@@ -8,6 +8,7 @@ from br_macro_monitor.db import (
     db_session,
     finalize_sqlite_for_git,
     init_db,
+    upsert_raw_ipeadata,
     upsert_raw_sgs,
 )
 
@@ -32,6 +33,23 @@ def test_schema_and_upsert_idempotency(tmp_path: Path) -> None:
         ).fetchone()[0]
         assert count == 2
         assert val == 4.58
+
+        ipea_rows = [
+            ("embi_brasil", "JPM366_EMBI366", "2025-01-02", 215.0, "2025-01-02T12:00:00+00:00"),
+            ("embi_brasil", "JPM366_EMBI366", "2025-01-03", 221.0, "2025-01-03T12:00:00+00:00"),
+        ]
+        assert upsert_raw_ipeadata(conn, ipea_rows) == 2
+        assert upsert_raw_ipeadata(
+            conn, [("embi_brasil", "JPM366_EMBI366", "2025-01-03", 223.5, "2025-01-04T12:00:00+00:00")]
+        ) == 1
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM raw_ipeadata").fetchone()[0] == 2
+        assert (
+            conn.execute(
+                "SELECT value FROM raw_ipeadata WHERE series_name = 'embi_brasil' AND ref_date = '2025-01-03'"
+            ).fetchone()[0]
+            == 223.5
+        )
 
 
 def test_finalize_sqlite_checkpoint_and_integrity(tmp_path: Path) -> None:
@@ -94,6 +112,7 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "qqq",
             "vt",
             "emb",
+            "embi_brasil",
         } <= daily_cols
         assert {
             "us_growth_score",
@@ -122,10 +141,13 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "ic_br_yoy",
             "focus_dbgg_y0",
             "focus_primario_y0",
+            "embi_brasil",
+            "embi_delta_3m",
+            "embi_zscore",
         } <= monthly_cols
         bvar_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(bvar_forecasts)").fetchall()}
         assert "joint_scenarios_json" in bvar_cols
         assert conn.execute("SELECT selic_meta FROM macro_panel_daily WHERE ref_date = '2025-01-02'").fetchone()[0] == 12.25
         meta_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(raw_tesouro_meta)").fetchall()}
         assert {"bond_type", "maturity_date", "isin_code", "available_buy", "min_inv_amt", "conv_date"} <= meta_cols
-        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "8"
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "9"

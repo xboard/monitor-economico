@@ -4,12 +4,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     const meta = data.meta || {};
     const opts = data.options || {};
     const configs = data.configs || {};
+    const configsNet = data.configs_net || {};
     const assetScenarios = data.asset_scenarios || [];
+    const assetScenariosNet = data.asset_scenarios_net || null;
 
     const scSel = document.getElementById('pf-scenario-mode');
     const tgtSel = document.getElementById('pf-target-mode');
     const confSel = document.getElementById('pf-conf-mode');
     const capSel = document.getElementById('pf-cap-mode');
+    const taxSel = document.getElementById('pf-tax-mode');
 
     const tauRange = document.getElementById('pf-tau-range');
     const tauInput = document.getElementById('pf-tau-input');
@@ -41,6 +44,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     const minCapPct = jsInputs && jsInputs.tickers.length ? Math.ceil(100 / jsInputs.tickers.length) : 5;
     if (capRange) capRange.min = String(minCapPct);
     if (capInput) capInput.min = String(minCapPct);
+
+    const getTaxMode = () => (taxSel && taxSel.value === 'liquido_ir' ? 'liquido_ir' : 'bruto');
+    const isNetTax = () => getTaxMode() === 'liquido_ir';
+    const taxBadgeLabel = () => (isNetTax() ? 'Líquido de IR (PF · 252 DU)' : 'Bruto (antes de IR)');
+    const getTaxRateForTicker = (tk) => {
+      if (jsInputs && Array.isArray(jsInputs.tickers) && Array.isArray(jsInputs.tax_rates)) {
+        const idx = jsInputs.tickers.indexOf(tk);
+        if (idx >= 0) return Number(jsInputs.tax_rates[idx]);
+      }
+      if (engine && engine.ASSET_TAX_DEFAULTS && Object.prototype.hasOwnProperty.call(engine.ASSET_TAX_DEFAULTS, tk)) {
+        return engine.ASSET_TAX_DEFAULTS[tk];
+      }
+      return 0.15;
+    };
+    const getActiveAssetScenarios = () => {
+      if (!isNetTax()) return assetScenarios;
+      if (Array.isArray(assetScenariosNet) && assetScenariosNet.length) return assetScenariosNet;
+      const scenKeys = ['regra_pess', 'regra_base', 'regra_opt', 'ml_pess', 'ml_mid', 'ml_opt', 'bvar_pess', 'bvar_mid', 'bvar_opt'];
+      return assetScenarios.map((row) => {
+        const taxR = getTaxRateForTicker(row.ticker);
+        const out = { ...row, tax_rate_ir_pct: Number((taxR * 100).toFixed(1)) };
+        scenKeys.forEach((k) => {
+          if (row[k] !== null && row[k] !== undefined && Number.isFinite(Number(row[k]))) {
+            const v = Number(row[k]);
+            out[k] = Number((v > 0 ? v * (1 - taxR) : v).toFixed(2));
+          }
+        });
+        return out;
+      });
+    };
 
     const btChkTsmad = document.getElementById('bt-show-tsmad');
     const btChkBl = document.getElementById('bt-show-bl');
@@ -76,6 +109,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     fillSelect(tgtSel, opts.target_modes, Boolean(jsInputs));
     fillSelect(confSel, opts.confidence_modes, Boolean(jsInputs));
     fillSelect(capSel, opts.cap_modes, Boolean(jsInputs));
+    if (taxSel && Array.isArray(opts.tax_modes) && opts.tax_modes.length) {
+      fillSelect(taxSel, opts.tax_modes, false);
+    }
 
     if (!jsInputs && engineSel) {
       engineSel.value = 'python';
@@ -84,12 +120,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     const clampNum = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
 
     const presetTargetPct = (mode) => {
-      if (jsInputs && jsInputs.target_values && jsInputs.target_values[mode] !== undefined) {
-        return Number((jsInputs.target_values[mode] * 100).toFixed(2));
+      const tgtMap = (isNetTax() && jsInputs && jsInputs.target_values_net)
+        ? jsInputs.target_values_net
+        : (jsInputs && jsInputs.target_values);
+      if (tgtMap && tgtMap[mode] !== undefined) {
+        return Number((tgtMap[mode] * 100).toFixed(2));
       }
       if (mode === 'nominal_0') return 0;
       if (mode === 'ipca') return Number((meta.ipca_0_pct ?? 4.5).toFixed(2));
-      return Number((meta.selic_0_pct ?? meta.risk_free_pct ?? 12.0).toFixed(2));
+      const baseSelic = Number(meta.selic_0_pct ?? meta.risk_free_pct ?? 12.0);
+      return Number((isNetTax() ? baseSelic * (1 - 0.175) : baseSelic).toFixed(2));
     };
 
     const presetCapPct = (mode) => {
@@ -103,8 +143,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (mode === 'baixa') return 25;
       if (mode === 'alta') return 85;
       if (jsInputs && engine) {
+        const mat = (isNetTax() && jsInputs.ret_matrix_net) ? jsInputs.ret_matrix_net : jsInputs.ret_matrix;
         const auto = engine.computeAutoConfidence(
-          jsInputs.ret_matrix,
+          mat,
           jsInputs.scen_order,
           scSel.value,
           jsInputs.regra_probs,
@@ -113,7 +154,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         const avg = auto.reduce((s, x) => s + x, 0) / auto.length;
         return Number((avg * 100).toFixed(1));
       }
-      const pyCfg = configs[`${scSel.value}|${tgtSel.value}|calibrada|${capSel.value}`];
+      const cfgMap = isNetTax() ? configsNet : configs;
+      const pyCfg = cfgMap[`${scSel.value}|${tgtSel.value}|calibrada|${capSel.value}`];
       return pyCfg ? Number(pyCfg.avg_confidence_pct) : 50;
     };
 
@@ -136,8 +178,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const covLabel = meta.cov_method === 'empirica_shrinkage'
       ? `Empírica + shrinkage (${meta.cov_obs_months || 0} meses)`
       : `Estrutural (${meta.cov_method || 'fallback'})`;
+    const rfNetMeta = meta.risk_free_net_pct !== undefined
+      ? meta.risk_free_net_pct
+      : Number(((meta.risk_free_pct ?? 12.0) * (1 - 0.175)).toFixed(2));
+    const embiMetaStr = meta.embi_0_bps !== undefined ? ` · EMBI+: ${BRMM.fmtNum(meta.embi_0_bps, 0)} bps` : '';
     document.getElementById('portfolio-meta').textContent =
-      `Run: ${meta.run_id || '—'} · Base: ${meta.as_of_date || '—'} · Regime: ${meta.regime_label || '—'} · Selic (r_f): ${BRMM.fmtPct(meta.risk_free_pct)} · δ = ${BRMM.fmtNum(meta.delta_risk_aversion, 1)} · τ_BL = ${BRMM.fmtNum(meta.tau_bl, 2)} · Cov.: ${covLabel}`;
+      `Run: ${meta.run_id || '—'} · Base: ${meta.as_of_date || '—'} · Regime: ${meta.regime_label || '—'} · Selic (r_f): ${BRMM.fmtPct(meta.risk_free_pct)} (líq. IR: ${BRMM.fmtPct(rfNetMeta)})${embiMetaStr} · δ = ${BRMM.fmtNum(meta.delta_risk_aversion, 1)} · τ_BL = ${BRMM.fmtNum(meta.tau_bl, 2)} · Cov.: ${covLabel}`;
     document.getElementById('pf-corr-sub').textContent = covLabel;
 
     // Paleta de alto contraste própria para os métodos de portfólio (consistente claro/escuro)
@@ -172,6 +218,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         { key: 'conf_pct', label: 'Conf. Idzorek', numeric: true, render: (v) => BRMM.fmtPct(v, 0) },
         { key: 'omega_std_pct', label: '√Ω (incert.)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'vol_pct', label: 'Vol. Anual', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
+        { key: 'tax_rate_ir_pct', label: 'IR PF', numeric: true, render: (v) => (v === null || v === undefined ? '—' : (Number(v) <= 0 ? '<span class="sig-ok">Isento</span>' : BRMM.fmtPct(v, 0))) },
         { key: 'proxy_note', label: 'Proxy / Premissa' },
       ],
     });
@@ -229,6 +276,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         { key: 'effect_pct', label: 'Impacto', numeric: true, render: (v) => fmtSignedPct(v) },
         { key: 'spread_pct', label: 'Spread típico', numeric: true, render: (v) => (v === null || v === undefined || Math.abs(Number(v)) < 1e-6 ? '—' : fmtSignedPct(v)) },
         { key: 'fee_pct', label: 'Taxa anual', numeric: true, render: (v) => fmtSignedPct(v) },
+        { key: 'tax_impact_pct', label: 'IR PF', numeric: true, render: (v) => (v === null || v === undefined || Math.abs(Number(v)) < 1e-6 ? '—' : fmtSignedPct(v)) },
         {
           key: 'ret_pct',
           label: 'Retorno 252 DU',
@@ -244,9 +292,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const assumptionsAllTable = BRMM.createInteractiveTable('pf-assumptions-all-table', {
       rows: [],
-      pageSize: 20,
+      pageSize: 22,
       exportBtnId: 'pf-assumptions-export',
-      csvName: 'portfolio_premissas_18_ativos_252du.csv',
+      csvName: 'portfolio_premissas_22_ativos_252du.csv',
       columns: [
         { key: 'ticker', label: 'Ativo' },
         { key: 'asset_class', label: 'Classe' },
@@ -254,6 +302,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         { key: 'duration_mod', label: 'Dur. (a)', numeric: true, render: (v) => BRMM.fmtNum(v, 2) },
         { key: 'convexity', label: 'Conv.', numeric: true, render: (v) => BRMM.fmtNum(v, 1) },
         { key: 'annual_fee_pct', label: 'Taxa (% a.a.)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
+        { key: 'tax_rate_ir_pct', label: 'IR PF', numeric: true, render: (v) => (Number(v) <= 0 ? '<span class="sig-ok">Isento</span>' : BRMM.fmtPct(v, 0)) },
         { key: 'vol_pct', label: 'Vol. (% a.a.)', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'mkt_weight_pct', label: 'w_mkt (%)', numeric: true, render: (v) => BRMM.fmtPct(v, 1) },
         { key: 'q_pct', label: 'μ Esp. / Q', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
@@ -274,15 +323,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         .join('');
     }
 
-    BRMM.createInteractiveTable('pf-scen-table', {
+    const scenTable = BRMM.createInteractiveTable('pf-scen-table', {
       rows: assetScenarios,
-      pageSize: 20,
+      pageSize: 22,
       exportBtnId: 'pf-scen-export',
       csvName: 'portfolio_retornos_cenarios_252du.csv',
       columns: [
         { key: 'ticker', label: 'Ativo' },
         { key: 'asset_class', label: 'Classe' },
         { key: 'duration_mod', label: 'Dur. (a)', numeric: true, render: (v) => BRMM.fmtNum(v, 2) },
+        { key: 'tax_rate_ir_pct', label: 'IR PF', numeric: true, render: (v) => (v === null || v === undefined ? '—' : (Number(v) <= 0 ? '<span class="sig-ok">Isento</span>' : BRMM.fmtPct(v, 0))) },
         { key: 'regra_pess', label: 'Regra Pess.', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'regra_base', label: 'Regra Base', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
         { key: 'regra_opt', label: 'Regra Otim.', numeric: true, render: (v) => BRMM.fmtPct(v, 2) },
@@ -370,13 +420,32 @@ document.addEventListener('DOMContentLoaded', async () => {
       return Math.sqrt(Math.max(0, v));
     };
 
-    const simulatePortfolio = (weightsByTicker, isBenchmark = false) => {
+    const simulatePortfolio = (weightsByTicker, isBenchmark = false, applyTax = false) => {
       const dates = btData.dates || [];
       const dMonths = btData.date_months || [];
       const months = btData.months || [];
       const dailyMap = btData.daily_returns || {};
       const benchDaily = btData.benchmark_daily || [];
       const tickers = btData.tickers || [];
+
+      // Alíquota efetiva PF na janela de 6 meses (~180 dias corridos):
+      // CDI/SELIC paga 20% (faixa 181–360d regressiva); ETFs pagam 15% e FII/FI-Infra 0%.
+      const benchTaxRate = applyTax ? 0.20 : 0.0;
+      let effTaxRate = 0.0;
+      if (applyTax) {
+        if (isBenchmark) {
+          effTaxRate = benchTaxRate;
+        } else {
+          let wSum = 0.0;
+          let wTax = 0.0;
+          tickers.forEach((tk) => {
+            const w = weightsByTicker[tk] || 0.0;
+            wSum += w;
+            wTax += w * getTaxRateForTicker(tk);
+          });
+          effTaxRate = wSum > 1e-8 ? wTax / wSum : 0.15;
+        }
+      }
 
       const dailyRet = [];
       const equity = [];
@@ -387,7 +456,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Simulação com rebalanceamento mensal (mantém pesos-alvo no início de cada mês)
       let curMonth = null;
       let curWeights = { ...weightsByTicker };
-      let eqVal = 100.0;
+      let eqGross = 100.0;
+      let prevEqNet = 100.0;
       let peak = 100.0;
       let maxDd = 0.0;
 
@@ -419,14 +489,20 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
           }
         }
-        dailyRet.push(rPort);
-        eqVal *= (1.0 + rPort);
+        eqGross *= (1.0 + rPort);
+        const eqVal = (applyTax && eqGross > 100.0)
+          ? 100.0 + (eqGross - 100.0) * (1.0 - effTaxRate)
+          : eqGross;
+        const rEff = prevEqNet > 1e-8 ? (eqVal / prevEqNet) - 1.0 : rPort;
+        prevEqNet = eqVal;
+
+        dailyRet.push(rEff);
         if (eqVal > peak) peak = eqVal;
         const dd = (eqVal / peak) - 1.0;
         if (dd < maxDd) maxDd = dd;
         equity.push(Number(eqVal.toFixed(2)));
         drawdown.push(Number((dd * 100.0).toFixed(2)));
-        if (monthlyEq[m] !== undefined) monthlyEq[m] *= (1.0 + rPort);
+        if (monthlyEq[m] !== undefined) monthlyEq[m] *= (1.0 + rEff);
       }
 
       const monthlyPct = months.map((m) => Number(((monthlyEq[m] - 1.0) * 100.0).toFixed(2)));
@@ -436,13 +512,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (val < minM) { minM = val; minMLbl = months[idx]; }
       });
 
-      const cumPct = (eqVal / 100.0 - 1.0) * 100.0;
-      const benchCumPct = benchDaily.reduce((acc, r) => acc * (1.0 + r), 1.0) * 100.0 - 100.0;
+      const finalEq = equity.length ? equity[equity.length - 1] : 100.0;
+      const cumPct = finalEq - 100.0;
+      const benchGrossCum = benchDaily.reduce((acc, r) => acc * (1.0 + r), 1.0) * 100.0 - 100.0;
+      const benchCumPct = (applyTax && benchGrossCum > 0) ? benchGrossCum * (1.0 - benchTaxRate) : benchGrossCum;
       const volAnn = stdSample(dailyRet) * Math.sqrt(252.0) * 100.0;
 
       let sharpe = null;
       if (!isBenchmark && volAnn > 0.05) {
-        const excessDaily = dailyRet.map((r, i) => r - (benchDaily[i] || 0.0));
+        const excessDaily = dailyRet.map((r, i) => r - ((benchDaily[i] || 0.0) * (1.0 - benchTaxRate)));
         const meanEx = excessDaily.reduce((s, x) => s + x, 0) / excessDaily.length;
         sharpe = Number(((meanEx * 252.0) / (volAnn / 100.0)).toFixed(2));
       }
@@ -486,7 +564,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         ['bvar_mid', 'BVAR — Central', 'BVAR (Minnesota)', mode === 'ml_bvar' ? 0.30 : (mode === 'combinado' ? 0.15 : 0)],
         ['bvar_opt', 'BVAR — Favorável (IC 80%)', 'BVAR (Minnesota)', mode === 'ml_bvar' ? 0.10 : (mode === 'combinado' ? 0.05 : 0)],
       ].filter((d) => d[3] > 0);
-      const byTk = Object.fromEntries(assetScenarios.map((a) => [a.ticker, a]));
+      const activeScens = getActiveAssetScenarios();
+      const byTk = Object.fromEntries(activeScens.map((a) => [a.ticker, a]));
       const expected = {};
       matrixTickers.forEach((tk) => {
         expected[tk] = Number(defs.reduce((acc, [id, , , w]) => acc + w * ((byTk[tk] && byTk[tk][id]) || 0), 0).toFixed(2));
@@ -508,12 +587,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       const p = BRMM.themePalette();
       const c = pfColors();
       const mode = scSel.value;
-      const mat = cfg.scenario_matrix || (data.scenario_matrices && data.scenario_matrices[mode]) || buildFallbackScenarioMatrix(mode);
+      const matMap = isNetTax() ? data.scenario_matrices_net : data.scenario_matrices;
+      const mat = cfg.scenario_matrix || (matMap && matMap[mode]) || buildFallbackScenarioMatrix(mode);
       const rows = mat.rows || [];
       const tickers = mat.tickers || matrixTickers;
       activeTauForMatrix = Number(cfg.target_pct ?? 0);
 
       const stateParts = [
+        `Regime: ${taxBadgeLabel()}`,
         `Fonte: ${mode}`,
         `Alvo τ = ${BRMM.fmtPct(activeTauForMatrix, 2)}`,
         `Selic₀ = ${BRMM.fmtPct(meta.selic_0_pct, 2)}`,
@@ -522,6 +603,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         `BVSP₀ = ${BRMM.fmtNum(meta.bvsp_0, 0)}`,
       ];
       if (meta.dbgg_0_pct !== undefined) stateParts.push(`DBGG₀ = ${BRMM.fmtPct(meta.dbgg_0_pct, 1)}`);
+      if (meta.embi_0_bps !== undefined) stateParts.push(`EMBI+₀ = ${BRMM.fmtNum(meta.embi_0_bps, 0)} bps`);
       if (meta.y_pre_long_0_pct !== undefined) stateParts.push(`y_pré = ${BRMM.fmtPct(meta.y_pre_long_0_pct, 2)}`);
       if (meta.y_real_short_0_pct !== undefined) stateParts.push(`y_real curta = ${BRMM.fmtPct(meta.y_real_short_0_pct, 2)}`);
       if (meta.y_real_long_0_pct !== undefined) stateParts.push(`y_real longa = ${BRMM.fmtPct(meta.y_real_long_0_pct, 2)}`);
@@ -609,10 +691,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         unavail.hidden = true;
         content.hidden = false;
+        const netBt = isNetTax();
         btMeta.textContent =
-          `Janela: ${btData.start_date} a ${btData.end_date} (${btData.trading_days} pregões) · Benchmark: ${btBenchLabel}`;
+          `Janela: ${btData.start_date} a ${btData.end_date} (${btData.trading_days} pregões) · Benchmark: ${btBenchLabel}${netBt ? ' · Líquido de IR PF (resgate 6m: ETFs 15%, FII/FI-Infra 0%, CDI 20%)' : ' · Bruto'}`;
         document.getElementById('pf-bt-curve-sub').textContent =
-          `Base 100 em ${btData.start_date} · rebalanceamento mensal`;
+          `Base 100 em ${btData.start_date} · rebalanceamento mensal${netBt ? ' · líquido de IR PF no resgate' : ''}`;
 
         const srcEntries = Object.entries(btData.asset_sources || {});
         document.getElementById('pf-bt-sources').textContent =
@@ -625,18 +708,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         return out;
       };
 
-      const simTsmad = simulatePortfolio(wMap('tsmad_pct'));
-      const simBl = simulatePortfolio(wMap('bl_pct'));
-      const simCons = simulatePortfolio(wMap('consenso_pct'));
-      const simMkt = simulatePortfolio(wMap('mercado_pct'));
-      const simBench = simulatePortfolio({}, true);
+      const simTsmad = simulatePortfolio(wMap('tsmad_pct'), false, netBt);
+      const simBl = simulatePortfolio(wMap('bl_pct'), false, netBt);
+      const simCons = simulatePortfolio(wMap('consenso_pct'), false, netBt);
+      const simMkt = simulatePortfolio(wMap('mercado_pct'), false, netBt);
+      const simBench = simulatePortfolio({}, true, netBt);
 
       btSummaryTable.update([
         { name: 'Target Semi-MAD', ...simTsmad },
         { name: 'Black–Litterman (Idzorek)', ...simBl },
         { name: 'Consenso (50/50)', ...simCons },
         { name: 'Equilíbrio de Mercado', ...simMkt },
-        { name: `Benchmark (${btBenchLabel})`, ...simBench },
+        { name: `Benchmark (${btBenchLabel}${netBt ? ' líq. IR' : ''})`, ...simBench },
       ]);
 
       const months = btData.months || [];
@@ -732,9 +815,39 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     };
 
-    const renderStaticCharts = () => {
+    const renderScenarioOverview = () => {
       const p = BRMM.themePalette();
       const mp = BRMM.modelPalette();
+      const activeScens = getActiveAssetScenarios();
+      const scenSubEl = document.getElementById('pf-scen-sub');
+      if (scenSubEl) {
+        scenSubEl.textContent = isNetTax()
+          ? 'Retornos líquidos de IR (PF · 252 DU: 0% FII/FI-Infra, 15% ETFs sobre ganhos positivos)'
+          : 'Retornos brutos (antes de IR) projetados em 252 DU';
+      }
+      scenTable.update(activeScens);
+
+      // Retornos projetados por cenário/modelo (barras agrupadas)
+      const tickers = activeScens.map((a) => a.ticker);
+      BRMM.createChart('chart-pf-scenarios')?.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 2) },
+        legend: { top: 0, textStyle: { color: p.muted } },
+        grid: { left: 54, right: 20, top: 44, bottom: 56 },
+        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, rotate: tickers.length > 10 ? 35 : 0, interval: 0, fontSize: 10 } },
+        yAxis: { type: 'value', axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
+        series: [
+          { name: 'Regra Pessimista', type: 'bar', data: activeScens.map((a) => a.regra_pess), itemStyle: { color: mp.regraPess } },
+          { name: 'Regra Base', type: 'bar', data: activeScens.map((a) => a.regra_base), itemStyle: { color: mp.regra } },
+          { name: 'Regra Otimista', type: 'bar', data: activeScens.map((a) => a.regra_opt), itemStyle: { color: mp.regraOpt } },
+          { name: 'ML (Ridge)', type: 'bar', data: activeScens.map((a) => a.ml_mid), itemStyle: { color: mp.ml } },
+          { name: 'BVAR (Minnesota)', type: 'bar', data: activeScens.map((a) => a.bvar_mid), itemStyle: { color: mp.bvar } },
+        ],
+      });
+    };
+
+    const renderStaticCharts = () => {
+      const p = BRMM.themePalette();
       const c = pfColors();
 
       // Matriz de correlação
@@ -767,23 +880,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }],
       });
 
-      // Retornos projetados por cenário/modelo (barras agrupadas)
-      const tickers = assetScenarios.map((a) => a.ticker);
-      BRMM.createChart('chart-pf-scenarios')?.setOption({
-        backgroundColor: 'transparent',
-        tooltip: { trigger: 'axis', valueFormatter: (v) => BRMM.fmtPct(v, 2) },
-        legend: { top: 0, textStyle: { color: p.muted } },
-        grid: { left: 54, right: 20, top: 44, bottom: 56 },
-        xAxis: { type: 'category', data: tickers, axisLabel: { color: p.muted, rotate: tickers.length > 10 ? 35 : 0, interval: 0, fontSize: 10 } },
-        yAxis: { type: 'value', axisLabel: { color: p.muted, formatter: '{value}%' }, splitLine: { lineStyle: { color: p.grid } } },
-        series: [
-          { name: 'Regra Pessimista', type: 'bar', data: assetScenarios.map((a) => a.regra_pess), itemStyle: { color: mp.regraPess } },
-          { name: 'Regra Base', type: 'bar', data: assetScenarios.map((a) => a.regra_base), itemStyle: { color: mp.regra } },
-          { name: 'Regra Otimista', type: 'bar', data: assetScenarios.map((a) => a.regra_opt), itemStyle: { color: mp.regraOpt } },
-          { name: 'ML (Ridge)', type: 'bar', data: assetScenarios.map((a) => a.ml_mid), itemStyle: { color: mp.ml } },
-          { name: 'BVAR (Minnesota)', type: 'bar', data: assetScenarios.map((a) => a.bvar_mid), itemStyle: { color: mp.bvar } },
-        ],
-      });
+      renderScenarioOverview();
     };
 
     const computeParityStats = (jsCfg, pyCfg) => {
@@ -849,7 +946,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           : '';
       }
       if (paritySub) {
-        paritySub.textContent = `Preset: ${scSel.value} | ${tgtSel.value} | ${confSel.value} | ${capSel.value} · JS ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms`;
+        paritySub.textContent = `Preset: ${scSel.value} | ${tgtSel.value} | ${confSel.value} | ${capSel.value} | ${taxBadgeLabel()} · JS ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms`;
       }
       if (paritySummary) {
         paritySummary.innerHTML = [
@@ -873,9 +970,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       const tmMode = tgtSel.value;
       const cmMode = confSel.value;
       const cpMode = capSel.value;
+      const taxMode = getTaxMode();
       const isCustom = tmMode === 'custom' || cmMode === 'custom' || cpMode === 'custom';
       const key = `${scMode}|${tmMode}|${cmMode}|${cpMode}`;
-      const pyCfg = isCustom ? null : (configs[key] || null);
+      const activePyConfigs = taxMode === 'liquido_ir' ? configsNet : configs;
+      const pyCfg = isCustom ? null : (activePyConfigs[key] || null);
 
       const tauPct = Number.isFinite(Number(tauInput?.value)) ? clampNum(Number(tauInput.value), -20, 40) : presetTargetPct(tmMode);
       const capPct = Number.isFinite(Number(capInput?.value)) ? clampNum(Number(capInput.value), minCapPct, 100) : presetCapPct(cpMode);
@@ -883,13 +982,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const preferJs = !engineSel || engineSel.value === 'js';
       let jsCfg = null;
-      if (jsInputs && engine && (preferJs || isCustom || (compareChk && compareChk.checked) || pyCfg)) {
+      if (jsInputs && engine && (preferJs || isCustom || (compareChk && compareChk.checked) || pyCfg || taxMode === 'liquido_ir')) {
         jsCfg = engine.computeConfig(jsInputs, {
           scenarioMode: scMode,
           targetTau: tauPct / 100.0,
           wMax: capPct / 100.0,
           confMode: cmMode,
           confAvg: cmMode === 'custom' ? confPct / 100.0 : null,
+          taxMode,
         });
       }
 
@@ -910,16 +1010,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (engineStatusEl) {
+        const taxTag = taxMode === 'liquido_ir' ? ' · Líq. IR PF' : ' · Bruto';
         if (usedEngine === 'js') {
           const srcTag = jsInputs && jsInputs.source === 'reconstructed' ? ' (insumos reconstruídos de legado)' : '';
           if (pyCfg && jsCfg) {
             const parity = computeParityStats(jsCfg, pyCfg);
-            engineStatusEl.textContent = `JS dinâmico${srcTag} · ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms · Δ máx. BL vs PY: ${BRMM.fmtNum(parity.maxDBl, 2)} p.p. · Semi-MAD: ${BRMM.fmtNum(parity.maxDTsmad, 2)} p.p.`;
+            engineStatusEl.textContent = `JS dinâmico${taxTag}${srcTag} · ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms · Δ máx. BL vs PY: ${BRMM.fmtNum(parity.maxDBl, 2)} p.p. · Semi-MAD: ${BRMM.fmtNum(parity.maxDTsmad, 2)} p.p.`;
           } else {
-            engineStatusEl.textContent = `JS dinâmico (personalizado)${srcTag} · ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms · τ=${BRMM.fmtNum(cfg.target_pct, 2)}% · w_max=${BRMM.fmtNum(cfg.w_max_pct, 0)}% · conf=${BRMM.fmtNum(cfg.avg_confidence_pct, 1)}%`;
+            engineStatusEl.textContent = `JS dinâmico${taxTag}${srcTag} · ${BRMM.fmtNum(jsCfg.elapsed_ms, 1)} ms · τ=${BRMM.fmtNum(cfg.target_pct, 2)}% · w_max=${BRMM.fmtNum(cfg.w_max_pct, 0)}% · conf=${BRMM.fmtNum(cfg.avg_confidence_pct, 1)}%`;
           }
         } else {
-          engineStatusEl.textContent = `Python pré-computado (SciPy HiGHS / SLSQP) · preset ${key}`;
+          engineStatusEl.textContent = `Python pré-computado (SciPy HiGHS / SLSQP)${taxTag} · preset ${key}`;
         }
       }
       renderParityPanel(jsCfg, pyCfg, isCustom);
@@ -935,13 +1036,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             ['PTAX₀', `R$ ${BRMM.fmtNum(st.ptax_0, 2)}`],
             ['Ibovespa₀ / IBC-Br₀', `${BRMM.fmtNum(st.bvsp_0, 0)} pts / ${BRMM.fmtNum(st.ibcbr_0 ?? 100, 1)}`],
             ['DBGG₀ / PIB', BRMM.fmtPct(st.dbgg_0, 1)],
+            ['EMBI+ Brasil₀ (risco-país)', `${BRMM.fmtNum(st.embi_0 ?? 220, 0)} bps (z=${fmtSignedNum(st.embi_z_0 ?? 0, 2)})`],
             ['Juro EUA (us_rf₀)', BRMM.fmtPct((st.us_rf_0 ?? 0.04) * 100, 2)],
             ['Risco Recessão EUA₀ / FCI', `${BRMM.fmtPct((st.us_rec_prob_0 ?? 0.25) * 100, 0)} / ${fmtSignedNum(st.global_fci_0 ?? 0, 2)}`],
             ['y_pré (2a / 3a / 5a)', `${BRMM.fmtNum((st.y_pre_short_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_pre_mid_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_pre_long_0 ?? 0) * 100, 2)}%`],
             ['y_real (2a / 5a / 10a)', `${BRMM.fmtNum((st.y_real_short_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_real_mid_0 ?? 0) * 100, 2)}% / ${BRMM.fmtNum((st.y_real_long_0 ?? 0) * 100, 2)}%`],
-            ['Aversão ao risco (δ) / τ_BL', `${BRMM.fmtNum(meta.delta_risk_aversion, 1)} / ${BRMM.fmtNum(meta.tau_bl, 2)}`],
-            ['Covariância', covLabel],
-            ['Alvo τ ativo (Semi-MAD)', BRMM.fmtPct(cfg.target_pct, 2)],
+            ['Tributação (PF) / Alvo τ', `${taxBadgeLabel()} · ${BRMM.fmtPct(cfg.target_pct, 2)}`],
+            ['Covariância / δ / τ_BL', `${covLabel} · δ=${BRMM.fmtNum(meta.delta_risk_aversion, 1)}`],
           ].map(([lbl, val]) => `
             <div class="pf-parity-stat">
               <div class="pf-parity-stat-lbl">${lbl}</div>
@@ -949,7 +1050,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             </div>`).join('');
         }
 
-        const activeMat = cfg.scenario_matrix || (data.scenario_matrices && data.scenario_matrices[scMode]) || buildFallbackScenarioMatrix(scMode);
+        const matMap = taxMode === 'liquido_ir' ? data.scenario_matrices_net : data.scenario_matrices;
+        const activeMat = cfg.scenario_matrix || (matMap && matMap[scMode]) || buildFallbackScenarioMatrix(scMode);
         const activeProbBySc = Object.fromEntries((activeMat.rows || []).map((r) => [r.scenario_id, Number(r.prob_pct || 0)]));
 
         if (pricingInputs.has_full_macros && engine && engine.computeMacroFactors) {
@@ -984,7 +1086,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         const allocByTk = Object.fromEntries((cfg.allocations || []).map((a) => [a.ticker, a]));
-        const scenByTk = Object.fromEntries(assetScenarios.map((a) => [a.ticker, a]));
+        const scenByTk = Object.fromEntries(getActiveAssetScenarios().map((a) => [a.ticker, a]));
         const selTk = (detailAssetSel && detailAssetSel.value) || (pricingInputs.asset_specs[0] && pricingInputs.asset_specs[0].ticker) || 'LFTB11';
         const selSc = (detailScenSel && detailScenSel.value) || 'regra_base';
         const spec = pricingInputs.asset_specs.find((a) => a.ticker === selTk) || pricingInputs.asset_specs[0];
@@ -992,9 +1094,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const scObj = scenByTk[selTk] || {};
 
         if (assetSummaryGrid && spec) {
+          const irLabel = Number(spec.tax_rate_ir_pct ?? 15) <= 0 ? '0% (Isento PF)' : `${BRMM.fmtPct(spec.tax_rate_ir_pct, 0)}`;
           assetSummaryGrid.innerHTML = [
             ['Classe / Duração', `${spec.asset_class} · ${BRMM.fmtNum(spec.duration_mod, 2)} a`],
-            ['Convexidade / Taxa anual', `${BRMM.fmtNum(spec.convexity, 1)} · ${BRMM.fmtPct(spec.annual_fee_pct, 2)}`],
+            ['Convexidade / Taxa / IR PF', `${BRMM.fmtNum(spec.convexity, 1)} · ${BRMM.fmtPct(spec.annual_fee_pct, 2)} · ${irLabel}`],
             ['Vol. / Peso Equilíbrio', `${BRMM.fmtPct(al.vol_pct ?? spec.default_vol_pct, 2)} · ${BRMM.fmtPct(al.mercado_pct, 1)}`],
             ['Pesos atuais (SM / BL / Cons.)', `${BRMM.fmtPct(al.tsmad_pct, 1)} / ${BRMM.fmtPct(al.bl_pct, 1)} / ${BRMM.fmtPct(al.consenso_pct, 1)}`],
             ['Ret. Equilíbrio Π', BRMM.fmtPct(al.pi_pct, 2)],
@@ -1011,14 +1114,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (assetFormulaBox && spec) {
           let stepsHtml = '';
           if (pricingInputs.has_full_macros && engine && engine.decomposeAssetScenario) {
-            const dec = engine.decomposeAssetScenario(selTk, pricingInputs.macro_scenarios[selSc] || {}, st);
+            const dec = engine.decomposeAssetScenario(selTk, pricingInputs.macro_scenarios[selSc] || {}, st, taxMode);
             const scLbl = pricingInputs.scen_labels[selSc] || selSc;
             stepsHtml = `
-              <div style="margin-top:8px;"><strong>Substituição numérica — ${scLbl} (252 DU):</strong></div>
+              <div style="margin-top:8px;"><strong>Substituição numérica — ${scLbl} (252 DU · ${taxBadgeLabel()}):</strong></div>
               <ol class="pf-steps-list">${dec.steps.map((line) => `<li>${line}</li>`).join('')}</ol>
             `;
             const detailRows = pricingInputs.scen_order.map((sc) => {
-              const d = engine.decomposeAssetScenario(selTk, pricingInputs.macro_scenarios[sc] || {}, st);
+              const d = engine.decomposeAssetScenario(selTk, pricingInputs.macro_scenarios[sc] || {}, st, taxMode);
               return {
                 label: pricingInputs.scen_labels[sc] || sc,
                 prob_pct: activeProbBySc[sc] || 0,
@@ -1027,6 +1130,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 effect_pct: Number(d.effect_pct.toFixed(2)),
                 spread_pct: Number(d.spread_pct.toFixed(2)),
                 fee_pct: Number(d.fee_pct.toFixed(2)),
+                tax_impact_pct: Number((d.tax_impact_pct || 0).toFixed(2)),
                 ret_pct: Number(d.ret_pct.toFixed(2)),
                 clipped: d.clipped,
               };
@@ -1041,6 +1145,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               effect_pct: null,
               spread_pct: null,
               fee_pct: -spec.annual_fee_pct,
+              tax_impact_pct: null,
               ret_pct: scObj[sc] ?? null,
               clipped: false,
             }));
@@ -1050,7 +1155,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           assetFormulaBox.innerHTML = `
             <div><strong>${spec.ticker} — ${spec.label_pt}</strong> · <em>${spec.method}</em></div>
             <code class="pf-formula-code">${spec.formula}</code>
-            <div class="page-meta" style="margin-top:6px;">${spec.proxy_note}</div>
+            <div class="page-meta" style="margin-top:6px;">${spec.proxy_note}${spec.tax_note_pt ? ` · <strong>IR PF:</strong> ${spec.tax_note_pt}` : ''}</div>
             ${stepsHtml}
           `;
         }
@@ -1064,6 +1169,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             duration_mod: a.duration_mod,
             convexity: a.convexity,
             annual_fee_pct: a.annual_fee_pct,
+            tax_rate_ir_pct: a.tax_rate_ir_pct ?? Number((getTaxRateForTicker(a.ticker) * 100).toFixed(1)),
             vol_pct: alRow.vol_pct ?? a.default_vol_pct,
             mkt_weight_pct: alRow.mercado_pct ?? 0,
             q_pct: alRow.q_pct ?? null,
@@ -1108,7 +1214,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return `
           <div class="kpi-card">
             <div class="kpi-label-row">
-              <div class="kpi-label">${title}</div>
+              <div class="kpi-label">${title}${taxMode === 'liquido_ir' ? ' · Líq. IR' : ''}</div>
               <button type="button" class="info-tip ${alignCls}" aria-label="Definição de ${title}">i<span class="info-tip-box">${info}</span></button>
             </div>
             <div class="kpi-value">${BRMM.fmtPct(st.exp_return_pct, 2)}</div>
@@ -1118,9 +1224,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }).join('');
 
       document.getElementById('pf-alloc-sub').textContent =
-        `Alvo τ = ${BRMM.fmtPct(cfg.target_pct, 2)} · Teto = ${BRMM.fmtPct(cfg.w_max_pct, 0)} · Confiança média Idzorek = ${BRMM.fmtPct(cfg.avg_confidence_pct, 1)}`;
+        `${taxBadgeLabel()} · Alvo τ = ${BRMM.fmtPct(cfg.target_pct, 2)} · Teto = ${BRMM.fmtPct(cfg.w_max_pct, 0)} · Confiança média Idzorek = ${BRMM.fmtPct(cfg.avg_confidence_pct, 1)}`;
       document.getElementById('pf-idzorek-sub').textContent =
-        `Confiança média calibrada: ${BRMM.fmtPct(cfg.avg_confidence_pct, 1)} (0% = Π mercado, 100% = Q projeção)`;
+        `${taxBadgeLabel()} · Confiança média calibrada: ${BRMM.fmtPct(cfg.avg_confidence_pct, 1)} (0% = Π mercado, 100% = Q projeção)`;
 
       const allocs = cfg.allocations || [];
       allocTable.update(allocs);
@@ -1310,13 +1416,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
+    if (taxSel) {
+      taxSel.addEventListener('change', () => {
+        syncControlsFromPresets();
+        renderScenarioOverview();
+        renderActive();
+      });
+    }
+
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
         if (scSel) scSel.value = 'combinado';
         if (tgtSel) tgtSel.value = 'selic';
         if (confSel) confSel.value = 'calibrada';
         if (capSel) capSel.value = 'diversificado';
+        if (taxSel) taxSel.value = 'bruto';
         syncControlsFromPresets();
+        renderScenarioOverview();
         renderActive();
       });
     }

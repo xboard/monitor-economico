@@ -104,6 +104,16 @@ CREATE TABLE IF NOT EXISTS raw_market (
 );
 CREATE INDEX IF NOT EXISTS idx_raw_market_date ON raw_market (ref_date);
 
+CREATE TABLE IF NOT EXISTS raw_ipeadata (
+    series_name TEXT NOT NULL,
+    sercodigo TEXT NOT NULL,
+    ref_date TEXT NOT NULL,
+    value REAL,
+    ingested_at TEXT NOT NULL,
+    PRIMARY KEY (series_name, ref_date)
+);
+CREATE INDEX IF NOT EXISTS idx_raw_ipeadata_date ON raw_ipeadata (ref_date);
+
 -- Camada analítica (reconstruída no build sem look-ahead)
 CREATE TABLE IF NOT EXISTS macro_panel_daily (
     ref_date TEXT PRIMARY KEY,
@@ -191,7 +201,8 @@ CREATE TABLE IF NOT EXISTS macro_panel_daily (
     btc_usd REAL,
     qqq REAL,
     vt REAL,
-    emb REAL
+    emb REAL,
+    embi_brasil REAL
 );
 
 CREATE TABLE IF NOT EXISTS macro_panel_monthly (
@@ -331,7 +342,10 @@ CREATE TABLE IF NOT EXISTS macro_panel_monthly (
     ic_br_yoy REAL,
     focus_dbgg_y0 REAL,
     focus_primario_y0 REAL,
-    emb REAL
+    emb REAL,
+    embi_brasil REAL,
+    embi_delta_3m REAL,
+    embi_zscore REAL
 );
 
 CREATE TABLE IF NOT EXISTS indicators_summary (
@@ -663,7 +677,7 @@ DAILY_MIGRATION_COLS: tuple[str, ...] = (
     "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
     "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
     "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
-    "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb",
+    "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb", "embi_brasil",
 )
 
 MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
@@ -690,6 +704,7 @@ MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
     "pim_pf", "pim_yoy", "pmc_varejo", "pmc_yoy",
     "nfsp_primario_pib", "conta_corrente_pib", "reservas_int",
     "ic_br", "ic_br_yoy", "focus_dbgg_y0", "focus_primario_y0", "emb",
+    "embi_brasil", "embi_delta_3m", "embi_zscore",
 )
 
 
@@ -716,7 +731,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '8', ?)
+        VALUES ('schema_version', '9', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),
@@ -853,6 +868,24 @@ def upsert_raw_market(conn: sqlite3.Connection, rows: Iterable[tuple[Any, ...]])
             close = excluded.close,
             adj_close = excluded.adj_close,
             volume = excluded.volume,
+            ingested_at = excluded.ingested_at
+        """,
+        data,
+    )
+    return len(data)
+
+
+def upsert_raw_ipeadata(conn: sqlite3.Connection, rows: Iterable[tuple[Any, ...]]) -> int:
+    data = list(rows)
+    if not data:
+        return 0
+    conn.executemany(
+        """
+        INSERT INTO raw_ipeadata (series_name, sercodigo, ref_date, value, ingested_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(series_name, ref_date) DO UPDATE SET
+            sercodigo = excluded.sercodigo,
+            value = excluded.value,
             ingested_at = excluded.ingested_at
         """,
         data,

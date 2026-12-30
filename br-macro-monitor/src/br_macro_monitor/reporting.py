@@ -14,6 +14,7 @@ import pandas as pd
 from br_macro_monitor.config import (
     FOCUS_ENDPOINTS,
     FRED_SERIES,
+    IPEADATA_SERIES,
     MARKET_TICKERS,
     SGS_SERIES,
     TARGET_LABELS_PT,
@@ -593,6 +594,24 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
                 "rows": int(row[2]) if row else 0,
             }
         )
+    for ip in IPEADATA_SERIES:
+        try:
+            row = conn.execute(
+                "SELECT MIN(ref_date), MAX(ref_date), COUNT(*) FROM raw_ipeadata WHERE series_name = ?",
+                (ip.name,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        series_freshness.append(
+            {
+                "source": "Ipeadata",
+                "id": f"{ip.name} ({ip.sercodigo})",
+                "label": ip.label_pt,
+                "earliest_date": row[0] if row else None,
+                "latest_date": row[1] if row else None,
+                "rows": int(row[2]) if row else 0,
+            }
+        )
     td_row = conn.execute(
         "SELECT MIN(ref_date), MAX(ref_date), COUNT(*) FROM raw_tesouro"
     ).fetchone()
@@ -632,7 +651,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     asset_base100 = _build_base100(["bvsp", "bova11", "smal11", "ivvb11", "imab11", "b5p211", "irfm11", "lftb11", "sp500"])
     externo_base100 = _build_base100([
         "gold_fut", "silver_fut", "copper_fut", "dbc", "dba",
-        "soy_fut", "corn_fut", "coffee_fut", "sugar_fut", "fxi", "ezu", "eem",
+        "soy_fut", "corn_fut", "coffee_fut", "sugar_fut", "fxi", "ezu", "eem", "emb", "qqq", "vt",
     ])
 
     # Síntese dos 5 scores externos compostos para Visão Executiva e relatório
@@ -867,6 +886,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
             "sgs": [s.__dict__ for s in SGS_SERIES],
             "focus": [f.__dict__ for f in FOCUS_ENDPOINTS],
             "fred": [fr.__dict__ for fr in FRED_SERIES],
+            "ipeadata": [ip.__dict__ for ip in IPEADATA_SERIES],
             "yfinance": [m.__dict__ for m in MARKET_TICKERS],
         },
     })

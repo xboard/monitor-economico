@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const kpiTips = {
       tesouro_be_2y: 'Inflação implícita de 2 anos (equação de Fisher entre Tesouro Prefixado 2a e IPCA+ 2a bullet). Incorpora expectativa de inflação + prêmio de risco.',
       tesouro_be_5y: 'Inflação implícita de 5 anos (equação de Fisher entre Tesouro Prefixado 5a e IPCA+ 5a bullet). Mede ancoragem inflacionária e prêmio fiscal de médio prazo.',
+      embi_brasil: 'Risco-país soberano (J.P. Morgan EMBI+ Brasil via Ipeadata, em pontos-base sobre Treasuries EUA). Alimenta probabilidades de estresse, PTAX, Ibovespa e spreads de crédito.',
     };
     const kpis = data.kpis || [];
     const ordered = primaryIds.map((id) => kpis.find((k) => k.indicator_id === id)).filter(Boolean);
@@ -31,7 +32,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return `
       <div class="kpi-card">
         ${labelHtml}
-        <div class="kpi-value">${BRMM.fmtNum(k.current_value, k.indicator_id === 'bvsp' ? 0 : 2)}</div>
+        <div class="kpi-value">${BRMM.fmtNum(k.current_value, (k.indicator_id === 'bvsp' || k.indicator_id === 'embi_brasil') ? 0 : 2)}</div>
         <div class="kpi-delta">Δ1m: ${BRMM.fmtNum(k.delta_1m, 2)} · Δ12m: ${BRMM.fmtNum(k.delta_12m, 2)}</div>
         ${BRMM.renderSparklineSvg(k.sparkline, pal.primary)}
       </div>`;

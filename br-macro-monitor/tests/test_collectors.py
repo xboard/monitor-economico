@@ -6,10 +6,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pandas as pd
+import pytest
 
 from br_macro_monitor.collectors import (
     collect_bcb_focus,
+    collect_ipeadata,
     parse_tesouro_csv,
     validate_focus_endpoint_names,
 )
@@ -136,3 +139,54 @@ def test_parse_tesouro_csv_weekly_retention() -> None:
     )
     dates_kept = [r[2] for r in rows]
     assert dates_kept == ["2020-01-03", "2025-05-08"]
+
+
+def test_collect_ipeadata_parses_odata_and_filters_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {
+        "value": [
+            {"SERCODIGO": "JPM366_EMBI366", "VALDATA": "2019-12-30T00:00:00-03:00", "VALVALOR": 210.0},
+            {"SERCODIGO": "JPM366_EMBI366", "VALDATA": "2025-05-08T00:00:00-03:00", "VALVALOR": 234.0},
+            {"SERCODIGO": "JPM366_EMBI366", "VALDATA": "2025-05-09T00:00:00-03:00", "VALVALOR": None},
+            {"SERCODIGO": "JPM366_EMBI366", "VALDATA": "2025-05-12T00:00:00-03:00", "VALVALOR": 228.5},
+        ]
+    }
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return payload
+
+    class _FakeClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> _FakeClient:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def get(self, url: str, *args: Any, **kwargs: Any) -> _FakeResp:
+            assert "ipeadata.gov.br/api/odata4" in url
+            return _FakeResp()
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    settings = Settings(db_path=tmp_path / "ipea.db")
+    with db_session(settings.db_path) as conn:
+        init_db(conn)
+        res = collect_ipeadata(conn, settings, start_date=date(2025, 1, 1))
+        conn.commit()
+        assert res.status == "ok"
+        assert res.rows_upserted == 2
+        rows = conn.execute(
+            "SELECT series_name, sercodigo, ref_date, value FROM raw_ipeadata ORDER BY ref_date"
+        ).fetchall()
+        assert [(r[0], r[1], r[2], r[3]) for r in rows] == [
+            ("embi_brasil", "JPM366_EMBI366", "2025-05-08", 234.0),
+            ("embi_brasil", "JPM366_EMBI366", "2025-05-12", 228.5),
+        ]
+

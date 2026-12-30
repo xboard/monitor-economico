@@ -42,6 +42,68 @@
     bvar_opt: 'BVAR (Minnesota)',
   };
 
+  const RF_TAX_RATE_1Y = 0.175;
+
+  const TAX_NOTE_ETF_RF = '15% IR na fonte sobre ganho (ETF RF PMRC > 720d, sem come-cotas).';
+  const TAX_NOTE_ETF_RV = '15% IR sobre ganho líquido na venda (ETF B3 sem isenção de R$ 20 mil).';
+  const TAX_NOTE_FII = 'Isento de IR PF nos rendimentos (FII); eventual ganho de capital na venda tributado em 20%.';
+  const TAX_NOTE_FI_INFRA = 'Isento de IR PF (FI-Infra Lei 12.431 — rendimentos e ganho de capital).';
+
+  const ASSET_TAX_DEFAULTS = {
+    LFTB11: 0.15,
+    LFIN11: 0.15,
+    DEBB11: 0.15,
+    KNCR11: 0.0,
+    KDIF11: 0.0,
+    JURO11: 0.0,
+    IRFM11: 0.15,
+    B5P211: 0.15,
+    IMAB11: 0.15,
+    IB5M11: 0.15,
+    BOVA11: 0.15,
+    SMAL11: 0.15,
+    DIVO11: 0.15,
+    NDIV11: 0.15,
+    USDB11: 0.15,
+    WRLD11: 0.15,
+    IVVB11: 0.15,
+    NASD11: 0.15,
+    GOLD11: 0.15,
+    CMDB11: 0.15,
+    AGRI11: 0.15,
+    HASH11: 0.15,
+  };
+
+  const ASSET_TAX_NOTES_DEFAULT = {
+    LFTB11: TAX_NOTE_ETF_RF,
+    LFIN11: TAX_NOTE_ETF_RF,
+    DEBB11: TAX_NOTE_ETF_RF,
+    KNCR11: TAX_NOTE_FII,
+    KDIF11: TAX_NOTE_FI_INFRA,
+    JURO11: TAX_NOTE_FI_INFRA,
+    IRFM11: TAX_NOTE_ETF_RF,
+    B5P211: TAX_NOTE_ETF_RF,
+    IMAB11: TAX_NOTE_ETF_RF,
+    IB5M11: TAX_NOTE_ETF_RF,
+    BOVA11: TAX_NOTE_ETF_RV,
+    SMAL11: TAX_NOTE_ETF_RV,
+    DIVO11: TAX_NOTE_ETF_RV,
+    NDIV11: TAX_NOTE_ETF_RV,
+    USDB11: TAX_NOTE_ETF_RV,
+    WRLD11: TAX_NOTE_ETF_RV,
+    IVVB11: TAX_NOTE_ETF_RV,
+    NASD11: TAX_NOTE_ETF_RV,
+    GOLD11: TAX_NOTE_ETF_RV,
+    CMDB11: TAX_NOTE_ETF_RV,
+    AGRI11: TAX_NOTE_ETF_RV,
+    HASH11: TAX_NOTE_ETF_RV,
+  };
+
+  function applyPfTax(ret, taxRate) {
+    if (ret > 0 && taxRate > 0) return ret * (1.0 - taxRate);
+    return ret;
+  }
+
   function nowMs() {
     if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
       return performance.now();
@@ -998,29 +1060,75 @@
     const assets = (data && data.assets) || [];
     const assetScen = (data && data.asset_scenarios) || [];
     const raw = data && data.inputs;
+    const assetsByTk = Object.fromEntries(assets.map((a) => [a.ticker, a]));
+
+    const buildTaxRates = (tickers, rawRates) => tickers.map((tk, i) => {
+      if (Array.isArray(rawRates) && Number.isFinite(Number(rawRates[i]))) return Number(rawRates[i]);
+      const a = assetsByTk[tk];
+      if (a && Number.isFinite(Number(a.tax_rate_ir_pct))) return Number(a.tax_rate_ir_pct) / 100.0;
+      return Object.prototype.hasOwnProperty.call(ASSET_TAX_DEFAULTS, tk) ? ASSET_TAX_DEFAULTS[tk] : 0.15;
+    });
+
+    const buildTaxNotes = (tickers, rawNotes) => {
+      const out = {};
+      tickers.forEach((tk) => {
+        const a = assetsByTk[tk];
+        out[tk] = (rawNotes && rawNotes[tk]) || (a && a.tax_note_pt) || ASSET_TAX_NOTES_DEFAULT[tk] || TAX_NOTE_ETF_RV;
+      });
+      return out;
+    };
+
+    const buildNetMatrix = (grossMat, taxRates) => grossMat.map((row) =>
+      row.map((val, j) => applyPfTax(val, taxRates[j])),
+    );
 
     if (raw && Array.isArray(raw.cov) && Array.isArray(raw.ret_matrix) && Array.isArray(raw.w_mkt)) {
+      const tickers = raw.tickers.slice();
       const vols = raw.cov.map((row, i) => Math.sqrt(Math.max(row[i], 1e-8)));
+      const riskFree = Number(raw.risk_free);
+      const taxRfRate = Number.isFinite(Number(raw.tax_rf_rate)) ? Number(raw.tax_rf_rate) : RF_TAX_RATE_1Y;
+      const taxRates = buildTaxRates(tickers, raw.tax_rates);
+      const taxNotes = buildTaxNotes(tickers, raw.tax_notes);
+      const retMatrix = raw.ret_matrix.map((r) => r.slice());
+      const retMatrixNet = Array.isArray(raw.ret_matrix_net)
+        ? raw.ret_matrix_net.map((r) => r.slice())
+        : buildNetMatrix(retMatrix, taxRates);
+      const targetValues = raw.target_values || {
+        selic: Math.max(0.02, Number(meta.selic_0_pct ?? 12) / 100),
+        ipca: Math.max(0.005, Number(meta.ipca_0_pct ?? 4.5) / 100),
+        nominal_0: 0.0,
+      };
+      const targetValuesNet = raw.target_values_net || {
+        selic: targetValues.selic * (1.0 - taxRfRate),
+        ipca: targetValues.ipca,
+        nominal_0: 0.0,
+      };
+      const riskFreeNet = Number.isFinite(Number(raw.risk_free_net))
+        ? Number(raw.risk_free_net)
+        : riskFree * (1.0 - taxRfRate);
+
       return {
         source: 'inputs',
-        tickers: raw.tickers.slice(),
+        tickers,
         assets,
         w_mkt: raw.w_mkt.slice(),
         cov: raw.cov.map((r) => r.slice()),
         vols,
-        risk_free: Number(raw.risk_free),
+        risk_free: riskFree,
+        risk_free_net: riskFreeNet,
+        tax_rf_rate: taxRfRate,
+        tax_rates: taxRates,
+        tax_notes: taxNotes,
         delta: Number(raw.delta ?? meta.delta_risk_aversion ?? 2.5),
         tau_bl: Number(raw.tau_bl ?? meta.tau_bl ?? 0.05),
         scen_order: (raw.scen_order || SCEN_ORDER_DEFAULT).slice(),
         scen_labels: raw.scen_labels || SCEN_LABELS_DEFAULT,
         scen_sources: raw.scen_sources || SCEN_SOURCES_DEFAULT,
-        ret_matrix: raw.ret_matrix.map((r) => r.slice()),
+        ret_matrix: retMatrix,
+        ret_matrix_net: retMatrixNet,
         regra_probs: raw.regra_probs || { pessimista: 0.24, base: 0.55, otimista: 0.21 },
-        target_values: raw.target_values || {
-          selic: Math.max(0.02, Number(meta.selic_0_pct ?? 12) / 100),
-          ipca: Math.max(0.005, Number(meta.ipca_0_pct ?? 4.5) / 100),
-          nominal_0: 0.0,
-        },
+        target_values: targetValues,
+        target_values_net: targetValuesNet,
         cap_values: raw.cap_values || { diversificado: 0.35, flexivel: 0.60 },
       };
     }
@@ -1052,6 +1160,11 @@
     const retMatrix = SCEN_ORDER_DEFAULT.map((sc) =>
       tickers.map((tk) => Number((byTkScen[tk] && byTkScen[tk][sc]) ?? 0) / 100),
     );
+    const taxRfRate = RF_TAX_RATE_1Y;
+    const taxRates = buildTaxRates(tickers, null);
+    const taxNotes = buildTaxNotes(tickers, null);
+    const retMatrixNet = buildNetMatrix(retMatrix, taxRates);
+
     const rp = meta.regra_probs || { pessimista: 24, base: 55, otimista: 21 };
     const rpSum = (rp.pessimista || 0) + (rp.base || 0) + (rp.otimista || 0) || 100;
     const regraProbs = {
@@ -1059,6 +1172,9 @@
       base: (rp.base || 55) / rpSum,
       otimista: (rp.otimista || 21) / rpSum,
     };
+    const riskFree = Math.max(0.02, Number(meta.risk_free_pct ?? meta.selic_0_pct ?? 12) / 100);
+    const selicTgt = Math.max(0.02, Number(meta.selic_0_pct ?? 12) / 100);
+    const ipcaTgt = Math.max(0.005, Number(meta.ipca_0_pct ?? 4.5) / 100);
 
     return {
       source: 'reconstructed',
@@ -1067,17 +1183,27 @@
       w_mkt: wMkt,
       cov,
       vols,
-      risk_free: Math.max(0.02, Number(meta.risk_free_pct ?? meta.selic_0_pct ?? 12) / 100),
+      risk_free: riskFree,
+      risk_free_net: riskFree * (1.0 - taxRfRate),
+      tax_rf_rate: taxRfRate,
+      tax_rates: taxRates,
+      tax_notes: taxNotes,
       delta: Number(meta.delta_risk_aversion ?? 2.5),
       tau_bl: Number(meta.tau_bl ?? 0.05),
       scen_order: SCEN_ORDER_DEFAULT.slice(),
       scen_labels: SCEN_LABELS_DEFAULT,
       scen_sources: SCEN_SOURCES_DEFAULT,
       ret_matrix: retMatrix,
+      ret_matrix_net: retMatrixNet,
       regra_probs: regraProbs,
       target_values: {
-        selic: Math.max(0.02, Number(meta.selic_0_pct ?? 12) / 100),
-        ipca: Math.max(0.005, Number(meta.ipca_0_pct ?? 4.5) / 100),
+        selic: selicTgt,
+        ipca: ipcaTgt,
+        nominal_0: 0.0,
+      },
+      target_values_net: {
+        selic: selicTgt * (1.0 - taxRfRate),
+        ipca: ipcaTgt,
         nominal_0: 0.0,
       },
       cap_values: { diversificado: 0.35, flexivel: 0.60 },
@@ -1092,7 +1218,12 @@
       wMax,
       confMode = 'calibrada',
       confAvg = null,
+      taxMode = 'bruto',
     } = params;
+
+    const isNet = taxMode === 'liquido_ir';
+    const activeFullRet = (isNet && Array.isArray(inputs.ret_matrix_net)) ? inputs.ret_matrix_net : inputs.ret_matrix;
+    const activeRiskFree = (isNet && Number.isFinite(inputs.risk_free_net)) ? inputs.risk_free_net : inputs.risk_free;
 
     const tickers = inputs.tickers;
     const n = tickers.length;
@@ -1110,7 +1241,7 @@
     });
     const pSum = sumVec(activeProbsRaw) || 1;
     const pVec = activeProbsRaw.map((v) => v / pSum);
-    const rMat = activeIndices.map((idx) => inputs.ret_matrix[idx]);
+    const rMat = activeIndices.map((idx) => activeFullRet[idx]);
     const qViews = vecMat(pVec, rMat);
 
     const scenarioMatrix = {
@@ -1126,7 +1257,7 @@
     };
 
     const autoConf = computeAutoConfidence(
-      inputs.ret_matrix,
+      activeFullRet,
       inputs.scen_order,
       scenarioMode,
       inputs.regra_probs,
@@ -1146,7 +1277,7 @@
 
     const minCap = 1.0 / n + 1e-4;
     const effWMax = clamp(Number.isFinite(wMax) ? wMax : 0.35, minCap, 1.0);
-    const effTau = Number.isFinite(targetTau) ? targetTau : inputs.risk_free;
+    const effTau = Number.isFinite(targetTau) ? targetTau : activeRiskFree;
 
     const tsmadRes = buildTsmadFrontierAndBest(rMat, pVec, effTau, effWMax);
     const uniquePts = new Set(tsmadRes.frontier.map((pt) => `${pt.tsmad_pct}|${pt.exp_return_pct}`));
@@ -1169,7 +1300,7 @@
       inputs.w_mkt,
       qViews,
       confVec,
-      inputs.risk_free,
+      activeRiskFree,
       inputs.delta,
       inputs.tau_bl,
       effWMax,
@@ -1186,6 +1317,8 @@
 
     const cfg = {
       engine: 'js',
+      tax_mode: isNet ? 'liquido_ir' : 'bruto',
+      risk_free_pct: roundTo(activeRiskFree * 100.0, 2),
       simplex_ok: tsmadRes.ok,
       elapsed_ms: roundTo(nowMs() - t0, 2),
       target_pct: roundTo(effTau * 100.0, 2),
@@ -1197,13 +1330,15 @@
       asset_points: assetPoints,
       scenario_matrix: scenarioMatrix,
       portfolios: {
-        tsmad: portfolioStats(wTsmad, rMat, pVec, inputs.cov, muBl, inputs.risk_free, effTau),
-        bl: portfolioStats(wBl, rMat, pVec, inputs.cov, muBl, inputs.risk_free, effTau),
-        consenso: portfolioStats(wCons, rMat, pVec, inputs.cov, muBl, inputs.risk_free, effTau),
-        mercado: portfolioStats(inputs.w_mkt, rMat, pVec, inputs.cov, muBl, inputs.risk_free, effTau),
+        tsmad: portfolioStats(wTsmad, rMat, pVec, inputs.cov, muBl, activeRiskFree, effTau),
+        bl: portfolioStats(wBl, rMat, pVec, inputs.cov, muBl, activeRiskFree, effTau),
+        consenso: portfolioStats(wCons, rMat, pVec, inputs.cov, muBl, activeRiskFree, effTau),
+        mercado: portfolioStats(inputs.w_mkt, rMat, pVec, inputs.cov, muBl, activeRiskFree, effTau),
       },
       allocations: tickers.map((tk, i) => {
         const metaA = assetsByTk[tk] || {};
+        const taxRate = Array.isArray(inputs.tax_rates) ? inputs.tax_rates[i] : (ASSET_TAX_DEFAULTS[tk] ?? 0.15);
+        const taxNote = (inputs.tax_notes && inputs.tax_notes[tk]) || metaA.tax_note_pt || ASSET_TAX_NOTES_DEFAULT[tk] || '';
         return {
           ticker: tk,
           asset_class: metaA.asset_class || '—',
@@ -1217,6 +1352,8 @@
           conf_pct: roundTo(bl.confidences[i] * 100.0, 1),
           omega_std_pct: roundTo(bl.omegaStd[i] * 100.0, 2),
           vol_pct: roundTo(inputs.vols[i] * 100.0, 2),
+          tax_rate_ir_pct: roundTo(taxRate * 100.0, 1),
+          tax_note_pt: taxNote,
           proxy_note: metaA.proxy_note || '',
         };
       }),
@@ -1434,11 +1571,14 @@
           agri_dem_0: 0.0,
           global_fci_0: 0.0,
           us_rec_prob_0: Number(meta.us_rec_prob_0_pct ?? 25.0) / 100.0,
+          embi_0: Number(meta.embi_0_bps ?? 220.0),
+          embi_z_0: Number(meta.embi_z_0 ?? 0.0),
         };
 
     const specsSource = (pIn && Array.isArray(pIn.asset_specs) && pIn.asset_specs.length) ? pIn.asset_specs : assets;
     const assetSpecs = specsSource.map((a) => {
       const info = ASSET_FORMULA_INFO[a.ticker] || { method: 'Modelo estrutural', formula: '—', defaultDur: 0, defaultConv: 0, defaultFeePct: 0 };
+      const defaultTax = Object.prototype.hasOwnProperty.call(ASSET_TAX_DEFAULTS, a.ticker) ? ASSET_TAX_DEFAULTS[a.ticker] : 0.15;
       return {
         ticker: a.ticker,
         label_pt: a.label_pt || a.ticker,
@@ -1447,6 +1587,8 @@
         convexity: Number(a.convexity ?? info.defaultConv),
         annual_fee_pct: Number(a.annual_fee_pct ?? info.defaultFeePct),
         default_vol_pct: Number(a.default_vol_pct ?? a.vol_pct ?? 0),
+        tax_rate_ir_pct: Number(a.tax_rate_ir_pct ?? (defaultTax * 100.0)),
+        tax_note_pt: a.tax_note_pt || ASSET_TAX_NOTES_DEFAULT[a.ticker] || TAX_NOTE_ETF_RV,
         proxy_note: a.proxy_note || '',
         method: info.method,
         formula: info.formula,
@@ -1483,6 +1625,8 @@
     const agriDem0 = clamp(Number(cur.agri_dem_0 ?? 0.0), -2.5, 2.5);
     const globalFci0 = clamp(Number(cur.global_fci_0 ?? 0.0), -2.5, 2.5);
     const usRecProb0 = clamp(Number(cur.us_rec_prob_0 ?? 0.25), 0.02, 0.95);
+    const embi0 = clamp(Number(cur.embi_0 ?? 220.0), 50.0, 1500.0);
+    const embiZ0 = clamp(Number(cur.embi_z_0 ?? 0.0), -2.5, 2.5);
 
     const selicT = Number.isFinite(Number(macroTarget.selic_meta)) ? Number(macroTarget.selic_meta) : selic0;
     const ipcaT = Number.isFinite(Number(macroTarget.ipca_12m)) ? Number(macroTarget.ipca_12m) : ipca0;
@@ -1508,7 +1652,7 @@
     const rBvsp = clamp((bvspT / bvsp0) - 1.0, -0.60, 0.85);
 
     const dCredit = clamp(
-      0.35 * dDbggClipped + 0.25 * (dSelic * 100.0) - 0.10 * (rBvsp * 10.0) - 0.18 * (ibcGap * 100.0),
+      0.35 * dDbggClipped + 0.25 * (dSelic * 100.0) - 0.10 * (rBvsp * 10.0) - 0.18 * (ibcGap * 100.0) + 0.18 * embiZ0,
       -1.8,
       3.0
     );
@@ -1528,7 +1672,7 @@
 
     return {
       selic0, ipca0, ptax0, bvsp0, dbgg0, ibcbr0, usRf, be2y0, curveImpliedDSelic,
-      usGrowth0, usInfl0, globalDem0, goldDem0, agriDem0, globalFci0, usRecProb0,
+      usGrowth0, usInfl0, globalDem0, goldDem0, agriDem0, globalFci0, usRecProb0, embi0, embiZ0,
       selicT, ipcaT, ptaxT, bvspT, dbggT, ibcbrT, extShock,
       selicAvg, ipcaExp, dSelic, dIpca, dDbggClipped, gIbc, ibcGap,
       dSelicSurp, dIpcaSurp,
@@ -1537,7 +1681,44 @@
     };
   }
 
-  function decomposeAssetScenario(ticker, macroTarget, cur) {
+  function decomposeAssetScenario(ticker, macroTarget, cur, taxMode = 'bruto') {
+    const res = decomposeAssetScenarioGross(ticker, macroTarget, cur);
+    const taxRate = Object.prototype.hasOwnProperty.call(ASSET_TAX_DEFAULTS, ticker) ? ASSET_TAX_DEFAULTS[ticker] : 0.15;
+    const taxNote = ASSET_TAX_NOTES_DEFAULT[ticker] || TAX_NOTE_ETF_RV;
+    const retGross = res.ret_pct / 100.0;
+    const fmtP = (v, d = 2) => `${(v * 100).toFixed(d)}%`;
+    const fmtS = (v, d = 2) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(d)}%`;
+
+    if (taxMode === 'liquido_ir') {
+      const retNet = applyPfTax(retGross, taxRate);
+      const taxImpact = retNet - retGross;
+      const steps = res.steps.slice();
+      if (taxRate <= 0) {
+        steps.push(`IR Pessoa Física (0% — isento): 0,00% ⇒ Retorno líquido de IR = ${fmtP(retNet)}`);
+      } else if (retGross > 0) {
+        steps.push(`IR Pessoa Física (${(taxRate * 100).toFixed(0)}% sobre ganho positivo): ${fmtS(taxImpact)} ⇒ Retorno líquido de IR = ${fmtP(retNet)}`);
+      } else {
+        steps.push(`IR Pessoa Física (${(taxRate * 100).toFixed(0)}%): isento em cenário negativo ⇒ Retorno líquido de IR = ${fmtP(retNet)}`);
+      }
+      return Object.assign({}, res, {
+        ret_gross_pct: res.ret_pct,
+        tax_rate_ir_pct: taxRate * 100.0,
+        tax_impact_pct: taxImpact * 100.0,
+        tax_note_pt: taxNote,
+        ret_pct: retNet * 100.0,
+        steps,
+      });
+    }
+
+    return Object.assign({}, res, {
+      ret_gross_pct: res.ret_pct,
+      tax_rate_ir_pct: taxRate * 100.0,
+      tax_impact_pct: 0.0,
+      tax_note_pt: taxNote,
+    });
+  }
+
+  function decomposeAssetScenarioGross(ticker, macroTarget, cur) {
     const f = computeMacroFactors(macroTarget, cur);
     const info = ASSET_FORMULA_INFO[ticker] || { method: 'Modelo estrutural', formula: '—' };
     const yPreM = Number(cur.y_pre_mid_0 ?? cur.y_pre_long_0 ?? 0.132);
@@ -2150,6 +2331,10 @@
   }
 
   window.BRMMPortfolioEngine = {
+    RF_TAX_RATE_1Y,
+    ASSET_TAX_DEFAULTS,
+    ASSET_TAX_NOTES_DEFAULT,
+    applyPfTax,
     extractInputs,
     extractPricingInputs,
     computeMacroFactors,

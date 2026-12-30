@@ -67,6 +67,12 @@
 
 <section class="pf-engine-bar" id="pf-engine-bar" aria-label="Motor de otimização e comparação">
   <div class="pf-engine-controls">
+    <label for="pf-tax-mode" class="model-bar-label">Tributação (PF):</label>
+    <select id="pf-tax-mode" class="select pf-engine-select" aria-label="Selecionar tributação Pessoa Física">
+      <option value="bruto" selected>Bruto (antes de IR)</option>
+      <option value="liquido_ir">Líquido de IR (PF · 252 DU)</option>
+    </select>
+    <button type="button" class="info-tip" aria-label="Regras de IR Pessoa Física aplicadas">i<span class="info-tip-box"><strong>Modo Líquido de IR (PF · 252 DU):</strong> aplica IR apenas sobre ganhos positivos.<br /><br />• <strong>0% (isentos):</strong> <code>KNCR11</code> (rendimentos FII), <code>KDIF11</code> e <code>JURO11</code> (FI-Infra Lei 12.431).<br />• <strong>15%:</strong> ETFs de Renda Fixa (PMRC &gt; 720d, sem come-cotas) e ETFs de RV/Câmbio/Ouro/Commodities/Cripto na B3.<br />• <strong>17,5%:</strong> referência <strong>Selic/CDI</strong> em 252 DU (~365 dias corridos, faixa 361–720d). O alvo <strong>IPCA</strong> permanece integral (proteção real líquida).</span></button>
     <label for="pf-engine-mode" class="model-bar-label">Motor:</label>
     <select id="pf-engine-mode" class="select pf-engine-select" aria-label="Selecionar motor de cálculo">
       <option value="js" selected>JavaScript client-side (dinâmico)</option>
@@ -208,9 +214,12 @@
 
 <section class="panel">
   <div class="panel-head">
-    <div class="panel-title-row">
-      <h2>Rentabilidade Esperada por Cenário &amp; Modelo (252 DU, % a.a.)</h2>
-      <button type="button" class="info-tip info-tip-left" aria-label="Como ler os retornos por cenário">i<span class="info-tip-box"><strong>O que mostra:</strong> o retorno total projetado em 252 DU para cada ativo em cada cenário macro (Regra Pess./Base/Otim., ML Ridge central/caudas 80% e BVAR central/caudas 80%).<br /><br /><strong>Como ler:</strong> barras altas em quase todos os cenários indicam ativos resilientes; barras muito distintas entre pessimista e otimista mostram alta sensibilidade macro (maior dispersão de risco).</span></button>
+    <div>
+      <div class="panel-title-row">
+        <h2>Rentabilidade Esperada por Cenário &amp; Modelo (252 DU, % a.a.)</h2>
+        <button type="button" class="info-tip info-tip-left" aria-label="Como ler os retornos por cenário">i<span class="info-tip-box"><strong>O que mostra:</strong> o retorno total projetado em 252 DU para cada ativo em cada cenário macro (Regra Pess./Base/Otim., ML Ridge central/caudas 80% e BVAR central/caudas 80%).<br /><br /><strong>Como ler:</strong> barras altas em quase todos os cenários indicam ativos resilientes; barras muito distintas entre pessimista e otimista mostram alta sensibilidade macro (maior dispersão de risco).</span></button>
+      </div>
+      <div class="panel-sub" id="pf-scen-sub">Retornos brutos (antes de IR) projetados em 252 DU</div>
     </div>
     <button id="pf-scen-export" class="btn-secondary" type="button">Exportar CSV</button>
   </div>

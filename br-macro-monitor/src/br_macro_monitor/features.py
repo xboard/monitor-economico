@@ -320,9 +320,14 @@ def build_macro_panels(
     sgs_df = query_df(conn, f"SELECT series_name, ref_date, value FROM raw_sgs {cond_sgs}", params_sgs)
     fred_df = query_df(conn, f"SELECT series_id, ref_date, value FROM raw_fred {cond_sgs}", params_sgs)
     mkt_df = query_df(conn, f"SELECT ticker, ref_date, close, adj_close FROM raw_market {cond_sgs}", params_sgs)
+    try:
+        ipea_df = query_df(conn, f"SELECT series_name, ref_date, value FROM raw_ipeadata {cond_sgs}", params_sgs)
+    except sqlite3.OperationalError:
+        ipea_df = pd.DataFrame(columns=["series_name", "ref_date", "value"])
 
     sgs_piv = _pivot_series(sgs_df, "ref_date", "series_name", "value")
     fred_piv = _pivot_series(fred_df, "ref_date", "series_id", "value")
+    ipea_piv = _pivot_series(ipea_df, "ref_date", "series_name", "value")
     mkt_piv = _pivot_series(mkt_df, "ref_date", "ticker", "adj_close")
     if mkt_piv.empty and not mkt_df.empty:
         mkt_piv = _pivot_series(mkt_df, "ref_date", "ticker", "close")
@@ -331,7 +336,7 @@ def build_macro_panels(
         mkt_piv = mkt_piv.combine_first(mkt_close)
 
     # Descobre intervalo de dias úteis
-    indices = [df.index for df in (sgs_piv, fred_piv, mkt_piv) if not df.empty]
+    indices = [df.index for df in (sgs_piv, fred_piv, ipea_piv, mkt_piv) if not df.empty]
     if not indices:
         return pd.DataFrame(), pd.DataFrame()
     min_dt = min(idx.min() for idx in indices)
@@ -423,6 +428,9 @@ def build_macro_panels(
     }
     for col, sid in fred_map.items():
         _assign_ffill(col, fred_piv, sid, limit=25)
+
+    # Ipeadata (Risco-País EMBI+ Brasil em bps)
+    _assign_ffill("embi_brasil", ipea_piv, "embi_brasil", limit=15)
 
     # Rácios relativos de metais (termômetros causais de apetite por risco e ciclo industrial)
     daily["gold_silver_ratio"] = np.where(
@@ -635,6 +643,10 @@ def build_macro_panels(
         axis=1,
     ).mean(axis=1, skipna=True)
 
+    # Risco-País Brasil (EMBI+ Brasil em bps): variação trimestral e z-score causal 36m
+    m_daily["embi_delta_3m"] = m_daily["embi_brasil"].diff(3)
+    m_daily["embi_zscore"] = _safe_zscore(m_daily["embi_brasil"], window=36, min_periods=6).clip(-3.0, 3.0)
+
     # Scores causais de regime (Crescimento × Inflação)
     g_raw = m_daily["ibcbr_qoq_ann"].combine_first(m_daily["ibcbr_yoy"])
     m_daily["regime_growth_score"] = _safe_zscore(g_raw, window=36, min_periods=6).clip(-3.0, 3.0)
@@ -781,7 +793,7 @@ def build_macro_panels(
         "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
         "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
         "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
-        "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb",
+        "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb", "embi_brasil",
     ]
     daily_out = daily_out[daily_cols]
 
@@ -821,6 +833,7 @@ def build_macro_panels(
         "pim_pf", "pim_yoy", "pmc_varejo", "pmc_yoy",
         "nfsp_primario_pib", "conta_corrente_pib", "reservas_int",
         "ic_br", "ic_br_yoy", "focus_dbgg_y0", "focus_primario_y0", "emb",
+        "embi_brasil", "embi_delta_3m", "embi_zscore",
     ]
     monthly_out = monthly_out[monthly_cols]
 
@@ -839,7 +852,7 @@ def _semantic_signal(indicator_id: str, current: float, delta_3m: float | None, 
         return "neutro"
     if indicator_id in {
         "ipca_12m", "cores_mean_12m_est", "ipca_difusao", "ipca_15", "ipca_servicos_sub",
-        "dbgg_pib", "nfsp_primario_pib", "desocupacao_pnad",
+        "dbgg_pib", "nfsp_primario_pib", "desocupacao_pnad", "embi_brasil",
         "vix", "dgs10", "ptax_venda",
         "us_cpi_yoy", "us_core_pce_yoy", "hy_spread", "ig_spread", "nfci",
         "us_unrate", "us_inflation_score", "gold_demand_score",
@@ -876,6 +889,7 @@ def compute_indicators_summary(monthly_df: pd.DataFrame) -> pd.DataFrame:
         ("curve_slope_pre", "Inclinação Pre (Longo−Curto)", "Juros", "p.p."),
         ("tesouro_ipca_5y", "Juro Real 5a (IPCA+)", "Juros", "% a.a."),
         ("tesouro_curve_stress_score", "Score Stress da Curva TD", "Juros", "z-score"),
+        ("embi_brasil", "Risco-País (EMBI+ Brasil)", "Fiscal", "bps"),
         ("ipca_12m", "IPCA 12m", "Inflação", "%"),
         ("cores_mean_12m_est", "Média dos Núcleos (12m est.)", "Inflação", "%"),
         ("ipca_15", "IPCA-15 mensal", "Inflação", "% m/m"),

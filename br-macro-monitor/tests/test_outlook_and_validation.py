@@ -12,6 +12,7 @@ from br_macro_monitor.db import (
     db_session,
     init_db,
     upsert_raw_focus,
+    upsert_raw_ipeadata,
     upsert_raw_sgs,
     upsert_raw_tesouro,
 )
@@ -149,3 +150,38 @@ def test_outlook_uses_expanded_focus_and_cross_variable_feedback(tmp_path: Path)
     assert high_fx["selic_meta"] > low_fx["selic_meta"]
     # Focus DBGG (81.5%) puxa projeção fiscal para cima frente ao nível inicial (~77%)
     assert high_fx["dbgg_pib"] > 78.0
+
+
+def test_outlook_incorporates_embi_country_risk(tmp_path: Path) -> None:
+    """EMBI+ Brasil em estresse deve elevar P(Pessimista) e PTAX e pressionar BVSP."""
+    def _run_with_embi(db_name: str, tail_embi: float) -> tuple[dict[str, float], dict[str, float], str]:
+        settings = Settings(db_path=tmp_path / db_name)
+        with db_session(settings.db_path) as conn:
+            init_db(conn)
+            _seed_synthetic_history(conn)
+            ipea_rows = []
+            for dt in pd.date_range("2022-01-31", "2024-06-30", freq="ME"):
+                iso = dt.date().isoformat()
+                val = tail_embi if iso >= "2024-04-01" else 220.0 + (dt.month % 5) * 4.0
+                ipea_rows.append(("embi_brasil", "JPM366_EMBI366", iso, val, iso))
+            upsert_raw_ipeadata(conn, ipea_rows)
+            conn.commit()
+            res = generate_outlook(conn, settings, as_of_date=date(2024, 6, 28), run_type="live")
+            assert res is not None
+            rows = conn.execute(
+                "SELECT target_variable, point_forecast FROM scenario_forecasts WHERE run_id = ? AND horizon_du = 252 AND scenario = 'base'",
+                (res["run_id"],),
+            ).fetchall()
+            summary = str(
+                conn.execute("SELECT regime_summary FROM forecast_runs WHERE run_id = ?", (res["run_id"],)).fetchone()[0]
+            )
+            return res["probabilities"], {str(r[0]): float(r[1]) for r in rows}, summary
+
+    p_calm, f_calm, _ = _run_with_embi("embi_calm.db", 170.0)
+    p_stress, f_stress, summary_stress = _run_with_embi("embi_stress.db", 380.0)
+    assert abs(sum(p_stress.values()) - 1.0) < 1e-6
+    assert p_stress["pessimista"] > p_calm["pessimista"]
+    assert f_stress["ptax_venda"] > f_calm["ptax_venda"]
+    assert f_stress["bvsp"] < f_calm["bvsp"]
+    assert "EMBI+" in summary_stress
+

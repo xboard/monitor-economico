@@ -67,6 +67,7 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "gold_demand_score",
         "tesouro_br_us_spread_5y",
         "tesouro_ipca_long_delta_3m",
+        "embi_brasil",
     ),
     "ibcbr_sa": (
         "ibcbr_yoy",
@@ -93,6 +94,7 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "selic_meta",
         "tesouro_ipca_5y",
         "tesouro_curve_stress_score",
+        "embi_brasil",
     ),
     "bvsp": (
         "bvsp_yoy",
@@ -108,6 +110,7 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
         "us_inflation_score",
         "tesouro_ipca_5y",
         "tesouro_ipca_long_delta_3m",
+        "embi_brasil",
     ),
 }
 

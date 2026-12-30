@@ -11,8 +11,11 @@ import pandas as pd
 
 from br_macro_monitor.db import init_db
 from br_macro_monitor.portfolio import (
+    ASSET_TAX_BY_TICKER,
     ASSET_TICKERS,
     N_ASSETS,
+    RF_TAX_RATE_1Y,
+    apply_pf_tax,
     build_calculator_data,
     build_portfolio_analysis,
     build_six_month_backtest_data,
@@ -489,3 +492,90 @@ def test_bvar_joint_scenarios_and_long_history_proxies() -> None:
     assert "BTC-USD" in calc["asset_sources"]["HASH11"]["source"]
     assert "QQQ" in calc["asset_sources"]["NASD11"]["source"]
     assert "VT" in calc["asset_sources"]["WRLD11"]["source"]
+
+
+def test_pf_tax_mode_net_returns_configs_and_embi_credit_sensitivity() -> None:
+    # 1. apply_pf_tax incide apenas sobre retornos positivos
+    assert abs(apply_pf_tax(0.10, 0.15) - 0.085) < 1e-12
+    assert abs(apply_pf_tax(-0.12, 0.15) - (-0.12)) < 1e-12
+    assert abs(apply_pf_tax(0.14, 0.0) - 0.14) < 1e-12
+
+    # 2. Alíquotas corretas por classe (FII/FI-Infra isentos, ETFs 15%)
+    for exempt_tk in ("KNCR11", "KDIF11", "JURO11"):
+        assert ASSET_TAX_BY_TICKER[exempt_tk] == 0.0
+    for etf_tk in ("LFTB11", "IMAB11", "BOVA11", "IVVB11", "GOLD11"):
+        assert ASSET_TAX_BY_TICKER[etf_tk] == 0.15
+
+    # 3. EMBI+ Brasil elevado abre spread de crédito doméstico (DEBB11/KNCR11)
+    cur_base = {
+        "selic_0": 13.5,
+        "ipca_0": 4.5,
+        "ptax_0": 5.8,
+        "bvsp_0": 125000.0,
+        "dbgg_0": 78.0,
+        "ibcbr_0": 100.0,
+        "us_rf_0": 0.04,
+        "y_pre_short_0": 0.132,
+        "y_pre_mid_0": 0.134,
+        "y_pre_long_0": 0.135,
+        "y_real_short_0": 0.068,
+        "y_real_mid_0": 0.066,
+        "y_real_long_0": 0.065,
+        "embi_0": 210.0,
+        "embi_z_0": -0.5,
+    }
+    cur_stress_embi = dict(cur_base, embi_0=360.0, embi_z_0=1.8)
+    macro_base = {"selic_meta": 13.0, "ipca_12m": 4.4, "ptax_venda": 5.8, "bvsp": 132000.0, "dbgg_pib": 78.5, "ibcbr_sa": 101.5}
+    r_calm = project_asset_returns(macro_base, cur_base)
+    r_embi_hi = project_asset_returns(macro_base, cur_stress_embi)
+    assert r_embi_hi["DEBB11"] < r_calm["DEBB11"]
+    assert r_embi_hi["KNCR11"] < r_calm["KNCR11"]
+    assert r_embi_hi["KDIF11"] < r_calm["KDIF11"]
+
+    # 4. Payload inclui configs_net, ret_matrix_net, risk_free_net e alvos líquidos coerentes
+    conn = sqlite3.connect(":memory:")
+    init_db(conn)
+    regra, ml, bvar = _sample_inputs()
+    monthly_df = pd.DataFrame(
+        [
+            {
+                "ref_month": "2025-12",
+                "selic_meta": 13.75,
+                "ipca_12m": 4.8,
+                "ptax_venda": 5.8,
+                "bvsp": 124000.0,
+                "dbgg_pib": 78.5,
+                "embi_brasil": 245.0,
+                "embi_zscore": 0.65,
+            }
+        ]
+    )
+    payload = build_portfolio_analysis(
+        conn=conn,
+        latest_run={"run_id": "live_2025-12-31", "as_of_date": "2025-12-31", "regime_label": "Desinflação"},
+        latest_scenarios=regra,
+        latest_ml=ml,
+        latest_bvar=bvar,
+        monthly_df=monthly_df,
+        daily_df=pd.DataFrame(),
+    )
+    inputs = payload["inputs"]
+    assert abs(inputs["risk_free_net"] - inputs["risk_free"] * (1.0 - RF_TAX_RATE_1Y)) < 1e-6
+    assert inputs["target_values_net"]["ipca"] == inputs["target_values"]["ipca"]
+    assert inputs["target_values_net"]["nominal_0"] == 0.0
+    assert inputs["target_values_net"]["selic"] < inputs["target_values"]["selic"]
+    assert len(payload["configs_net"]) == len(payload["configs"])
+    assert set(payload["scenario_matrices_net"].keys()) == set(payload["scenario_matrices"].keys())
+    assert payload["meta"]["embi_0_bps"] == 245.0
+    assert "tax_modes" in payload["options"]
+
+    # Para todo ativo isento, retorno líquido == bruto; para ETF 15% positivo, líquido < bruto
+    idx_kncr = ASSET_TICKERS.index("KNCR11")
+    idx_lftb = ASSET_TICKERS.index("LFTB11")
+    for s_idx in range(len(inputs["ret_matrix"])):
+        assert abs(inputs["ret_matrix_net"][s_idx][idx_kncr] - inputs["ret_matrix"][s_idx][idx_kncr]) < 1e-9
+        g_lftb = inputs["ret_matrix"][s_idx][idx_lftb]
+        n_lftb = inputs["ret_matrix_net"][s_idx][idx_lftb]
+        if g_lftb > 0:
+            assert abs(n_lftb - g_lftb * 0.85) < 1e-5
+

@@ -21,6 +21,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const months = monthly.map((r) => r.ref_month);
   const dates = daily.map((r) => r.ref_date);
   const beFreqSel = document.getElementById('be-freq-select');
+  const embiFreqSel = document.getElementById('embi-freq-select');
 
   const lineOpt = (xData, series, extra = {}) => {
     const p = BRMM.themePalette();
@@ -37,6 +38,47 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
   };
 
+  const dualAxisOpt = (xData, series, leftName, rightName) => {
+    const p = BRMM.themePalette();
+    return {
+      ...lineOpt(xData, series),
+      grid: { left: 52, right: 52, top: 38, bottom: 52 },
+      yAxis: [
+        { type: 'value', name: leftName, scale: true, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
+        { type: 'value', name: rightName, scale: true, axisLabel: { color: p.muted }, splitLine: { show: false } },
+      ],
+    };
+  };
+
+  const renderEmbiSpread = () => {
+    const el = document.getElementById('chart-embi-spread');
+    if (!el) return;
+    const p = BRMM.themePalette();
+    const mode = embiFreqSel ? embiFreqSel.value : 'monthly';
+    const src = mode === 'daily' ? daily : monthly;
+    const xKey = mode === 'daily' ? 'ref_date' : 'ref_month';
+    const hasAny = src.some((r) => (
+      (r.embi_brasil !== null && r.embi_brasil !== undefined)
+      || (r.tesouro_br_us_spread_5y !== null && r.tesouro_br_us_spread_5y !== undefined)
+      || (r.tesouro_ipca_5y !== null && r.tesouro_ipca_5y !== undefined)
+    ));
+    if (!hasAny) {
+      if (typeof window.echarts !== 'undefined') {
+        const existing = window.echarts.getInstanceByDom(el);
+        if (existing) existing.dispose();
+      }
+      el.innerHTML = '<div class="chart-error">Aguardando coleta do EMBI+ Brasil (Ipeadata) e curva do Tesouro Direto.</div>';
+      return;
+    }
+    el.innerHTML = '';
+    const xVals = src.map((r) => r[xKey]);
+    BRMM.createChart('chart-embi-spread')?.setOption(dualAxisOpt(xVals, [
+      { name: 'EMBI+ Brasil (bps)', type: 'line', yAxisIndex: 0, data: src.map((r) => r.embi_brasil), showSymbol: false, lineStyle: { color: p.err, width: 2.2 } },
+      { name: 'Spread BR–EUA 5a (p.p.)', type: 'line', yAxisIndex: 1, data: src.map((r) => r.tesouro_br_us_spread_5y), showSymbol: false, lineStyle: { color: p.primary, width: 1.8 } },
+      { name: 'Tesouro IPCA+ 5a (% a.a.)', type: 'line', yAxisIndex: 1, data: src.map((r) => r.tesouro_ipca_5y), showSymbol: false, lineStyle: { color: p.warn, width: 1.6, type: 'dashed' } },
+    ], 'bps', 'p.p. / %'));
+  };
+
   const renderAll = () => {
     const p = BRMM.themePalette();
 
@@ -46,6 +88,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     ]));
 
     renderBreakeven();
+
+    BRMM.createChart('chart-ipca-servicos')?.setOption(lineOpt(months, [
+      { name: 'IPCA-15 (% m/m)', type: 'line', data: monthly.map((r) => r.ipca_15), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'Serviços Subjacentes (% m/m)', type: 'line', data: monthly.map((r) => r.ipca_servicos_sub), showSymbol: false, lineStyle: { color: p.err, width: 2 } },
+      { name: 'Média Núcleos (% m/m)', type: 'line', data: monthly.map((r) => r.cores_mean), showSymbol: false, lineStyle: { color: p.warn, width: 1.6, type: 'dashed' } },
+    ]));
 
     BRMM.createChart('chart-difusao')?.setOption(lineOpt(months, [
       { name: 'Difusão (%)', type: 'bar', data: monthly.map((r) => r.ipca_difusao), itemStyle: { color: p.primary } },
@@ -82,11 +130,29 @@ document.addEventListener('DOMContentLoaded', async () => {
       series: curveSeries,
     });
 
-    BRMM.createChart('chart-ibcbr')?.setOption(lineOpt(months, [
-      { name: 'IBC-Br dessaz.', type: 'line', data: monthly.map((r) => r.ibcbr_sa), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
-    ]));
+    renderEmbiSpread();
+
+    BRMM.createChart('chart-ibcbr')?.setOption(dualAxisOpt(months, [
+      { name: 'IBC-Br dessaz.', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.ibcbr_sa), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'IBC-Br YoY (%)', type: 'bar', yAxisIndex: 1, data: monthly.map((r) => r.ibcbr_yoy), itemStyle: { color: p.ok, opacity: 0.45 } },
+    ], 'Índice', 'YoY %'));
     BRMM.createChart('chart-dbgg')?.setOption(lineOpt(months, [
       { name: 'DBGG / PIB (%)', type: 'line', data: monthly.map((r) => r.dbgg_pib), showSymbol: false, lineStyle: { color: p.err, width: 2 } },
+      { name: 'Focus DBGG/PIB (ano atual)', type: 'line', data: monthly.map((r) => r.focus_dbgg_y0), showSymbol: false, lineStyle: { color: p.warn, width: 1.6, type: 'dashed' } },
+    ]));
+    BRMM.createChart('chart-atividade-setores')?.setOption(dualAxisOpt(months, [
+      { name: 'Indústria PIM-PF YoY (%)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.pim_yoy), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'Varejo PMC YoY (%)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.pmc_yoy), showSymbol: false, lineStyle: { color: p.ok, width: 1.8 } },
+      { name: 'Desocupação PNAD (%)', type: 'line', yAxisIndex: 1, data: monthly.map((r) => r.desocupacao_pnad), showSymbol: false, lineStyle: { color: p.err, width: 1.6, type: 'dashed' } },
+    ], 'YoY %', '%'));
+    BRMM.createChart('chart-fiscal-primario')?.setOption(lineOpt(months, [
+      {
+        name: 'Primário 12m (% PIB, −NFSP)',
+        type: 'bar',
+        data: monthly.map((r) => (r.nfsp_primario_pib !== null && r.nfsp_primario_pib !== undefined ? Number((-r.nfsp_primario_pib).toFixed(2)) : null)),
+        itemStyle: { color: (par) => (par.value !== null && par.value < 0 ? p.err : p.ok) },
+      },
+      { name: 'Focus Primário (ano atual)', type: 'line', data: monthly.map((r) => r.focus_primario_y0), showSymbol: false, lineStyle: { color: p.warn, width: 1.8, type: 'dashed' } },
     ]));
     BRMM.createChart('chart-balanca')?.setOption(lineOpt(months, [
       { name: 'Balança 12m (US$ mi)', type: 'bar', data: monthly.map((r) => r.balanca_12m), itemStyle: { color: p.ok } },
@@ -94,6 +160,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     BRMM.createChart('chart-ptax')?.setOption(lineOpt(dates, [
       { name: 'PTAX (R$/US$)', type: 'line', data: daily.map((r) => r.ptax_venda), showSymbol: false, lineStyle: { color: p.primary, width: 1.8 } },
     ]));
+    BRMM.createChart('chart-externo-br')?.setOption(dualAxisOpt(months, [
+      { name: 'Conta Corrente 12m (% PIB)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.conta_corrente_pib), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      {
+        name: 'Reservas Internacionais (US$ bi)',
+        type: 'line',
+        yAxisIndex: 1,
+        data: monthly.map((r) => (r.reservas_int !== null && r.reservas_int !== undefined ? Number((r.reservas_int / 1000).toFixed(1)) : null)),
+        showSymbol: false,
+        lineStyle: { color: p.ok, width: 1.8, type: 'dashed' },
+      },
+    ], '% PIB', 'US$ bi'));
+    BRMM.createChart('chart-icbr')?.setOption(dualAxisOpt(months, [
+      { name: 'IC-Br (BRL)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.ic_br), showSymbol: false, lineStyle: { color: p.warn, width: 2 } },
+      { name: 'IC-Br YoY (%)', type: 'bar', yAxisIndex: 1, data: monthly.map((r) => r.ic_br_yoy), itemStyle: { color: p.primary, opacity: 0.45 } },
+    ], 'Índice', 'YoY %'));
     BRMM.createChart('chart-global-rates')?.setOption(lineOpt(dates, [
       { name: 'Treasury 10Y', type: 'line', data: daily.map((r) => r.dgs10), showSymbol: false },
       { name: 'Spread 10Y-2Y', type: 'line', data: daily.map((r) => r.t10y2y), showSymbol: false },
@@ -103,6 +184,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       { name: 'Dólar Global', type: 'line', data: daily.map((r) => r.dtwexbgs), showSymbol: false },
       { name: 'Brent (US$)', type: 'line', data: daily.map((r) => r.brent_spot), showSymbol: false },
     ]));
+    BRMM.createChart('chart-fci-credito')?.setOption(dualAxisOpt(months, [
+      { name: 'NFCI (Fed Chicago)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.nfci), showSymbol: false, lineStyle: { color: p.primary, width: 2 } },
+      { name: 'Global FCI (z)', type: 'line', yAxisIndex: 0, data: monthly.map((r) => r.global_fci), showSymbol: false, lineStyle: { color: p.neutral, width: 1.5, type: 'dashed' } },
+      { name: 'High Yield EUA (p.p.)', type: 'line', yAxisIndex: 1, data: monthly.map((r) => r.hy_spread), showSymbol: false, lineStyle: { color: p.err, width: 1.8 } },
+      { name: 'Crédito IG EUA (p.p.)', type: 'line', yAxisIndex: 1, data: monthly.map((r) => r.ig_spread), showSymbol: false, lineStyle: { color: p.warn, width: 1.6 } },
+    ], 'FCI / z', 'p.p.'));
 
     const b100 = data.asset_base100 || { dates: [], series: {} };
     const bSeries = Object.entries(b100.series || {}).map(([name, vals]) => ({
@@ -140,15 +227,6 @@ document.addEventListener('DOMContentLoaded', async () => {
           </div>`;
       }).join('') || '<p class="page-meta">Execute a coleta (skip_ingest: false) para popular as séries externas.</p>';
     }
-
-    const dualAxisOpt = (xData, series, leftName, rightName) => ({
-      ...lineOpt(xData, series),
-      grid: { left: 52, right: 52, top: 38, bottom: 52 },
-      yAxis: [
-        { type: 'value', name: leftName, scale: true, axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.grid } } },
-        { type: 'value', name: rightName, scale: true, axisLabel: { color: p.muted }, splitLine: { show: false } },
-      ],
-    });
 
     BRMM.createChart('chart-us-inflation')?.setOption(lineOpt(months, [
       { name: 'CPI EUA YoY (%)', type: 'line', data: monthly.map((r) => r.us_cpi_yoy), showSymbol: false, lineStyle: { color: p.err, width: 2 } },
@@ -200,6 +278,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       fxi: 'FXI (China)',
       ezu: 'EZU (Euro)',
       eem: 'EEM (EM)',
+      emb: 'EMB (Dívida EM)',
+      qqq: 'QQQ (Nasdaq-100)',
+      vt: 'VT (Ações Globais)',
     };
     const eb100 = data.externo_base100 || { dates: [], series: {} };
     const ebSeries = Object.entries(eb100.series || {}).map(([name, vals]) => ({
@@ -244,6 +325,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   if (beFreqSel) beFreqSel.addEventListener('change', renderBreakeven);
+  if (embiFreqSel) embiFreqSel.addEventListener('change', renderEmbiSpread);
   renderAll();
   document.addEventListener('brmm:themechange', renderAll);
 });

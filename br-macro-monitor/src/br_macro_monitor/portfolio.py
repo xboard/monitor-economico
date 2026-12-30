@@ -18,6 +18,15 @@ ScenarioMode = Literal["combinado", "regra", "regra_pess", "regra_base", "regra_
 TargetMode = Literal["selic", "ipca", "nominal_0"]
 ConfidenceMode = Literal["calibrada", "baixa", "alta"]
 CapMode = Literal["diversificado", "flexivel"]
+TaxMode = Literal["bruto", "liquido_ir"]
+
+# Alíquota regressiva de IR PF para Renda Fixa tradicional em 252 DU (~365 dias corridos: faixa 361–720d)
+RF_TAX_RATE_1Y = 0.175
+
+_TAX_NOTE_ETF_RF = "15% IR na fonte sobre ganho (ETF RF PMRC > 720d, sem come-cotas)."
+_TAX_NOTE_ETF_RV = "15% IR sobre ganho líquido na venda (ETF B3 sem isenção de R$ 20 mil)."
+_TAX_NOTE_FII = "Isento de IR PF nos rendimentos (FII); eventual ganho de capital na venda tributado em 20%."
+_TAX_NOTE_FI_INFRA = "Isento de IR PF (FI-Infra Lei 12.431 — rendimentos e ganho de capital)."
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,8 @@ class AssetSpec:
     annual_fee: float
     market_col: str | None
     proxy_note: str
+    tax_rate_ir: float = 0.15
+    tax_note_pt: str = _TAX_NOTE_ETF_RV
 
 
 PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
@@ -47,6 +58,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0019,
         market_col="lftb11",
         proxy_note="Série LFTB11.SA; retorno modelado como ~90% Selic + ~10% NTN-B longa.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RF,
     ),
     AssetSpec(
         ticker="LFIN11",
@@ -59,6 +72,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0020,
         market_col="lfin11",
         proxy_note="Série LFIN11.SA (fallback Selic); carrego CDI + spread LF bancário.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RF,
     ),
     AssetSpec(
         ticker="DEBB11",
@@ -71,6 +86,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0060,
         market_col="debb11",
         proxy_note="Série DEBB11.SA (fallback LFTB11/Selic); carrego CDI + spread crédito.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RF,
     ),
     # Crédito / FII & FI-Infra
     AssetSpec(
@@ -84,6 +101,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0100,
         market_col="kncr11",
         proxy_note="Série KNCR11.SA (fallback LFTB11/Selic); CRI CDI+ com volatilidade de FII.",
+        tax_rate_ir=0.0,
+        tax_note_pt=_TAX_NOTE_FII,
     ),
     AssetSpec(
         ticker="KDIF11",
@@ -96,6 +115,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0100,
         market_col="kdif11",
         proxy_note="Série KDIF11.SA (fallback B5P211/IMA-B); IPCA+ com spread de infraestrutura.",
+        tax_rate_ir=0.0,
+        tax_note_pt=_TAX_NOTE_FI_INFRA,
     ),
     AssetSpec(
         ticker="JURO11",
@@ -108,6 +129,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0100,
         market_col="juro11",
         proxy_note="Série JURO11.SA (fallback B5P211/IMA-B); IPCA+ com spread de infraestrutura.",
+        tax_rate_ir=0.0,
+        tax_note_pt=_TAX_NOTE_FI_INFRA,
     ),
     # Prefixado & Inflação Soberana
     AssetSpec(
@@ -121,6 +144,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0020,
         market_col="irfm11",
         proxy_note="Série IRFM11.SA (fallback 0,30×IB5M11 + 0,70×CDI em janelas congeladas/sem dado); duration nominal intermediária (~2,8 anos).",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RF,
     ),
     AssetSpec(
         ticker="B5P211",
@@ -133,6 +158,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0020,
         market_col="b5p211",
         proxy_note="Série B5P211.SA (fallback 0,24×IB5M11 + 0,76×CDI em janelas congeladas/sem dado); duration real curta (~2,2 anos).",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RF,
     ),
     AssetSpec(
         ticker="IMAB11",
@@ -145,6 +172,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0025,
         market_col="imab11",
         proxy_note="Série IMAB11.SA (fallback 0,71×IB5M11 + 0,29×CDI em janelas congeladas/sem dado); duration real intermediária/longa (~6,5 anos).",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RF,
     ),
     AssetSpec(
         ticker="IB5M11",
@@ -157,6 +186,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0025,
         market_col="ib5m11",
         proxy_note="Série IB5M11.SA (fallback IMAB11×1,42); duration real longa (~9,2 anos).",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RF,
     ),
     # Renda Variável Brasil
     AssetSpec(
@@ -170,6 +201,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0010,
         market_col="bova11",
         proxy_note="Série BOVA11.SA (fallback ^BVSP); réplica direta do Ibovespa.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="SMAL11",
@@ -182,6 +215,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0050,
         market_col="smal11",
         proxy_note="Série SMAL11.SA (fallback BOVA11×1,15 / ^BVSP×1,15); maior beta e sensibilidade a juros.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="DIVO11",
@@ -194,6 +229,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0050,
         market_col="divo11",
         proxy_note="Série DIVO11.SA (fallback BOVA11×0,90); menor beta e viés dividendos.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="NDIV11",
@@ -206,6 +243,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0050,
         market_col="ndiv11",
         proxy_note="Série NDIV11.SA (fallback DIVO11/BOVA11×0,88); réplica IDIV.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     # Câmbio & Renda Variável Global (BRL)
     AssetSpec(
@@ -219,6 +258,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0020,
         market_col="usdb11",
         proxy_note="Série USDB11.SA (fallback USDBRL=X/PTAX); variação cambial + juro curto EUA (Fed Funds / Treasury 2Y).",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="WRLD11",
@@ -231,6 +272,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0038,
         market_col="wrld11",
         proxy_note="Série WRLD11.SA (fallback VT em BRL / IVVB11×0,92 / S&P+EZU em BRL).",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="IVVB11",
@@ -243,6 +286,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0023,
         market_col="ivvb11",
         proxy_note="Série IVVB11.SA (fallback S&P 500 em BRL); exposição EUA + câmbio.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="NASD11",
@@ -255,6 +300,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0030,
         market_col="nasd11",
         proxy_note="Série NASD11.SA (fallback QQQ em BRL / IVVB11×1,25); growth/tech EUA + câmbio.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     # Alternativos (BRL)
     AssetSpec(
@@ -268,6 +315,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0030,
         market_col="gold11",
         proxy_note="Série GOLD11.SA (fallback GLD/GC=F em BRL); proteção real e câmbio.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="CMDB11",
@@ -280,6 +329,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0040,
         market_col="cmdb11",
         proxy_note="Série CMDB11.SA (fallback DBC em BRL); cesta diversificada de commodities.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="AGRI11",
@@ -292,6 +343,8 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0050,
         market_col="agri11",
         proxy_note="Série AGRI11.SA (fallback DBA em BRL); agronegócio e commodities agrícolas.",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
     AssetSpec(
         ticker="HASH11",
@@ -304,10 +357,13 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         annual_fee=0.0130,
         market_col="hash11",
         proxy_note="Série HASH11.SA (fallback BTC-USD em BRL); cesta cripto global em BRL (alta volatilidade).",
+        tax_rate_ir=0.15,
+        tax_note_pt=_TAX_NOTE_ETF_RV,
     ),
 )
 
 ASSET_TICKERS: tuple[str, ...] = tuple(a.ticker for a in PORTFOLIO_ASSETS)
+ASSET_TAX_BY_TICKER: dict[str, float] = {a.ticker: a.tax_rate_ir for a in PORTFOLIO_ASSETS}
 N_ASSETS = len(PORTFOLIO_ASSETS)
 
 RISK_AVERSION_DELTA = 2.5
@@ -391,6 +447,11 @@ CONF_MODE_LABELS: dict[ConfidenceMode, str] = {
     "alta": "Alta (~85% · forte peso às projeções)",
 }
 
+TAX_MODE_LABELS: dict[TaxMode, str] = {
+    "bruto": "Bruto (antes de IR)",
+    "liquido_ir": "Líquido de IR (PF · 252 DU)",
+}
+
 SCENARIO_LABELS_PT: dict[str, str] = {
     "regra_pess": "Regra — Pessimista",
     "regra_base": "Regra — Base",
@@ -414,6 +475,13 @@ SCENARIO_SOURCE_PT: dict[str, str] = {
     "bvar_mid": "BVAR (Minnesota)",
     "bvar_opt": "BVAR (Minnesota)",
 }
+
+
+def apply_pf_tax(ret: float, tax_rate: float) -> float:
+    """Aplica alíquota de IR Pessoa Física somente sobre ganho positivo (prejuízo não paga IR)."""
+    if ret > 0.0 and tax_rate > 0.0:
+        return float(ret * (1.0 - tax_rate))
+    return float(ret)
 
 
 def _safe_float(val: Any, default: float) -> float:
@@ -689,6 +757,8 @@ def _extract_current_state(
         "agri_dem_0": 0.0,
         "global_fci_0": 0.0,
         "us_rec_prob_0": 0.25,
+        "embi_0": 220.0,
+        "embi_z_0": 0.0,
     }
     m_sorted = monthly_df.sort_values("ref_month") if (not monthly_df.empty and "ref_month" in monthly_df.columns) else monthly_df
     d_sorted = daily_df.sort_values("ref_date") if (not daily_df.empty and "ref_date" in daily_df.columns) else daily_df
@@ -710,6 +780,7 @@ def _extract_current_state(
             ("gold_dem_0", "gold_demand_score"),
             ("agri_dem_0", "agri_demand_score"),
             ("global_fci_0", "global_fci"),
+            ("embi_z_0", "embi_zscore"),
         ):
             ext_v = _last_valid_col(m_sorted, col)
             if ext_v is not None:
@@ -720,6 +791,13 @@ def _extract_current_state(
         state["selic_0"] = _safe_float(last_d.get("selic_meta"), state["selic_0"])
         state["ptax_0"] = _safe_float(last_d.get("ptax_venda"), state["ptax_0"])
         state["bvsp_0"] = _safe_float(last_d.get("bvsp"), state["bvsp_0"])
+
+    # Risco-país direto (EMBI+ Brasil em bps via Ipeadata)
+    embi_v = _last_valid_col(d_sorted, "embi_brasil")
+    if embi_v is None:
+        embi_v = _last_valid_col(m_sorted, "embi_brasil")
+    if embi_v is not None and embi_v > 0:
+        state["embi_0"] = float(np.clip(embi_v, 50.0, 1500.0))
 
     # Carrego livre de risco em USD: média de Fed Funds + Treasury 2Y (captura expectativa 12m do Fed)
     ff_raw = _last_valid_col(d_sorted, "fedfunds")
@@ -853,6 +931,7 @@ def project_asset_returns(
     agri_dem_0 = float(np.clip(cur.get("agri_dem_0", 0.0), -2.5, 2.5))
     global_fci_0 = float(np.clip(cur.get("global_fci_0", 0.0), -2.5, 2.5))
     us_rec_prob_0 = float(np.clip(cur.get("us_rec_prob_0", 0.25), 0.02, 0.95))
+    embi_z_0 = float(np.clip(cur.get("embi_z_0", 0.0), -2.5, 2.5))
 
     selic_t = _safe_float(macro_target.get("selic_meta"), selic_0)
     ipca_t = _safe_float(macro_target.get("ipca_12m"), ipca_0)
@@ -877,13 +956,14 @@ def project_asset_returns(
     r_fx = float(np.clip((ptax_t / ptax_0) - 1.0, -0.55, 0.85))
     r_bvsp = float(np.clip((bvsp_t / bvsp_0) - 1.0, -0.60, 0.85))
 
-    # Spread de crédito doméstico: prêmio fiscal + juro + bolsa + atividade real (IBC-Br)
+    # Spread de crédito doméstico: prêmio fiscal + juro + bolsa + atividade real (IBC-Br) + risco-país (EMBI+)
     d_credit = float(
         np.clip(
             0.35 * d_dbgg_clipped
             + 0.25 * (d_selic * 100.0)
             - 0.10 * (r_bvsp * 10.0)
-            - 0.18 * (ibc_gap * 100.0),
+            - 0.18 * (ibc_gap * 100.0)
+            + 0.18 * embi_z_0,
             -1.8,
             3.0,
         )
@@ -1626,6 +1706,8 @@ def build_calculator_data(
             "mkt_weight": round(float(w_mkt_norm[i]), 8),
             "mkt_weight_pct": round(float(w_mkt_norm[i]) * 100.0, 2),
             "annual_fee_pct": round(a.annual_fee * 100.0, 2),
+            "tax_rate_ir_pct": round(a.tax_rate_ir * 100.0, 1),
+            "tax_note_pt": a.tax_note_pt,
             "proxy_note": a.proxy_note,
         }
         for i, a in enumerate(PORTFOLIO_ASSETS)
@@ -1909,57 +1991,14 @@ def build_calculator_data(
     }
 
 
-def build_portfolio_analysis(
-    conn: sqlite3.Connection,
-    latest_run: dict[str, Any] | None,
-    latest_scenarios: list[dict[str, Any]],
-    latest_ml: list[dict[str, Any]],
-    latest_bvar: list[dict[str, Any]],
-    monthly_df: pd.DataFrame,
-    daily_df: pd.DataFrame,
-    global_outlook: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Calcula cenários de retorno dos 22 ativos e otimizações pré-computadas para o site estático."""
-    cur = _extract_current_state(conn, monthly_df, daily_df, global_outlook=global_outlook)
-    cov, cov_n_obs, cov_method = estimate_asset_covariance(daily_df)
-    vols = np.sqrt(np.maximum(np.diag(cov), 1e-8))
-    w_mkt = np.array([a.mkt_weight for a in PORTFOLIO_ASSETS], dtype=float)
-    w_mkt = w_mkt / np.sum(w_mkt)
-    risk_free = max(0.02, cur["selic_0"] / 100.0)
-
-    macro_scens, reg_probs, bvar_joint_used = _extract_macro_scenarios(latest_scenarios, latest_ml, latest_bvar, cur)
-    asset_scen_map: dict[str, dict[str, float]] = {
-        k: project_asset_returns(m, cur) for k, m in macro_scens.items()
-    }
-
-    scen_order = [
-        "regra_pess",
-        "regra_base",
-        "regra_opt",
-        "ml_pess",
-        "ml_mid",
-        "ml_opt",
-        "bvar_pess",
-        "bvar_mid",
-        "bvar_opt",
-    ]
-    full_ret_matrix = np.array(
-        [[asset_scen_map[sc][t] for t in ASSET_TICKERS] for sc in scen_order],
-        dtype=float,
-    )
-
-    ipca_target = max(0.005, macro_scens["regra_base"].get("ipca_12m", cur["ipca_0"]) / 100.0)
-    selic_target = max(0.02, macro_scens["regra_base"].get("selic_meta", cur["selic_0"]) / 100.0)
-    target_values: dict[TargetMode, float] = {
-        "selic": selic_target,
-        "ipca": ipca_target,
-        "nominal_0": 0.0,
-    }
-
-    # Matriz legível de retornos esperados por cenário para exibição tabular/gráfica
-    asset_scenarios_table: list[dict[str, Any]] = []
+def _build_asset_scenarios_table(
+    asset_scen_map: dict[str, dict[str, float]],
+    vols: np.ndarray,
+    w_mkt: np.ndarray,
+) -> list[dict[str, Any]]:
+    table: list[dict[str, Any]] = []
     for i, spec in enumerate(PORTFOLIO_ASSETS):
-        asset_scenarios_table.append(
+        table.append(
             {
                 "ticker": spec.ticker,
                 "label_pt": spec.label_pt,
@@ -1967,6 +2006,8 @@ def build_portfolio_analysis(
                 "vol_pct": round(float(vols[i]) * 100.0, 2),
                 "mkt_weight_pct": round(float(w_mkt[i]) * 100.0, 2),
                 "duration_mod": spec.duration_mod,
+                "tax_rate_ir_pct": round(spec.tax_rate_ir * 100.0, 1),
+                "tax_note_pt": spec.tax_note_pt,
                 "proxy_note": spec.proxy_note,
                 "regra_pess": round(asset_scen_map["regra_pess"][spec.ticker] * 100.0, 2),
                 "regra_base": round(asset_scen_map["regra_base"][spec.ticker] * 100.0, 2),
@@ -1979,8 +2020,20 @@ def build_portfolio_analysis(
                 "bvar_opt": round(asset_scen_map["bvar_opt"][spec.ticker] * 100.0, 2),
             }
         )
+    return table
 
-    # Pré-computa todas as combinações de controles (100% client-side instantâneo no GitHub Pages)
+
+def _compute_configs_and_matrices(
+    asset_scen_map: dict[str, dict[str, float]],
+    full_ret_matrix: np.ndarray,
+    scen_order: list[str],
+    reg_probs: dict[str, float],
+    cov: np.ndarray,
+    vols: np.ndarray,
+    w_mkt: np.ndarray,
+    risk_free: float,
+    target_values: dict[TargetMode, float],
+) -> tuple[dict[str, Any], dict[str, Any]]:
     configs: dict[str, Any] = {}
     scenario_matrices: dict[str, Any] = {}
     sc_modes: tuple[ScenarioMode, ...] = ("combinado", "regra", "regra_pess", "regra_base", "regra_opt", "ml_bvar")
@@ -2084,7 +2137,6 @@ def build_portfolio_analysis(
                     stats_cons = _portfolio_stats(w_cons, r_mat, p_vec, cov, mu_bl, risk_free, tau_val)
                     stats_mkt = _portfolio_stats(w_mkt, r_mat, p_vec, cov, mu_bl, risk_free, tau_val)
 
-                    # Posição dos portfólios para sobrepor na fronteira Semi-MAD
                     key = f"{sm}|{tm}|{cm}|{cp}"
                     configs[key] = {
                         "target_pct": round(tau_val * 100.0, 2),
@@ -2113,11 +2165,107 @@ def build_portfolio_analysis(
                                 "conf_pct": round(float(bl["confidences"][i]) * 100.0, 1),
                                 "omega_std_pct": round(float(bl["omega_std"][i]) * 100.0, 2),
                                 "vol_pct": round(float(vols[i]) * 100.0, 2),
+                                "tax_rate_ir_pct": round(spec.tax_rate_ir * 100.0, 1),
+                                "tax_note_pt": spec.tax_note_pt,
                                 "proxy_note": spec.proxy_note,
                             }
                             for i, spec in enumerate(PORTFOLIO_ASSETS)
                         ],
                     }
+
+    return configs, scenario_matrices
+
+
+def build_portfolio_analysis(
+    conn: sqlite3.Connection,
+    latest_run: dict[str, Any] | None,
+    latest_scenarios: list[dict[str, Any]],
+    latest_ml: list[dict[str, Any]],
+    latest_bvar: list[dict[str, Any]],
+    monthly_df: pd.DataFrame,
+    daily_df: pd.DataFrame,
+    global_outlook: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Calcula cenários de retorno dos 22 ativos e otimizações pré-computadas (Bruto e Líquido de IR PF)."""
+    cur = _extract_current_state(conn, monthly_df, daily_df, global_outlook=global_outlook)
+    cov, cov_n_obs, cov_method = estimate_asset_covariance(daily_df)
+    vols = np.sqrt(np.maximum(np.diag(cov), 1e-8))
+    w_mkt = np.array([a.mkt_weight for a in PORTFOLIO_ASSETS], dtype=float)
+    w_mkt = w_mkt / np.sum(w_mkt)
+    risk_free = max(0.02, cur["selic_0"] / 100.0)
+    risk_free_net = risk_free * (1.0 - RF_TAX_RATE_1Y)
+
+    macro_scens, reg_probs, bvar_joint_used = _extract_macro_scenarios(latest_scenarios, latest_ml, latest_bvar, cur)
+    asset_scen_map: dict[str, dict[str, float]] = {
+        k: project_asset_returns(m, cur) for k, m in macro_scens.items()
+    }
+    asset_scen_map_net: dict[str, dict[str, float]] = {
+        sc: {
+            tk: apply_pf_tax(ret_val, ASSET_TAX_BY_TICKER[tk])
+            for tk, ret_val in rets.items()
+        }
+        for sc, rets in asset_scen_map.items()
+    }
+
+    scen_order = [
+        "regra_pess",
+        "regra_base",
+        "regra_opt",
+        "ml_pess",
+        "ml_mid",
+        "ml_opt",
+        "bvar_pess",
+        "bvar_mid",
+        "bvar_opt",
+    ]
+    full_ret_matrix = np.array(
+        [[asset_scen_map[sc][t] for t in ASSET_TICKERS] for sc in scen_order],
+        dtype=float,
+    )
+    full_ret_matrix_net = np.array(
+        [[asset_scen_map_net[sc][t] for t in ASSET_TICKERS] for sc in scen_order],
+        dtype=float,
+    )
+
+    ipca_target = max(0.005, macro_scens["regra_base"].get("ipca_12m", cur["ipca_0"]) / 100.0)
+    selic_target = max(0.02, macro_scens["regra_base"].get("selic_meta", cur["selic_0"]) / 100.0)
+    target_values: dict[TargetMode, float] = {
+        "selic": selic_target,
+        "ipca": ipca_target,
+        "nominal_0": 0.0,
+    }
+    # No modo líquido de IR PF: Selic/CDI sofre 17,5% (252 DU), mas IPCA permanece integral (proteção real líquida).
+    target_values_net: dict[TargetMode, float] = {
+        "selic": selic_target * (1.0 - RF_TAX_RATE_1Y),
+        "ipca": ipca_target,
+        "nominal_0": 0.0,
+    }
+
+    asset_scenarios_table = _build_asset_scenarios_table(asset_scen_map, vols, w_mkt)
+    asset_scenarios_table_net = _build_asset_scenarios_table(asset_scen_map_net, vols, w_mkt)
+
+    configs, scenario_matrices = _compute_configs_and_matrices(
+        asset_scen_map=asset_scen_map,
+        full_ret_matrix=full_ret_matrix,
+        scen_order=scen_order,
+        reg_probs=reg_probs,
+        cov=cov,
+        vols=vols,
+        w_mkt=w_mkt,
+        risk_free=risk_free,
+        target_values=target_values,
+    )
+    configs_net, scenario_matrices_net = _compute_configs_and_matrices(
+        asset_scen_map=asset_scen_map_net,
+        full_ret_matrix=full_ret_matrix_net,
+        scen_order=scen_order,
+        reg_probs=reg_probs,
+        cov=cov,
+        vols=vols,
+        w_mkt=w_mkt,
+        risk_free=risk_free_net,
+        target_values=target_values_net,
+    )
 
     # Matriz de correlação para exibição diagnóstica
     corr = cov / np.outer(vols, vols)
@@ -2129,6 +2277,8 @@ def build_portfolio_analysis(
             "as_of_date": latest_run["as_of_date"] if latest_run else None,
             "regime_label": latest_run["regime_label"] if latest_run else "Indefinido",
             "risk_free_pct": round(risk_free * 100.0, 2),
+            "risk_free_net_pct": round(risk_free_net * 100.0, 2),
+            "tax_rf_rate_pct": round(RF_TAX_RATE_1Y * 100.0, 1),
             "selic_0_pct": round(cur["selic_0"], 2),
             "ipca_0_pct": round(cur["ipca_0"], 2),
             "ptax_0": round(cur["ptax_0"], 2),
@@ -2136,6 +2286,8 @@ def build_portfolio_analysis(
             "dbgg_0_pct": round(cur["dbgg_0"], 2),
             "ibcbr_0": round(cur["ibcbr_0"], 2),
             "be_2y_0_pct": round(cur["be_2y_0"], 2),
+            "embi_0_bps": round(cur["embi_0"], 0),
+            "embi_z_0": round(cur["embi_z_0"], 2),
             "us_rec_prob_0_pct": round(cur["us_rec_prob_0"] * 100.0, 1),
             "y_pre_long_0_pct": round(cur["y_pre_long_0"] * 100.0, 2),
             "y_real_short_0_pct": round(cur["y_real_short_0"] * 100.0, 2),
@@ -2154,6 +2306,7 @@ def build_portfolio_analysis(
             "scenario_modes": [{"id": k, "label": v} for k, v in SCENARIO_MODE_LABELS.items()],
             "target_modes": [{"id": k, "label": v} for k, v in TARGET_MODE_LABELS.items()],
             "confidence_modes": [{"id": k, "label": v} for k, v in CONF_MODE_LABELS.items()],
+            "tax_modes": [{"id": k, "label": v} for k, v in TAX_MODE_LABELS.items()],
             "cap_modes": [
                 {"id": "diversificado", "label": "Diversificado (teto 35% por ativo)"},
                 {"id": "flexivel", "label": "Flexível (teto 60% por ativo)"},
@@ -2167,12 +2320,16 @@ def build_portfolio_analysis(
                 "mkt_weight_pct": round(float(w_mkt[i]) * 100.0, 2),
                 "duration_mod": a.duration_mod,
                 "annual_fee_pct": round(a.annual_fee * 100.0, 2),
+                "tax_rate_ir_pct": round(a.tax_rate_ir * 100.0, 1),
+                "tax_note_pt": a.tax_note_pt,
                 "proxy_note": a.proxy_note,
             }
             for i, a in enumerate(PORTFOLIO_ASSETS)
         ],
         "asset_scenarios": asset_scenarios_table,
+        "asset_scenarios_net": asset_scenarios_table_net,
         "scenario_matrices": scenario_matrices,
+        "scenario_matrices_net": scenario_matrices_net,
         "correlation": {"tickers": list(ASSET_TICKERS), "matrix": corr_matrix},
         "backtest_6m": build_six_month_backtest_data(daily_df),
         "inputs": {
@@ -2180,6 +2337,10 @@ def build_portfolio_analysis(
             "w_mkt": [round(float(v), 8) for v in w_mkt.tolist()],
             "cov": [[round(float(cov[i, j]), 10) for j in range(N_ASSETS)] for i in range(N_ASSETS)],
             "risk_free": round(float(risk_free), 8),
+            "risk_free_net": round(float(risk_free_net), 8),
+            "tax_rf_rate": RF_TAX_RATE_1Y,
+            "tax_rates": [round(a.tax_rate_ir, 4) for a in PORTFOLIO_ASSETS],
+            "tax_notes": {a.ticker: a.tax_note_pt for a in PORTFOLIO_ASSETS},
             "delta": RISK_AVERSION_DELTA,
             "tau_bl": BL_TAU,
             "scen_order": list(scen_order),
@@ -2189,8 +2350,13 @@ def build_portfolio_analysis(
                 [round(float(full_ret_matrix[i, j]), 8) for j in range(N_ASSETS)]
                 for i in range(len(scen_order))
             ],
+            "ret_matrix_net": [
+                [round(float(full_ret_matrix_net[i, j]), 8) for j in range(N_ASSETS)]
+                for i in range(len(scen_order))
+            ],
             "regra_probs": {k: round(float(v), 8) for k, v in reg_probs.items()},
             "target_values": {k: round(float(v), 8) for k, v in target_values.items()},
+            "target_values_net": {k: round(float(v), 8) for k, v in target_values_net.items()},
             "cap_values": {k: round(float(v), 8) for k, v in CAP_VALUES.items()},
         },
         "pricing_inputs": {
@@ -2209,10 +2375,13 @@ def build_portfolio_analysis(
                     "convexity": a.convexity,
                     "annual_fee_pct": round(a.annual_fee * 100.0, 2),
                     "default_vol_pct": round(a.default_vol * 100.0, 2),
+                    "tax_rate_ir_pct": round(a.tax_rate_ir * 100.0, 1),
+                    "tax_note_pt": a.tax_note_pt,
                     "proxy_note": a.proxy_note,
                 }
                 for a in PORTFOLIO_ASSETS
             ],
         },
         "configs": configs,
+        "configs_net": configs_net,
     }

@@ -51,6 +51,16 @@ class MarketTickerSpec:
     currency: str
 
 
+@dataclass(frozen=True)
+class IpeadataSeriesSpec:
+    name: str
+    sercodigo: str
+    frequency: Literal["D", "M"]
+    unit: str
+    label_pt: str
+    description: str
+
+
 SGS_SERIES: tuple[SGSSeriesSpec, ...] = (
     # Core
     SGSSeriesSpec("selic_meta", 432, "core", "D", "% a.a.", "Selic Meta", "Taxa de juros básica definida pelo Copom", None),
@@ -196,6 +206,17 @@ MARKET_TICKERS: tuple[MarketTickerSpec, ...] = (
     MarketTickerSpec("CMDB11.SA", "CMDB11", "ETF Commodities (BRL)", "BRL"),
     MarketTickerSpec("AGRI11.SA", "AGRI11", "ETF Agronegócio (BRL)", "BRL"),
     MarketTickerSpec("HASH11.SA", "HASH11", "ETF Cripto (BRL)", "BRL"),
+)
+
+IPEADATA_SERIES: tuple[IpeadataSeriesSpec, ...] = (
+    IpeadataSeriesSpec(
+        name="embi_brasil",
+        sercodigo="JPM366_EMBI366",
+        frequency="D",
+        unit="bps",
+        label_pt="Risco-País (EMBI+ Brasil)",
+        description="Spread soberano EMBI+ Brasil calculado pelo J.P. Morgan via Ipeadata (pontos-base)",
+    ),
 )
 
 TARGET_VARIABLES: tuple[str, ...] = (

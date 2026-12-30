@@ -20,6 +20,7 @@ import yfinance as yf
 from br_macro_monitor.config import (
     FOCUS_ENDPOINTS,
     FRED_SERIES,
+    IPEADATA_SERIES,
     MARKET_TICKERS,
     SGS_SERIES,
     TESOURO_API_URL,
@@ -29,6 +30,7 @@ from br_macro_monitor.config import (
 from br_macro_monitor.db import (
     upsert_raw_focus,
     upsert_raw_fred,
+    upsert_raw_ipeadata,
     upsert_raw_market,
     upsert_raw_sgs,
     upsert_raw_tesouro,
@@ -708,6 +710,78 @@ def collect_yfinance(conn: Any, settings: Settings, start_date: date | None = No
     return res
 
 
+def collect_ipeadata(conn: Any, settings: Settings, start_date: date | None = None) -> SourceResult:
+    """Coleta séries abertas da API OData v4 do Ipeadata (ex.: EMBI+ Brasil — JPM366_EMBI366)."""
+    res = SourceResult(source="ipeadata", status="ok")
+    start_iso = (start_date or settings.history_start_date).isoformat()
+    now_iso = utc_now_iso()
+    rows_total: list[tuple[Any, ...]] = []
+    loaded: dict[str, int] = {}
+
+    headers = {
+        "User-Agent": "br-macro-monitor/1.0 (https://github.com/br-macro-monitor)",
+        "Accept": "application/json",
+    }
+
+    with httpx.Client(timeout=settings.http_timeout_seconds, follow_redirects=True, headers=headers) as client:
+        for spec in IPEADATA_SERIES:
+            urls = (
+                f"https://www.ipeadata.gov.br/api/odata4/ValoresSerie(SERCODIGO='{spec.sercodigo}')",
+                f"https://www.ipeadata.gov.br/api/odata4/Metadados('{spec.sercodigo}')/Valores",
+            )
+            try:
+                def _fetch_series(cand_urls: tuple[str, ...] = urls) -> list[dict[str, Any]]:
+                    last_err: Exception | None = None
+                    for u in cand_urls:
+                        try:
+                            r = client.get(u)
+                            r.raise_for_status()
+                            payload = r.json()
+                            vals = payload.get("value", []) if isinstance(payload, dict) else []
+                            if isinstance(vals, list) and vals:
+                                return vals
+                        except Exception as exc:  # noqa: BLE001
+                            last_err = exc
+                    if last_err is not None:
+                        raise last_err
+                    return []
+
+                items = _retry_call(
+                    _fetch_series,
+                    retries=settings.http_max_retries,
+                    backoff_base=settings.http_backoff_base,
+                    label=f"Ipeadata {spec.sercodigo}",
+                )
+                count = 0
+                for item in items:
+                    raw_dt = str(item.get("VALDATA", "")).strip()
+                    if len(raw_dt) < 10:
+                        continue
+                    iso_dt = raw_dt[:10]
+                    if iso_dt < start_iso:
+                        continue
+                    val = _safe_float(item.get("VALVALOR"))
+                    if val is None:
+                        continue
+                    rows_total.append((spec.name, spec.sercodigo, iso_dt, val, now_iso))
+                    count += 1
+                loaded[spec.name] = count
+                if count == 0:
+                    res.errors.append(f"{spec.name} ({spec.sercodigo}): sem observações >= {start_iso}")
+            except Exception as exc:  # noqa: BLE001
+                res.errors.append(f"{spec.name} ({spec.sercodigo}): {exc}")
+                loaded[spec.name] = 0
+                logger.warning("Erro coletor Ipeadata %s: %s", spec.sercodigo, exc)
+
+    res.rows_upserted = upsert_raw_ipeadata(conn, rows_total)
+    res.details["series_rows"] = loaded
+    if res.errors and res.rows_upserted == 0:
+        res.status = "error"
+    elif res.errors:
+        res.status = "partial"
+    return res
+
+
 def ingest_all(conn: Any, settings: Settings, start_date: date | None = None) -> dict[str, SourceResult]:
     """Executa todos os coletores com degradação graciosa entre fontes."""
     results: dict[str, SourceResult] = {}
@@ -716,6 +790,7 @@ def ingest_all(conn: Any, settings: Settings, start_date: date | None = None) ->
         ("bcb_focus", lambda: collect_bcb_focus(conn, settings, start_date=start_date)),
         ("tesouro_direto", lambda: collect_tesouro(conn, settings)),
         ("fred", lambda: collect_fred(conn, settings, start_date=start_date)),
+        ("ipeadata", lambda: collect_ipeadata(conn, settings, start_date=start_date)),
         ("yfinance", lambda: collect_yfinance(conn, settings, start_date=start_date)),
     ):
         try:
