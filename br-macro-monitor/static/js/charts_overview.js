@@ -141,7 +141,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     };
     const renderBreakevenChart = () => {
-      const p = BRMM.themePalette();
       const el = document.getElementById('chart-overview-breakeven');
       const hist = data.breakeven_history || [];
       if (!el) return;
@@ -151,67 +150,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       const chart = BRMM.createChart('chart-overview-breakeven');
       if (!chart) return;
-      chart.setOption({
-        backgroundColor: 'transparent',
-        tooltip: {
-          trigger: 'axis',
-          valueFormatter: (v) => (v === null || v === undefined ? '—' : `${BRMM.fmtNum(v, 2)}%`),
-        },
-        legend: { top: 0, textStyle: { color: p.muted } },
-        grid: { left: 48, right: 24, top: 36, bottom: 48 },
-        xAxis: { type: 'category', data: hist.map((r) => r.ref_month), axisLabel: { color: p.muted } },
-        yAxis: {
-          type: 'value',
-          scale: true,
-          axisLabel: { color: p.muted, formatter: '{value}%' },
-          splitLine: { lineStyle: { color: p.grid } },
-        },
-        dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 8 }],
-        series: [
-          {
-            name: 'Inflação Implícita 2a (%)',
-            type: 'line',
-            data: hist.map((r) => r.tesouro_be_2y),
-            smooth: true,
-            showSymbol: false,
-            lineStyle: { color: p.primary, width: 2.2 },
-            itemStyle: { color: p.primary },
-            markLine: {
-              silent: true,
-              symbol: 'none',
-              lineStyle: { color: p.muted, type: 'dashed', width: 1 },
-              data: [{ yAxis: 3.0, label: { formatter: 'Meta 3%', color: p.muted } }],
-            },
-          },
-          {
-            name: 'Inflação Implícita 5a (%)',
-            type: 'line',
-            data: hist.map((r) => r.tesouro_be_5y),
-            smooth: true,
-            showSymbol: false,
-            lineStyle: { color: p.warn, width: 2.2 },
-            itemStyle: { color: p.warn },
-          },
-          {
-            name: 'Focus IPCA 12m (%)',
-            type: 'line',
-            data: hist.map((r) => r.focus_ipca_12m),
-            smooth: true,
-            showSymbol: false,
-            lineStyle: { color: p.ok, width: 1.7, type: 'dashed' },
-            itemStyle: { color: p.ok },
-          },
-          {
-            name: 'IPCA 12m (%)',
-            type: 'line',
-            data: hist.map((r) => r.ipca_12m),
-            smooth: true,
-            showSymbol: false,
-            lineStyle: { color: p.neutral, width: 1.4, type: 'dotted' },
-            itemStyle: { color: p.neutral },
-          },
-        ],
-      });
+      chart.setOption(BRMM.buildBreakevenChartOption(hist, { xKey: 'ref_month', includeIpca: true }));
     };
 
     renderRegimeChart();

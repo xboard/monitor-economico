@@ -220,7 +220,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const renderBreakeven = () => {
-    const p = BRMM.themePalette();
     const el = document.getElementById('chart-inflacao-implicita');
     if (!el) return;
     const mode = beFreqSel ? beFreqSel.value : 'monthly';
@@ -236,65 +235,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     el.innerHTML = '';
     const slice = src.slice(firstIdx);
-    const xData = slice.map((r) => (mode === 'daily' ? r.ref_date : r.ref_month));
-    const series = [
-      {
-        name: 'Inflação Implícita 2a (%)',
-        type: 'line',
-        data: slice.map((r) => r.tesouro_be_2y),
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { color: p.primary, width: 2.2 },
-        itemStyle: { color: p.primary },
-        markLine: {
-          silent: true,
-          symbol: 'none',
-          lineStyle: { color: p.muted, type: 'dashed', width: 1 },
-          data: [{ yAxis: 3.0, label: { formatter: 'Meta 3%', color: p.muted } }],
-        },
-      },
-      {
-        name: 'Inflação Implícita 5a (%)',
-        type: 'line',
-        data: slice.map((r) => r.tesouro_be_5y),
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { color: p.warn, width: 2.2 },
-        itemStyle: { color: p.warn },
-      },
-      {
-        name: 'Focus IPCA 12m (%)',
-        type: 'line',
-        data: slice.map((r) => r.focus_ipca_12m),
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { color: p.ok, width: 1.7, type: 'dashed' },
-        itemStyle: { color: p.ok },
-      },
-    ];
-    if (mode === 'monthly') {
-      series.push({
-        name: 'IPCA 12m (%)',
-        type: 'line',
-        data: slice.map((r) => r.ipca_12m),
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { color: p.neutral, width: 1.4, type: 'dotted' },
-        itemStyle: { color: p.neutral },
-      });
-    }
-    BRMM.createChart('chart-inflacao-implicita')?.setOption(lineOpt(xData, series, {
-      tooltip: {
-        trigger: 'axis',
-        valueFormatter: (v) => (v === null || v === undefined ? '—' : `${BRMM.fmtNum(v, 2)}%`),
-      },
-      yAxis: {
-        type: 'value',
-        scale: true,
-        axisLabel: { color: p.muted, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: p.grid } },
-      },
-    }));
+    BRMM.createChart('chart-inflacao-implicita')?.setOption(
+      BRMM.buildBreakevenChartOption(slice, {
+        xKey: mode === 'daily' ? 'ref_date' : 'ref_month',
+        includeIpca: mode === 'monthly',
+      }),
+    );
   };
 
   if (beFreqSel) beFreqSel.addEventListener('change', renderBreakeven);

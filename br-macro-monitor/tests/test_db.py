@@ -84,6 +84,8 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "tesouro_pre_2y",
             "tesouro_ipca_5y",
             "tesouro_be_2y",
+            "tesouro_be_2y_comp",
+            "tesouro_be_5y_comp",
             "tesouro_pre_selic_spread",
         } <= daily_cols
         assert {
@@ -94,6 +96,8 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "agri_demand_score",
             "imf_food_yoy",
             "tesouro_be_2y",
+            "tesouro_be_2y_comp",
+            "tesouro_be_5y_comp",
             "tesouro_be_focus_gap",
             "tesouro_pre_selic_spread",
             "tesouro_curve_stress_score",
@@ -101,4 +105,4 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
         assert conn.execute("SELECT selic_meta FROM macro_panel_daily WHERE ref_date = '2025-01-02'").fetchone()[0] == 12.25
         meta_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(raw_tesouro_meta)").fetchall()}
         assert {"bond_type", "maturity_date", "isin_code", "available_buy", "min_inv_amt", "conv_date"} <= meta_cols
-        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "6"
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "7"

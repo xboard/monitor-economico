@@ -217,6 +217,142 @@ window.BRMM = (function () {
     };
   }
 
+  function buildBreakevenChartOption(rows, { xKey = 'ref_month', includeIpca = true } = {}) {
+    const p = themePalette();
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
+    const showCompDots = rows.length <= 160;
+
+    const buildPair = (name, valKey, compKey, color, markLine) => {
+      const solidData = rows.map((r) => (isNum(r[valKey]) && Number(r[compKey]) !== 1 ? Number(r[valKey]) : null));
+      const isCompAt = (idx) => idx >= 0 && idx < rows.length && isNum(rows[idx][valKey]) && Number(rows[idx][compKey]) === 1;
+      let hasComp = false;
+      const compData = rows.map((r, idx) => {
+        if (!isNum(r[valKey])) return null;
+        if (isCompAt(idx)) {
+          hasComp = true;
+          return showCompDots
+            ? { value: Number(r[valKey]), symbol: 'emptyCircle', symbolSize: 4 }
+            : Number(r[valKey]);
+        }
+        if (isCompAt(idx - 1) || isCompAt(idx + 1)) {
+          return showCompDots
+            ? { value: Number(r[valKey]), symbol: 'none' }
+            : Number(r[valKey]);
+        }
+        return null;
+      });
+
+      const out = [
+        {
+          name,
+          type: 'line',
+          data: solidData,
+          smooth: false,
+          showSymbol: false,
+          z: 3,
+          lineStyle: { color, width: 2.3, type: 'solid' },
+          itemStyle: { color },
+          ...(markLine ? { markLine } : {}),
+        },
+      ];
+      if (hasComp) {
+        out.push({
+          name,
+          type: 'line',
+          data: compData,
+          smooth: false,
+          showSymbol: showCompDots,
+          z: 2,
+          lineStyle: { color, width: 1.9, type: [4, 3], opacity: 0.72 },
+          itemStyle: { color, opacity: 0.78 },
+        });
+      }
+      return out;
+    };
+
+    const metaLine = {
+      silent: true,
+      symbol: 'none',
+      lineStyle: { color: p.muted, type: 'dashed', width: 1 },
+      data: [{ yAxis: 3.0, label: { formatter: 'Meta 3%', position: 'insideEndTop', color: p.muted, fontSize: 11 } }],
+    };
+
+    const name2y = 'Inflação Implícita 2a (%)';
+    const name5y = 'Inflação Implícita 5a (%)';
+    const nameFocus = 'Focus IPCA 12m (%)';
+    const nameIpca = 'IPCA 12m (%)';
+    const compKeyByName = {
+      [name2y]: 'tesouro_be_2y_comp',
+      [name5y]: 'tesouro_be_5y_comp',
+    };
+
+    const series = [
+      ...buildPair(name2y, 'tesouro_be_2y', 'tesouro_be_2y_comp', p.primary, metaLine),
+      ...buildPair(name5y, 'tesouro_be_5y', 'tesouro_be_5y_comp', p.warn, null),
+      {
+        name: nameFocus,
+        type: 'line',
+        data: rows.map((r) => (isNum(r.focus_ipca_12m) ? Number(r.focus_ipca_12m) : null)),
+        smooth: true,
+        showSymbol: false,
+        z: 2,
+        lineStyle: { color: p.ok, width: 1.6, type: [6, 4] },
+        itemStyle: { color: p.ok },
+      },
+    ];
+    const legendData = [name2y, name5y, nameFocus];
+    if (includeIpca) {
+      series.push({
+        name: nameIpca,
+        type: 'line',
+        data: rows.map((r) => (isNum(r.ipca_12m) ? Number(r.ipca_12m) : null)),
+        smooth: true,
+        showSymbol: false,
+        z: 1,
+        lineStyle: { color: p.neutral, width: 1.4, type: 'dotted' },
+        itemStyle: { color: p.neutral },
+      });
+      legendData.push(nameIpca);
+    }
+
+    return {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        formatter: (params) => {
+          if (!params || !params.length) return '';
+          const idx = params[0].dataIndex;
+          const row = rows[idx] || {};
+          const lines = [`<strong>${esc(params[0].axisValue || '')}</strong>`];
+          const seen = new Set();
+          params.forEach((pt) => {
+            if (!pt.seriesName || seen.has(pt.seriesName)) return;
+            const rawVal = typeof pt.value === 'object' && pt.value !== null ? pt.value.value : pt.value;
+            if (!isNum(rawVal)) return;
+            seen.add(pt.seriesName);
+            const cKey = compKeyByName[pt.seriesName];
+            const isComp = cKey && Number(row[cKey]) === 1;
+            const tag = isComp ? ' <span style="opacity:0.75;font-size:0.85em;">(curva compl.)</span>' : '';
+            lines.push(`${pt.marker}${esc(pt.seriesName)}: <strong>${fmtNum(rawVal, 2)}%</strong>${tag}`);
+          });
+          return lines.join('<br/>');
+        },
+      },
+      legend: { top: 0, data: legendData, textStyle: { color: p.muted } },
+      grid: { left: 48, right: 24, top: 36, bottom: 52 },
+      xAxis: { type: 'category', data: rows.map((r) => r[xKey]), axisLabel: { color: p.muted } },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        axisLabel: { color: p.muted, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: p.grid } },
+      },
+      dataZoom: [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 8 }],
+      series,
+    };
+  }
+
   document.addEventListener('DOMContentLoaded', initTheme);
-  return { fetchJson, fmtNum, fmtPct, createChart, themePalette, modelPalette, hexToRgba, renderSparklineSvg, createInteractiveTable, exportCsv };
+  return { fetchJson, fmtNum, fmtPct, createChart, themePalette, modelPalette, hexToRgba, renderSparklineSvg, createInteractiveTable, exportCsv, buildBreakevenChartOption };
 })();

@@ -36,9 +36,9 @@
       <div>
         <div class="panel-title-row">
           <h2>Inflação Implícita — Tesouro Direto (2a e 5a) vs. Focus 12m &amp; IPCA 12m</h2>
-          <button type="button" class="info-tip info-tip-left" aria-label="Como ler a inflação implícita do Tesouro Direto">i<span class="info-tip-box"><strong>O que mostra:</strong> inflação implícita (breakeven pela equação de Fisher) calculada nos vértices constantes de 2 anos e 5 anos a partir das curvas Prefixado e IPCA+ do Tesouro Direto, comparada ao Focus 12m e ao IPCA acumulado em 12m.<br /><br /><strong>Como ler:</strong> breakeven acima do Focus indica desancoragem ou prêmio de risco inflacionário/fiscal; queda em direção à meta (3,0%) aponta reancoragem. Compare 2a vs. 5a para ver se a pressão é de curto prazo (2a maior) ou estrutural (5a maior).</span></button>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler a inflação implícita do Tesouro Direto">i<span class="info-tip-box"><strong>O que mostra:</strong> inflação implícita (breakeven pela equação de Fisher) nos vértices constantes de 2 e 5 anos a partir das curvas Prefixado e IPCA+ do Tesouro Direto, comparada ao Focus 12m e ao IPCA 12m.<br /><br /><strong>Como ler:</strong> breakeven acima do Focus indica desancoragem ou prêmio de risco inflacionário/fiscal; compare 2a vs. 5a para distinguir pressão de curto prazo de estrutural. <strong>Linha contínua</strong> usa apenas títulos bullet; <strong>trecho tracejado curto</strong> indica complementação por títulos com Juros Semestrais (duration equivalente) ou borda estendida quando não há vencimento bullet próximo.</span></button>
         </div>
-        <div class="panel-sub">Equação de Fisher entre vértices constantes (Prefixado vs. IPCA+ bullet). Alterne entre o histórico mensal completo e a série diária recente.</div>
+        <div class="panel-sub">Linha contínua: títulos bullet · Tracejado curto: curva complementada (c/ juros semestrais / duration). Alterne entre mensal completo e diário recente.</div>
       </div>
       <div class="table-controls">
         <select id="be-freq-select" class="select" aria-label="Frequência da inflação implícita">
@@ -50,7 +50,7 @@
     <div id="chart-inflacao-implicita" class="chart-box"></div>
     <details class="how-to-read">
       <summary>Como ler este gráfico</summary>
-      <p>A inflação implícita (breakeven) reflete a inflação média anual que iguala o retorno de um título Prefixado ao de um IPCA+ de mesmo prazo — incorporando expectativas de inflação e prêmio de risco. Quando 2a e 5a abrem acima do Focus, o mercado está cobrando mais proteção contra inflação.</p>
+      <p>A inflação implícita (breakeven) reflete a inflação média anual que iguala o retorno de um título Prefixado ao de um IPCA+ de mesmo prazo — incorporando expectativas de inflação e prêmio de risco. Nos períodos sem vencimento bullet próximo ao vértice de 2a ou 5a, a curva é complementada com títulos com Juros Semestrais (ajustados pela duration de Macaulay) e destacada em tracejado curto.</p>
     </details>
   </div>
   <div class="split-grid">

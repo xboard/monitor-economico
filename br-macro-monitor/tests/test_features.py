@@ -122,3 +122,47 @@ def test_tesouro_curve_vertices_and_breakeven_no_lookahead(tmp_path: Path) -> No
         assert monthly_cut["tesouro_curve_stress_score"].notna().any()
         # Choque futuro após 2024-06-30 não vazou para o corte
         assert monthly_cut["tesouro_pre_2y"].max() < 13.0
+
+
+def test_tesouro_breakeven_coupon_complement_flag(tmp_path: Path) -> None:
+    db_path = tmp_path / "tesouro_comp.db"
+    with db_session(db_path) as conn:
+        init_db(conn)
+        # Data 2021-08-31:
+        # - Prefixado bullet mais longo é 2026-01-01 (~4.3a < 4.5a) -> 5a requer Prefixado com Juros Semestrais 2029
+        # - IPCA+ bullet mais curto é 2024-08-15 (~3.0a > 2.5a) -> 2a requer IPCA+ com Juros Semestrais 2022
+        iso_comp = "2021-08-31"
+        # Data 2023-08-31: bullets cobrem tanto 2a quanto 5a diretamente -> comp == 0.0
+        iso_bullet = "2023-08-31"
+        sgs_rows = [
+            ("selic_meta", 432, iso_comp, 5.25, iso_comp),
+            ("selic_meta", 432, iso_bullet, 13.25, iso_bullet),
+        ]
+        td_rows = [
+            # 2021-08-31 (complementado em 2a e 5a)
+            ("Tesouro Prefixado", "2024-07-01", iso_comp, 9.2, 9.3, 800.0, 798.0, iso_comp),
+            ("Tesouro Prefixado", "2026-01-01", iso_comp, 9.8, 9.9, 680.0, 678.0, iso_comp),
+            ("Tesouro Prefixado com Juros Semestrais", "2029-01-01", iso_comp, 10.4, 10.5, 980.0, 978.0, iso_comp),
+            ("Tesouro IPCA+ com Juros Semestrais", "2022-08-15", iso_comp, 3.8, 3.9, 3900.0, 3890.0, iso_comp),
+            ("Tesouro IPCA+", "2024-08-15", iso_comp, 4.3, 4.4, 3400.0, 3390.0, iso_comp),
+            ("Tesouro IPCA+", "2035-05-15", iso_comp, 4.8, 4.9, 2100.0, 2090.0, iso_comp),
+            # 2023-08-31 (bullet puro em 2a e 5a)
+            ("Tesouro Prefixado", "2025-07-01", iso_bullet, 10.6, 10.7, 830.0, 828.0, iso_bullet),
+            ("Tesouro Prefixado", "2029-01-01", iso_bullet, 11.2, 11.3, 560.0, 558.0, iso_bullet),
+            ("Tesouro IPCA+", "2025-08-15", iso_bullet, 5.4, 5.5, 3600.0, 3590.0, iso_bullet),
+            ("Tesouro IPCA+", "2029-05-15", iso_bullet, 5.6, 5.7, 3000.0, 2990.0, iso_bullet),
+        ]
+        upsert_raw_sgs(conn, sgs_rows)
+        upsert_raw_tesouro(conn, td_rows)
+        conn.commit()
+
+        _, monthly = build_macro_panels(conn)
+        row_comp = monthly[monthly["ref_month"] == "2021-08"].iloc[0]
+        row_bullet = monthly[monthly["ref_month"] == "2023-08"].iloc[0]
+        assert pd.notna(row_comp["tesouro_be_2y"]) and pd.notna(row_comp["tesouro_be_5y"])
+        assert row_comp["tesouro_be_2y_comp"] == 1.0
+        assert row_comp["tesouro_be_5y_comp"] == 1.0
+        assert pd.notna(row_bullet["tesouro_be_2y"]) and pd.notna(row_bullet["tesouro_be_5y"])
+        assert row_bullet["tesouro_be_2y_comp"] == 0.0
+        assert row_bullet["tesouro_be_5y_comp"] == 0.0
+

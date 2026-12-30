@@ -180,6 +180,8 @@ CREATE TABLE IF NOT EXISTS macro_panel_daily (
     tesouro_ipca_10y REAL,
     tesouro_be_2y REAL,
     tesouro_be_5y REAL,
+    tesouro_be_2y_comp REAL,
+    tesouro_be_5y_comp REAL,
     curve_slope_ipca REAL,
     tesouro_pre_selic_spread REAL,
     tesouro_br_us_spread_5y REAL
@@ -297,6 +299,8 @@ CREATE TABLE IF NOT EXISTS macro_panel_monthly (
     tesouro_ipca_10y REAL,
     tesouro_be_2y REAL,
     tesouro_be_5y REAL,
+    tesouro_be_2y_comp REAL,
+    tesouro_be_5y_comp REAL,
     curve_slope_ipca REAL,
     tesouro_pre_selic_spread REAL,
     tesouro_be_focus_gap REAL,
@@ -631,7 +635,7 @@ DAILY_MIGRATION_COLS: tuple[str, ...] = (
     "usdb11", "wrld11", "nasd11", "divo11", "ndiv11",
     "ib5m11", "gold11", "cmdb11", "agri11", "hash11",
     "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
-    "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+    "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
     "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
 )
 
@@ -651,7 +655,7 @@ MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
     "tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long",
     "curve_slope_pre",
     "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
-    "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+    "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
     "tesouro_pre_selic_spread", "tesouro_be_focus_gap", "tesouro_ipca_long_delta_3m",
     "tesouro_br_us_spread_5y", "tesouro_curve_stress_score",
 )
@@ -673,7 +677,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '6', ?)
+        VALUES ('schema_version', '7', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),

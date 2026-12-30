@@ -87,14 +87,43 @@ def _extract_focus_12m_daily(conn: sqlite3.Connection, *, as_of_date: str | None
     return s
 
 
-def _interp_curve_rate(points: list[tuple[float, float]], target_years: float) -> float:
+def _macaulay_duration_years(years_to_mat: float, annual_rate_pct: float, annual_coupon_pct: float) -> float:
+    """Calcula duration de Macaulay (em anos) para título bullet (cupom=0) ou com cupom semestral."""
+    if years_to_mat <= 0.0:
+        return 0.0
+    if annual_coupon_pct <= 0.0 or years_to_mat <= 0.5:
+        return float(years_to_mat)
+    y = max(annual_rate_pct / 100.0, -0.5)
+    c_semi = (1.0 + annual_coupon_pct / 100.0) ** 0.5 - 1.0
+    times: list[float] = []
+    t = float(years_to_mat)
+    while t > 1e-6:
+        times.append(t)
+        t -= 0.5
+    times.reverse()
+    pv_total = 0.0
+    pv_weighted = 0.0
+    for idx, ti in enumerate(times):
+        cf = (1.0 + c_semi) if idx == len(times) - 1 else c_semi
+        pv = cf / ((1.0 + y) ** ti)
+        pv_total += pv
+        pv_weighted += ti * pv
+    return float(pv_weighted / pv_total) if pv_total > 0.0 else float(years_to_mat)
+
+
+def _interp_curve_rate(
+    points: list[tuple[float, float]],
+    target_years: float,
+    *,
+    max_edge_dist: float = 0.5,
+) -> float:
     """Interpolação linear causal de taxa para prazo constante (sem extrapolação extrema)."""
     if not points:
         return float("nan")
     pts = sorted(points, key=lambda x: x[0])
     if len(pts) == 1:
-        return pts[0][1] if abs(pts[0][0] - target_years) <= 1.25 else float("nan")
-    if target_years < pts[0][0] - 0.5 or target_years > pts[-1][0] + 0.5:
+        return pts[0][1] if abs(pts[0][0] - target_years) <= max(max_edge_dist, 1.25) else float("nan")
+    if target_years < pts[0][0] - max_edge_dist or target_years > pts[-1][0] + max_edge_dist:
         return float("nan")
     if target_years <= pts[0][0]:
         return pts[0][1]
@@ -109,6 +138,30 @@ def _interp_curve_rate(points: list[tuple[float, float]], target_years: float) -
             t = (target_years - x0) / (x1 - x0)
             return y0 + t * (y1 - y0)
     return float("nan")
+
+
+def _interp_with_fallback(
+    bullet_pts: list[tuple[float, float]],
+    all_dur_pts: list[tuple[float, float]],
+    target_years: float,
+) -> tuple[float, bool]:
+    """Interpola preferindo bullets puros (±0,5a); se faltar cobertura, complementa com juros semestrais (duration)."""
+    if len(bullet_pts) >= 2:
+        val_b = _interp_curve_rate(bullet_pts, target_years, max_edge_dist=0.5)
+        if np.isfinite(val_b):
+            return val_b, False
+    elif len(bullet_pts) == 1 and abs(bullet_pts[0][0] - target_years) <= 0.5:
+        return bullet_pts[0][1], False
+
+    val_c = _interp_curve_rate(all_dur_pts, target_years, max_edge_dist=0.5)
+    if np.isfinite(val_c):
+        return val_c, True
+
+    val_ext = _interp_curve_rate(all_dur_pts, target_years, max_edge_dist=1.25)
+    if np.isfinite(val_ext):
+        return val_ext, True
+
+    return float("nan"), False
 
 
 def _fisher_breakeven(pre_rate: float, ipca_rate: float) -> float:
@@ -143,20 +196,40 @@ def _extract_tesouro_curve_daily(conn: sqlite3.Connection, *, as_of_date: str | 
         pre_all = grp[grp["bond_type"].str.startswith("Tesouro Prefixado")].sort_values("years_to_mat")
         ipca_all = grp[grp["bond_type"].str.startswith("Tesouro IPCA+")].sort_values("years_to_mat")
 
-        # Prioriza títulos bullet (sem cupom semestral) para interpolar vértices constantes mais limpos
-        pre_bullet = pre_all[~pre_all["bond_type"].str.contains("Juros", case=False, na=False)]
-        ipca_bullet = ipca_all[~ipca_all["bond_type"].str.contains("Juros", case=False, na=False)]
-        pre_fit = pre_bullet if len(pre_bullet) >= 2 else pre_all
-        ipca_fit = ipca_bullet if len(ipca_bullet) >= 2 else ipca_all
+        # Prioriza títulos bullet (sem cupom semestral); complementa com juros semestrais (duration equiv.) quando falta vértice
+        pre_is_coupon = pre_all["bond_type"].str.contains("Juros", case=False, na=False)
+        ipca_is_coupon = ipca_all["bond_type"].str.contains("Juros", case=False, na=False)
+        pre_bullet = pre_all[~pre_is_coupon]
+        ipca_bullet = ipca_all[~ipca_is_coupon]
 
-        pre_pts = [(float(y), float(r)) for y, r in zip(pre_fit["years_to_mat"], pre_fit["rate"], strict=False)]
-        ipca_pts = [(float(y), float(r)) for y, r in zip(ipca_fit["years_to_mat"], ipca_fit["rate"], strict=False)]
+        pre_bullet_pts = [(float(y), float(r)) for y, r in zip(pre_bullet["years_to_mat"], pre_bullet["rate"], strict=False)]
+        ipca_bullet_pts = [(float(y), float(r)) for y, r in zip(ipca_bullet["years_to_mat"], ipca_bullet["rate"], strict=False)]
 
-        pre_2y = _interp_curve_rate(pre_pts, 2.0)
-        pre_5y = _interp_curve_rate(pre_pts, 5.0)
-        ipca_2y = _interp_curve_rate(ipca_pts, 2.0)
-        ipca_5y = _interp_curve_rate(ipca_pts, 5.0)
-        ipca_10y = _interp_curve_rate(ipca_pts, 10.0)
+        pre_all_dur_pts = [
+            (
+                _macaulay_duration_years(float(y), float(r), 10.0 if is_c else 0.0),
+                float(r),
+            )
+            for y, r, is_c in zip(pre_all["years_to_mat"], pre_all["rate"], pre_is_coupon, strict=False)
+        ]
+        ipca_all_dur_pts = [
+            (
+                _macaulay_duration_years(float(y), float(r), 6.0 if is_c else 0.0),
+                float(r),
+            )
+            for y, r, is_c in zip(ipca_all["years_to_mat"], ipca_all["rate"], ipca_is_coupon, strict=False)
+        ]
+
+        pre_2y, pre_2y_comp = _interp_with_fallback(pre_bullet_pts, pre_all_dur_pts, 2.0)
+        pre_5y, pre_5y_comp = _interp_with_fallback(pre_bullet_pts, pre_all_dur_pts, 5.0)
+        ipca_2y, ipca_2y_comp = _interp_with_fallback(ipca_bullet_pts, ipca_all_dur_pts, 2.0)
+        ipca_5y, ipca_5y_comp = _interp_with_fallback(ipca_bullet_pts, ipca_all_dur_pts, 5.0)
+        ipca_10y, _ = _interp_with_fallback(ipca_bullet_pts, ipca_all_dur_pts, 10.0)
+
+        be_2y = _fisher_breakeven(pre_2y, ipca_2y)
+        be_5y = _fisher_breakeven(pre_5y, ipca_5y)
+        be_2y_comp = (1.0 if (pre_2y_comp or ipca_2y_comp) else 0.0) if np.isfinite(be_2y) else float("nan")
+        be_5y_comp = (1.0 if (pre_5y_comp or ipca_5y_comp) else 0.0) if np.isfinite(be_5y) else float("nan")
 
         pre_short = float(pre_all["rate"].iloc[0]) if not pre_all.empty else float("nan")
         pre_long = float(pre_all["rate"].iloc[-1]) if len(pre_all) >= 2 else pre_short
@@ -175,8 +248,10 @@ def _extract_tesouro_curve_daily(conn: sqlite3.Connection, *, as_of_date: str | 
                 "tesouro_ipca_2y": ipca_2y,
                 "tesouro_ipca_5y": ipca_5y,
                 "tesouro_ipca_10y": ipca_10y,
-                "tesouro_be_2y": _fisher_breakeven(pre_2y, ipca_2y),
-                "tesouro_be_5y": _fisher_breakeven(pre_5y, ipca_5y),
+                "tesouro_be_2y": be_2y,
+                "tesouro_be_5y": be_5y,
+                "tesouro_be_2y_comp": be_2y_comp,
+                "tesouro_be_5y_comp": be_5y_comp,
                 "curve_slope_ipca": (ipca_long - ipca_short) if (np.isfinite(ipca_long) and np.isfinite(ipca_short)) else float("nan"),
             }
         )
@@ -410,6 +485,8 @@ def build_macro_panels(
         "tesouro_ipca_10y",
         "tesouro_be_2y",
         "tesouro_be_5y",
+        "tesouro_be_2y_comp",
+        "tesouro_be_5y_comp",
         "curve_slope_ipca",
     )
     for col in td_cols:
@@ -652,7 +729,7 @@ def build_macro_panels(
         "usdb11", "wrld11", "nasd11", "divo11", "ndiv11",
         "ib5m11", "gold11", "cmdb11", "agri11", "hash11",
         "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
-        "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+        "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
         "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
     ]
     daily_out = daily_out[daily_cols]
@@ -685,7 +762,7 @@ def build_macro_panels(
         "tesouro_pre_short", "tesouro_pre_long", "tesouro_ipca_short", "tesouro_ipca_long",
         "curve_slope_pre",
         "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
-        "tesouro_be_2y", "tesouro_be_5y", "curve_slope_ipca",
+        "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
         "tesouro_pre_selic_spread", "tesouro_be_focus_gap", "tesouro_ipca_long_delta_3m",
         "tesouro_br_us_spread_5y", "tesouro_curve_stress_score",
     ]
