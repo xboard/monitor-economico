@@ -111,3 +111,41 @@ def test_outlook_incorporates_tesouro_curve_signals(tmp_path: Path) -> None:
         ).fetchone()
         assert row is not None
         assert "Tesouro Direto" in str(row[0])
+
+
+def test_outlook_uses_expanded_focus_and_cross_variable_feedback(tmp_path: Path) -> None:
+    """Verifica uso de Focus 12m/Copom/DBGG e coerência cruzada (câmbio alto -> IPCA/Selic mais altos)."""
+    def _run_with_fx_focus(db_name: str, fx_focus: float) -> dict[str, float]:
+        settings = Settings(db_path=tmp_path / db_name)
+        with db_session(settings.db_path) as conn:
+            init_db(conn)
+            _seed_synthetic_history(conn)
+            iso = "2024-06-28"
+            upsert_raw_focus(
+                conn,
+                [
+                    ("ExpectativasMercadoInflacao12Meses", "IPCA", iso, "12M", 0, "S", 4.6, 4.6, 0.3, 3.9, 5.4, 120, iso),
+                    ("ExpectativasMercadoSelic", "Selic", iso, "R4/2025", 0, "", 13.75, 13.75, 0.4, 12.5, 15.0, 110, iso),
+                    ("ExpectativaMercadoMensais", "Câmbio", iso, "09/2024", 0, "", fx_focus, fx_focus, 0.2, fx_focus - 0.4, fx_focus + 0.4, 100, iso),
+                    ("ExpectativasMercadoAnuais", "Câmbio", iso, "2025", 0, "", fx_focus, fx_focus, 0.3, fx_focus - 0.5, fx_focus + 0.5, 100, iso),
+                    ("ExpectativasMercadoAnuais", "Dívida bruta do governo geral", iso, "2025", 0, "", 81.5, 81.5, 1.2, 78.0, 85.0, 60, iso),
+                    ("ExpectativasMercadoAnuais", "PIB Total", iso, "2025", 0, "", 2.4, 2.4, 0.4, 1.5, 3.2, 95, iso),
+                ],
+            )
+            conn.commit()
+            res = generate_outlook(conn, settings, as_of_date=date(2024, 6, 28), run_type="live")
+            assert res is not None
+            rows = conn.execute(
+                "SELECT target_variable, point_forecast FROM scenario_forecasts WHERE run_id = ? AND horizon_du = 252 AND scenario = 'base'",
+                (res["run_id"],),
+            ).fetchall()
+            return {str(r[0]): float(r[1]) for r in rows}
+
+    low_fx = _run_with_fx_focus("fx_low.db", 5.10)
+    high_fx = _run_with_fx_focus("fx_high.db", 6.60)
+    # Câmbio projetado mais depreciado deve elevar IPCA (pass-through) e Selic (regra de Taylor)
+    assert high_fx["ptax_venda"] > low_fx["ptax_venda"]
+    assert high_fx["ipca_12m"] > low_fx["ipca_12m"]
+    assert high_fx["selic_meta"] > low_fx["selic_meta"]
+    # Focus DBGG (81.5%) puxa projeção fiscal para cima frente ao nível inicial (~77%)
+    assert high_fx["dbgg_pib"] > 78.0

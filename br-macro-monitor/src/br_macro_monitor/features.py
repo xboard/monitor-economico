@@ -355,6 +355,7 @@ def build_macro_panels(
     _assign_ffill("selic_efetiva", sgs_piv, "selic_efetiva", limit=10)
     _assign_ffill("cdi_anual", sgs_piv, "cdi_anual", limit=10)
     _assign_ffill("ptax_venda", sgs_piv, "ptax_venda", limit=10)
+    _assign_ffill("reservas_int", sgs_piv, "reservas_int", limit=15)
 
     mkt_map = {
         "bvsp": "^BVSP",
@@ -367,6 +368,10 @@ def build_macro_panels(
         "irfm11": "IRFM11.SA",
         "lftb11": "LFTB11.SA",
         "sp500": "^GSPC",
+        "qqq": "QQQ",
+        "vt": "VT",
+        "emb": "EMB",
+        "btc_usd": "BTC-USD",
         "brent_fut": "BZ=F",
         "eurusd": "EURUSD=X",
         "fxi": "FXI",
@@ -413,6 +418,8 @@ def build_macro_panels(
         "t5yie": "T5YIE",
         "t10yie": "T10YIE",
         "hy_spread": "BAMLH0A0HYM2",
+        "ig_spread": "BAMLC0A0CM",
+        "nfci": "NFCI",
     }
     for col, sid in fred_map.items():
         _assign_ffill(col, fred_piv, sid, limit=25)
@@ -513,24 +520,62 @@ def build_macro_panels(
     z_dxy = _safe_zscore(daily["dtwexbgs"], window=252, min_periods=40)
     z_slope = _safe_zscore(-daily["t10y2y"], window=252, min_periods=40)  # inversão = aperto
     z_hy = _safe_zscore(daily["hy_spread"], window=252, min_periods=40)
-    fci_frame = pd.concat([z_dgs10, z_vix, z_dxy, z_slope, z_hy], axis=1)
+    z_ig = _safe_zscore(daily["ig_spread"], window=252, min_periods=40)
+    z_nfci = _safe_zscore(daily["nfci"], window=252, min_periods=40)
+    fci_frame = pd.concat([z_dgs10, z_vix, z_dxy, z_slope, z_hy, z_ig, z_nfci], axis=1)
     daily["global_fci"] = fci_frame.mean(axis=1, skipna=True)
 
     # ---- Painel Mensal ----
     m_daily = daily.resample("ME").last()
+    sgs_monthly_cols = (
+        "ipca_12m",
+        "ipca_difusao",
+        "ipca_ex0",
+        "ipca_ms",
+        "ipca_ex2",
+        "ipca_15",
+        "ipca_servicos_sub",
+        "igpm_mensal",
+        "ibcbr_sa",
+        "desocupacao_pnad",
+        "pim_pf",
+        "pmc_varejo",
+        "dbgg_pib",
+        "nfsp_primario_pib",
+        "balanca_comercial",
+        "conta_corrente_pib",
+        "ic_br",
+    )
     if not sgs_piv.empty:
         sgs_m = sgs_piv.resample("ME").last()
-        for col in ("ipca_12m", "ipca_difusao", "ipca_ex0", "ipca_ms", "ipca_ex2", "igpm_mensal", "ibcbr_sa", "dbgg_pib", "balanca_comercial"):
+        for col in sgs_monthly_cols:
             if col in sgs_m.columns:
                 m_daily[col] = sgs_m[col].reindex(m_daily.index)
             else:
                 m_daily[col] = np.nan
     else:
-        for col in ("ipca_12m", "ipca_difusao", "ipca_ex0", "ipca_ms", "ipca_ex2", "igpm_mensal", "ibcbr_sa", "dbgg_pib", "balanca_comercial"):
+        for col in sgs_monthly_cols:
             m_daily[col] = np.nan
 
     # Forward fill controlado apenas para séries mensais com atraso de divulgação (até 2 meses)
-    for col in ("ipca_12m", "ipca_difusao", "ipca_ex0", "ipca_ms", "ipca_ex2", "ibcbr_sa", "dbgg_pib", "balanca_comercial"):
+    for col in (
+        "ipca_12m",
+        "ipca_difusao",
+        "ipca_ex0",
+        "ipca_ms",
+        "ipca_ex2",
+        "ipca_15",
+        "ipca_servicos_sub",
+        "ibcbr_sa",
+        "desocupacao_pnad",
+        "pim_pf",
+        "pmc_varejo",
+        "dbgg_pib",
+        "nfsp_primario_pib",
+        "balanca_comercial",
+        "conta_corrente_pib",
+        "ic_br",
+    ):
         m_daily[col] = m_daily[col].ffill(limit=2)
 
     cores_cols = ["ipca_ex0", "ipca_ms", "ipca_ex2"]
@@ -542,6 +587,9 @@ def build_macro_panels(
     m_daily["ibcbr_mom"] = m_daily["ibcbr_sa"].pct_change(1, fill_method=None) * 100.0
     m_daily["ibcbr_qoq_ann"] = ((m_daily["ibcbr_sa"] / m_daily["ibcbr_sa"].shift(3)) ** 4 - 1.0) * 100.0
     m_daily["ibcbr_yoy"] = m_daily["ibcbr_sa"].pct_change(12, fill_method=None) * 100.0
+    m_daily["pim_yoy"] = m_daily["pim_pf"].pct_change(12, fill_method=None) * 100.0
+    m_daily["pmc_yoy"] = m_daily["pmc_varejo"].pct_change(12, fill_method=None) * 100.0
+    m_daily["ic_br_yoy"] = m_daily["ic_br"].pct_change(12, fill_method=None) * 100.0
 
     m_daily["dbgg_delta_12m"] = m_daily["dbgg_pib"].diff(12)
     m_daily["balanca_12m"] = m_daily["balanca_comercial"].rolling(12, min_periods=6).sum()
@@ -557,6 +605,8 @@ def build_macro_panels(
         ("focus_selic_y1", "ExpectativasMercadoAnuais", "Selic", 1),
         ("focus_pib_y0", "ExpectativasMercadoAnuais", "PIB Total", 0),
         ("focus_cambio_y0", "ExpectativasMercadoAnuais", "Câmbio", 0),
+        ("focus_dbgg_y0", "ExpectativasMercadoAnuais", "Dívida bruta do governo geral", 0),
+        ("focus_primario_y0", "ExpectativasMercadoAnuais", "Resultado primário", 0),
         ("focus_top5_ipca_y0", "ExpectativasMercadoTop5Anuais", "IPCA", 0),
         ("focus_top5_selic_y0", "ExpectativasMercadoTop5Anuais", "Selic", 0),
     ]
@@ -731,6 +781,7 @@ def build_macro_panels(
         "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
         "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
         "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
+        "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb",
     ]
     daily_out = daily_out[daily_cols]
 
@@ -765,6 +816,11 @@ def build_macro_panels(
         "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
         "tesouro_pre_selic_spread", "tesouro_be_focus_gap", "tesouro_ipca_long_delta_3m",
         "tesouro_br_us_spread_5y", "tesouro_curve_stress_score",
+        "dgs2", "nfci", "ig_spread",
+        "ipca_15", "ipca_servicos_sub", "desocupacao_pnad",
+        "pim_pf", "pim_yoy", "pmc_varejo", "pmc_yoy",
+        "nfsp_primario_pib", "conta_corrente_pib", "reservas_int",
+        "ic_br", "ic_br_yoy", "focus_dbgg_y0", "focus_primario_y0", "emb",
     ]
     monthly_out = monthly_out[monthly_cols]
 
@@ -782,8 +838,11 @@ def _semantic_signal(indicator_id: str, current: float, delta_3m: float | None, 
     if z_score is None:
         return "neutro"
     if indicator_id in {
-        "ipca_12m", "cores_mean_12m_est", "ipca_difusao", "dbgg_pib", "vix", "dgs10", "ptax_venda",
-        "us_cpi_yoy", "us_core_pce_yoy", "hy_spread", "us_unrate", "us_inflation_score", "gold_demand_score",
+        "ipca_12m", "cores_mean_12m_est", "ipca_difusao", "ipca_15", "ipca_servicos_sub",
+        "dbgg_pib", "nfsp_primario_pib", "desocupacao_pnad",
+        "vix", "dgs10", "ptax_venda",
+        "us_cpi_yoy", "us_core_pce_yoy", "hy_spread", "ig_spread", "nfci",
+        "us_unrate", "us_inflation_score", "gold_demand_score",
         "tesouro_be_2y", "tesouro_be_5y", "tesouro_ipca_5y", "tesouro_curve_stress_score",
     }:
         if z_score >= 1.0 or (delta_3m is not None and delta_3m > 0.6 and indicator_id in {"ipca_12m", "dbgg_pib"}):
@@ -792,7 +851,8 @@ def _semantic_signal(indicator_id: str, current: float, delta_3m: float | None, 
             return "favoravel"
         return "atencao" if z_score > 0.35 else "neutro"
     if indicator_id in {
-        "ibcbr_sa", "bvsp", "balanca_12m", "us_growth_score", "global_demand_score", "agri_demand_score",
+        "ibcbr_sa", "pim_yoy", "pmc_yoy", "bvsp", "balanca_12m", "conta_corrente_pib", "reservas_int",
+        "ic_br_yoy", "us_growth_score", "global_demand_score", "agri_demand_score",
         "imf_copper_yoy", "imf_iron_ore_yoy",
     }:
         if z_score >= 0.5:
@@ -818,6 +878,8 @@ def compute_indicators_summary(monthly_df: pd.DataFrame) -> pd.DataFrame:
         ("tesouro_curve_stress_score", "Score Stress da Curva TD", "Juros", "z-score"),
         ("ipca_12m", "IPCA 12m", "Inflação", "%"),
         ("cores_mean_12m_est", "Média dos Núcleos (12m est.)", "Inflação", "%"),
+        ("ipca_15", "IPCA-15 mensal", "Inflação", "% m/m"),
+        ("ipca_servicos_sub", "IPCA Serviços Subjacentes", "Inflação", "% m/m"),
         ("tesouro_be_2y", "Inflação Implícita 2a (Tesouro)", "Inflação", "% a.a."),
         ("tesouro_be_5y", "Inflação Implícita 5a (Tesouro)", "Inflação", "% a.a."),
         ("ipca_difusao", "Difusão do IPCA", "Inflação", "%"),
@@ -825,13 +887,22 @@ def compute_indicators_summary(monthly_df: pd.DataFrame) -> pd.DataFrame:
         ("ptax_venda", "Câmbio PTAX", "Câmbio", "R$/US$"),
         ("ibcbr_sa", "IBC-Br (dessaz.)", "Atividade", "pts"),
         ("ibcbr_yoy", "IBC-Br YoY", "Atividade", "%"),
+        ("desocupacao_pnad", "Desocupação (PNAD)", "Atividade", "%"),
+        ("pim_yoy", "Prod. Industrial PIM-PF (YoY)", "Atividade", "%"),
+        ("pmc_yoy", "Vendas no Varejo PMC (YoY)", "Atividade", "%"),
         ("dbgg_pib", "DBGG / PIB", "Fiscal", "% PIB"),
+        ("nfsp_primario_pib", "NFSP Primário 12m (% PIB)", "Fiscal", "% PIB"),
         ("balanca_12m", "Balança Comercial 12m", "Externo", "US$ mi"),
+        ("conta_corrente_pib", "Conta Corrente 12m (% PIB)", "Externo", "% PIB"),
+        ("reservas_int", "Reservas Internacionais", "Externo", "US$ mi"),
+        ("ic_br_yoy", "IC-Br Commodities (YoY)", "Externo", "%"),
         ("bvsp", "Ibovespa", "Mercado", "pts"),
         ("dgs10", "Treasury 10Y (EUA)", "Global", "% a.a."),
         ("dfii10", "TIPS Real 10Y (EUA)", "EUA", "% a.a."),
         ("t5yie", "Breakeven 5Y (EUA)", "EUA", "% a.a."),
         ("hy_spread", "Spread High Yield (EUA)", "EUA", "p.p."),
+        ("ig_spread", "Spread Crédito IG (EUA)", "EUA", "p.p."),
+        ("nfci", "Condições Financeiras EUA (NFCI)", "EUA", "z-score"),
         ("us_cpi_yoy", "CPI EUA (YoY)", "EUA", "%"),
         ("us_core_pce_yoy", "Core PCE EUA (YoY)", "EUA", "%"),
         ("us_indpro_yoy", "Prod. Industrial EUA (YoY)", "EUA", "%"),

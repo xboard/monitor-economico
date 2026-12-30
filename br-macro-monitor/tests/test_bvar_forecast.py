@@ -79,7 +79,7 @@ def test_bvar_posterior_intervals_trajectories_and_metrics(tmp_path: Path) -> No
         rows = conn.execute(
             """
             SELECT target_variable, horizon_du, ci_method, point_forecast,
-                   lower_80, upper_80, lower_95, upper_95, lambda_tightness, lags, n_draws
+                   lower_80, upper_80, lower_95, upper_95, lambda_tightness, lags, n_draws, joint_scenarios_json
             FROM bvar_forecasts
             WHERE run_id = ?
             """,
@@ -90,6 +90,10 @@ def test_bvar_posterior_intervals_trajectories_and_metrics(tmp_path: Path) -> No
             assert r["lower_95"] <= r["lower_80"] <= r["point_forecast"] <= r["upper_80"] <= r["upper_95"]
             assert r["lambda_tightness"] > 0
             assert r["n_draws"] == 300
+            if r["horizon_du"] == 252:
+                js = json.loads(str(r["joint_scenarios_json"]))
+                assert "pessimista" in js and "otimista" in js
+                assert "ipca_12m" in js["pessimista"] and "selic_meta" in js["otimista"]
 
         trajs = conn.execute("SELECT COUNT(*) FROM bvar_trajectories WHERE run_id = ?", (res["run_id"],)).fetchone()[0]
         assert trajs > 0
@@ -113,6 +117,7 @@ def test_bvar_posterior_intervals_trajectories_and_metrics(tmp_path: Path) -> No
     cen = json.loads((settings.site_data_dir / "cenarios.json").read_text(encoding="utf-8"), parse_constant=_reject)
     hist = json.loads((settings.site_data_dir / "historico.json").read_text(encoding="utf-8"), parse_constant=_reject)
     assert len(cen["bvar_forecasts"]) == len(rows)
+    assert any(b.get("horizon_du") == 252 and isinstance(b.get("joint_scenarios"), dict) for b in cen["bvar_forecasts"])
     assert len(cen["bvar_trajectories"]) == trajs
     assert len(hist["bvar_realized"]) == len(rows)
     assert len(hist["bvar_metrics"]) > 0

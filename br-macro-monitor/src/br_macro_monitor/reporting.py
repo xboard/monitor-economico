@@ -362,6 +362,8 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         for bv in latest_bvar:
             raw_sv = bv.pop("system_vars_json", None)
             bv["system_vars"] = json.loads(raw_sv) if raw_sv else []
+            raw_js = bv.pop("joint_scenarios_json", None)
+            bv["joint_scenarios"] = json.loads(raw_js) if raw_js else None
         bvt_df = query_df(
             conn,
             "SELECT * FROM bvar_trajectories WHERE run_id = ? ORDER BY target_variable, step_date",
@@ -504,6 +506,8 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     for bv in bvar_history:
         raw_sv = bv.pop("system_vars_json", None)
         bv["system_vars"] = json.loads(raw_sv) if raw_sv else []
+        raw_js = bv.pop("joint_scenarios_json", None)
+        bv["joint_scenarios"] = json.loads(raw_js) if raw_js else None
 
     bvar_realized = _clean_records(
         query_df(
@@ -876,6 +880,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         latest_bvar=latest_bvar,
         monthly_df=monthly_df,
         daily_df=daily_cov_df,
+        global_outlook=global_outlook,
     )
     _write_json(out_dir / "portfolio.json", portfolio_data)
 

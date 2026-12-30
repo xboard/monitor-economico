@@ -67,6 +67,15 @@ SGS_SERIES: tuple[SGSSeriesSpec, ...] = (
     SGSSeriesSpec("ipca_ex2", 27838, "extra", "M", "% m/m", "Núcleo IPCA EX2", "Exclui itens sensíveis e voláteis (serviços subjacentes + industriais)", False),
     SGSSeriesSpec("igpm_mensal", 189, "extra", "M", "% m/m", "IGP-M mensal", "Índice Geral de Preços do Mercado (FGV)", False),
     SGSSeriesSpec("balanca_comercial", 22707, "extra", "M", "US$ mi", "Balança Comercial", "Saldo comercial mensal de bens (exportações menos importações)", True),
+    SGSSeriesSpec("ipca_15", 7478, "extra", "M", "% m/m", "IPCA-15 mensal", "Prévia quinzenal do IPCA que antecipa a leitura mensal", False),
+    SGSSeriesSpec("ipca_servicos_sub", 27839, "extra", "M", "% m/m", "IPCA Serviços Subjacentes", "Núcleo de serviços subjacentes do IPCA (foco central do Copom)", False),
+    SGSSeriesSpec("desocupacao_pnad", 24369, "extra", "M", "%", "Taxa de Desocupação (PNAD)", "Taxa de desocupação trimestral móvel (PNAD Contínua/IBGE)", False),
+    SGSSeriesSpec("pim_pf", 21859, "extra", "M", "Índice", "Produção Industrial (PIM-PF)", "Produção física industrial geral com ajuste sazonal (IBGE)", True),
+    SGSSeriesSpec("pmc_varejo", 1455, "extra", "M", "Índice", "Vendas no Varejo (PMC)", "Volume de vendas no comércio varejista (IBGE)", True),
+    SGSSeriesSpec("nfsp_primario_pib", 5793, "extra", "M", "% PIB", "NFSP Primário 12m (% PIB)", "Necessidade de financiamento primário do setor público consolidado em 12m (% PIB; positivo = déficit)", False),
+    SGSSeriesSpec("conta_corrente_pib", 23079, "extra", "M", "% PIB", "Conta Corrente 12m (% PIB)", "Saldo em transações correntes acumulado em 12 meses em proporção do PIB", True),
+    SGSSeriesSpec("reservas_int", 3546, "extra", "D", "US$ mi", "Reservas Internacionais", "Reservas internacionais do Brasil no conceito liquidez (BCB)", True),
+    SGSSeriesSpec("ic_br", 27574, "extra", "M", "Índice", "Índice Commodities Brasil (IC-Br)", "Índice de commodities relevantes para a inflação e termos de troca do Brasil (em BRL)", True),
 )
 
 SGS_BY_NAME: dict[str, SGSSeriesSpec] = {s.name: s for s in SGS_SERIES}
@@ -76,7 +85,7 @@ SGS_BY_NAME: dict[str, SGSSeriesSpec] = {s.name: s for s in SGS_SERIES}
 FOCUS_ENDPOINTS: tuple[FocusEndpointSpec, ...] = (
     FocusEndpointSpec(
         endpoint="ExpectativasMercadoAnuais",
-        indicators=("IPCA", "Selic", "PIB Total", "Câmbio"),
+        indicators=("IPCA", "Selic", "PIB Total", "Câmbio", "Dívida bruta do governo geral", "Resultado primário"),
         description="Medianas anuais de mercado para o ano corrente e próximos anos-calendário",
     ),
     FocusEndpointSpec(
@@ -114,6 +123,8 @@ FRED_SERIES: tuple[FredSeriesSpec, ...] = (
     FredSeriesSpec("T10YIE", "Breakeven Inflação 10Y (EUA)", "% a.a.", "Expectativa implícita de inflação de 10 anos nos EUA"),
     FredSeriesSpec("FEDFUNDS", "Fed Funds Rate", "% a.a.", "Taxa básica efetiva do Federal Reserve"),
     FredSeriesSpec("BAMLH0A0HYM2", "Spread High Yield (EUA)", "p.p.", "Prêmio de risco de crédito corporativo high yield EUA (ICE BofA)"),
+    FredSeriesSpec("BAMLC0A0CM", "Spread Crédito IG (EUA)", "p.p.", "Prêmio de risco de crédito grau de investimento EUA (ICE BofA OAS)"),
+    FredSeriesSpec("NFCI", "Condições Financeiras EUA (NFCI)", "z-score", "Chicago Fed National Financial Conditions Index (positivo = mais restritivo)"),
     FredSeriesSpec("VIXCLS", "VIX", "pts", "Volatilidade implícita de 30 dias do S&P 500"),
     FredSeriesSpec("DTWEXBGS", "Dólar Global (Broad)", "Índice", "Índice amplo do dólar americano ponderado pelo comércio"),
     # EUA — Inflação, atividade e emprego
@@ -143,11 +154,15 @@ MARKET_TICKERS: tuple[MarketTickerSpec, ...] = (
     MarketTickerSpec("SMAL11.SA", "SMAL11", "ETF Small Caps", "BRL"),
     MarketTickerSpec("IVVB11.SA", "IVVB11", "ETF S&P 500 (BRL)", "BRL"),
     MarketTickerSpec("IMAB11.SA", "IMAB11", "ETF IMA-B", "BRL"),
-    MarketTickerSpec("B5P211.SA", "B5P211", "ETF IMA-B 5+", "BRL"),
+    MarketTickerSpec("B5P211.SA", "B5P211", "ETF IMA-B 5", "BRL"),
     MarketTickerSpec("IRFM11.SA", "IRFM11", "ETF Prefixados", "BRL"),
     MarketTickerSpec("LFTB11.SA", "LFTB11", "ETF Tesouro Selic", "BRL"),
-    # Global / Regiões
+    # Global / Regiões e proxies longas para covariância
     MarketTickerSpec("^GSPC", "S&P 500", "Renda Variável EUA", "USD"),
+    MarketTickerSpec("QQQ", "ETF Nasdaq-100 (QQQ)", "Renda Variável EUA", "USD"),
+    MarketTickerSpec("VT", "ETF Ações Globais (VT)", "Renda Variável Global", "USD"),
+    MarketTickerSpec("EMB", "ETF Dívida Soberana EM (EMB)", "Renda Fixa EM", "USD"),
+    MarketTickerSpec("BTC-USD", "Bitcoin (USD)", "Criptoativos", "USD"),
     MarketTickerSpec("EURUSD=X", "EUR/USD", "Câmbio Global", "USD"),
     MarketTickerSpec("FXI", "ETF China (FXI)", "Renda Variável Global", "USD"),
     MarketTickerSpec("EZU", "ETF Zona do Euro (EZU)", "Renda Variável Global", "USD"),

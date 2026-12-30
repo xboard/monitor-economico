@@ -38,42 +38,42 @@
           <td><strong>IPCA 12m</strong> (<code>ipca_12m</code>)</td>
           <td><code>0,75 × atual + 0,25 × 3,0%</code> (meta CMN)</td>
           <td>45% / 72%</td>
-          <td>Misto entre inércia, meta e mediana Focus anual (<code>ref_base = 0</code>)</td>
+          <td>Prioriza Focus <strong>Inflação 12m suavizada</strong> (252 DU) + inclinação Top 5 (20%)</td>
         </tr>
         <tr>
           <td><strong>Selic Meta</strong> (<code>selic_meta</code>)</td>
           <td><code>atual + 0,30 × (Focus − atual)</code></td>
           <td>45% / 72%</td>
-          <td>Aproximação gradual em direção ao consenso Focus</td>
+          <td>Prioriza Focus <strong>por reunião do Copom</strong> (63 e 252 DU) + inclinação Top 5</td>
         </tr>
         <tr>
           <td><strong>Câmbio PTAX</strong> (<code>ptax_venda</code>)</td>
           <td>Valor atual (<em>random walk</em>)</td>
           <td>45% / 72%</td>
-          <td>Sem viés estrutural no termo do modelo</td>
+          <td>Prioriza Focus <strong>mensal de Câmbio</strong> (63 DU) e anual (252 DU) + Top 5</td>
         </tr>
         <tr>
           <td><strong>IBC-Br</strong> (<code>ibcbr_sa</code>)</td>
-          <td>Atual + tendência YoY amortecida (50%)</td>
+          <td>Atual + tendência YoY amortecida (50%) + Focus PIB Total</td>
           <td>—</td>
-          <td>Variação anual limitada entre −4% e +5%</td>
+          <td>Combina inércia real do IBC-Br com consenso Focus de crescimento do PIB</td>
         </tr>
         <tr>
           <td><strong>DBGG / PIB</strong> (<code>dbgg_pib</code>)</td>
-          <td>Atual + 65% da variação de 12m</td>
+          <td>Inércia 12m + identidade dívida/PIB + Focus DBGG</td>
           <td>—</td>
-          <td>Variação anual limitada entre −2,5 e +4,5 p.p./PIB</td>
+          <td>Incorpora juro real efetivo, crescimento, resultado primário e Focus fiscal</td>
         </tr>
         <tr>
           <td><strong>Ibovespa</strong> (<code>bvsp</code>)</td>
-          <td>Deriva ajustada por <code>global_fci</code> e crescimento</td>
+          <td>Deriva ajustada por <code>global_fci</code>, crescimento, Selic e PTAX</td>
           <td>—</td>
-          <td>Variação anual limitada entre −8% e +16%</td>
+          <td>Realimentação causal com Selic projetada, IBC-Br e câmbio</td>
         </tr>
       </tbody>
     </table>
   </div>
-  <p>Todas as consultas ao Focus e aos painéis respeitam estritamente <code>survey_date &lt;= as_of_date</code> (sem informação do futuro). Ao final, aplicam-se pisos mínimos de sanidade (IPCA ≥ 0,5%, Selic ≥ 2,0%, demais ≥ 0,1).</p>
+  <p>Todas as consultas ao Focus e aos painéis respeitam estritamente <code>survey_date &lt;= as_of_date</code> (sem informação do futuro). Após o cálculo inicial de cada horizonte, o motor executa <strong>realimentação estrutural em 3 passes</strong> entre as variáveis (repasse cambial → IPCA; regra de Taylor → Selic; identidade fiscal de juro real/crescimento → DBGG/PIB; Selic/IBC-Br/PTAX → Ibovespa) para manter os cenários <em>Pessimista</em>, <em>Base</em> e <em>Otimista</em> internamente coerentes.</p>
 
   <h3>2. Como o valor realizado e as métricas são apurados?</h3>
   <p>Enquanto a data-alvo não chega, o registro permanece como <code>pendente</code>. Após o vencimento, o reconciliador busca o dado efetivo mais próximo:</p>
@@ -176,7 +176,7 @@
       </tbody>
     </table>
   </div>
-  <p><code>risk_index = 0,32·inflação − 0,22·crescimento + 0,18·(fiscal/3) + 0,16·global_fci + 0,12·div_Focus + 0,10·infl_EUA + 0,08·ouro − 0,12·dem_global − 0,08·agro + 0,10·stress_curva_TD</code>. Quanto maior o índice, mais inclinado para o cenário adverso; quanto mais negativo, mais construtivo (termos de troca favoráveis e alívio na curva soberana reduzem o risco agregado brasileiro). Quando não há histórico do Tesouro Direto em uma execução, o termo entra neutro (0).</p>
+  <p><code>risk_index = 0,32·inflação − 0,22·crescimento + 0,18·(fiscal/3) + 0,16·global_fci + 0,12·div_Focus + 0,10·infl_EUA + 0,08·ouro − 0,12·dem_global − 0,08·agro + 0,10·stress_curva_TD + 0,14·excesso_recessão_EUA − 0,06·cresc_EUA</code>. Quanto maior o índice, mais inclinado para o cenário adverso; quanto mais negativo, mais construtivo (termos de troca favoráveis, menor risco de recessão nos EUA e alívio na curva soberana reduzem o risco agregado brasileiro). Quando não há histórico do Tesouro Direto ou de recessão EUA em uma execução, o respectivo termo entra neutro (0).</p>
 
   <h3>2. Probabilidades calibradas (soma exata = 100%)</h3>
   <p>• <strong>Pessimista:</strong> <code>clip(0,24 + 0,10 × risk_index; 0,12; 0,48)</code> (entre 12% e 48%).</p>
@@ -359,7 +359,7 @@
   </div>
   <p>• <strong>Minnesota Prior (Bañbura, Giannone &amp; Reichlin, 2010):</strong> encolhe os coeficientes das defasagens em direção a zero (equivalente a passeio aleatório em nível), penalizando mais fortemente defasagens longas (decaimento <code>1/lag</code>) e variáveis com menor histórico.</p>
   <p>• <strong>Calibração fora da amostra (<code>λ</code>):</strong> o hiperparâmetro de <em>tightness</em> é selecionado na grade <code>[0,05; 0,1; 0,2; 0,5; 1,0]</code> via CV expansiva purgada em horizonte de 3 meses.</p>
-  <p>• <strong>Bandas de 80% e 95% via simulação posterior:</strong> 300 sorteios determinísticos da distribuição Normal–Inverse-Wishart propagam tanto a incerteza dos parâmetros quanto a covariância dos choques <code>Σ</code> mês a mês, gerando a mediana, as bandas P10–P90 (80%) / P2,5–P97,5 (95%) e as trajetórias intermediárias (21, 63, 126, 189 e 252 DU) do <em>Fan Chart</em>.</p>
+  <p>• <strong>Bandas de 80% e 95% e cenários conjuntos via simulação posterior:</strong> 300 sorteios determinísticos da distribuição Normal–Inverse-Wishart propagam tanto a incerteza dos parâmetros quanto a covariância dos choques <code>Σ</code> mês a mês, gerando a mediana, as bandas P10–P90 (80%) / P2,5–P97,5 (95%), as trajetórias intermediárias (21, 63, 126, 189 e 252 DU) do <em>Fan Chart</em> e os vetores de cauda <strong>conjuntamente coerentes</strong> (mediana dos 15% piores e 15% melhores sorteios multivariados em 252 DU) usados pelo otimizador de portfólio.</p>
   <p>• <strong>Por que o BVAR permanece com 6 variáveis core:</strong> em sistemas autorregressivos vetoriais, adicionar 5 novos blocos multiplicaria os parâmetros por <code>N² × L</code> (~3× mais coeficientes para a mesma amostra de ~100–130 meses), degradando a estabilidade econométrica. Os sinais externos entram, portanto, via <em>Cenários Calibrados</em> e <em>ML Ridge</em> (onde a regularização L2 controla a variância).</p>
   <p><strong>Convenção fixa de cores em todos os gráficos:</strong>
     <span class="swatch swatch-realized"></span> Realizado ·
@@ -375,11 +375,11 @@
   <p>A aba <strong>Portfólio</strong> (<code>portfolio.py</code>) traduz os cenários macroeconômicos de <strong>252 DU</strong> — os 3 cenários do modelo por <strong>Regra</strong> (Pessimista, Base e Otimista), o <strong>ML (Ridge + IC Conformal)</strong> e o <strong>BVAR (Minnesota Prior)</strong> — em projeções de retorno total para os <strong>22 ativos selecionados</strong> e calcula duas carteiras ótimas complementares, além do <em>Consenso (50/50)</em> e da carteira de <em>Equilíbrio de Mercado</em>. Os ativos antigos (<code>NTFB11</code>, <code>NTNF11</code>, <code>SELIC</code> e <code>Dólar/USD</code>) foram removidos da carteira, preservando <strong>CDI/SELIC</strong> exclusivamente como taxa livre de risco e benchmark do backtest.</p>
 
   <h3>1. Mapeamento dos 22 ativos, proxies e precificação (252 DU)</h3>
-  <p>Partindo do estado atual de mercado (<code>Selic<sub>0</sub></code>, <code>IPCA<sub>0</sub></code>, <code>PTAX<sub>0</sub></code>, <code>BVSP<sub>0</sub></code>, <code>DBGG<sub>0</sub></code>, <code>Fed Funds</code> e taxas do Tesouro Direto quando disponíveis), cada cenário projeta choques na curva nominal/real com prêmio fiscal (<code>ΔDBGG</code> em <code>[−5; +6]</code> p.p./PIB) e proxies causais de spread de crédito e aversão a risco global:</p>
-  <p>• <strong>Choque nominal intermediário (<code>Δy<sub>pre</sub></code>):</strong> <code>0,50·ΔSelic + 0,20·ΔIPCA + 0,06 p.p. × ΔDBGG</code>.</p>
-  <p>• <strong>Choques na curva real (<code>Δy<sub>real</sub></code>):</strong> <code>k<sub>1</sub>·(ΔSelic − 0,50·ΔIPCA) + k<sub>2</sub>·ΔDBGG</code>, com <code>(k<sub>1</sub>, k<sub>2</sub>) = (0,30; 0,05 p.p.)</code> curto, <code>(0,40; 0,08 p.p.)</code> intermediário e <code>(0,45; 0,10 p.p.)</code> longo.</p>
-  <p>• <strong>Fórmula de renda fixa (carrego + marcação a mercado):</strong> <code>(1 + inflação) × (1 + taxa<sub>0</sub>) × (1 − D·Δy + 0,5·C·Δy²) − 1 − taxa_adm</code>, com fator de marcação limitado em <code>[0,45; 1,85]</code>.</p>
-  <p>• <strong>Ativos em BRL com exposição externa (USDB11, WRLD11, IVVB11, NASD11, GOLD11, CMDB11, AGRI11 e HASH11):</strong> retornos compostos como <code>(1 + variação PTAX) × (1 + retorno em USD) − 1 − taxa_adm</code>.</p>
+  <p>Partindo do estado atual de mercado (<code>Selic<sub>0</sub></code>, <code>IPCA<sub>0</sub></code>, <code>PTAX<sub>0</sub></code>, <code>BVSP<sub>0</sub></code>, <code>DBGG<sub>0</sub></code>, <code>IBC-Br<sub>0</sub></code>, juro curto EUA via média <code>Fed Funds + Treasury 2Y</code>, vértices de maturidade constante do Tesouro Direto <code>Pre 2a/5a</code> e <code>IPCA+ 2a/5a/10a</code>, inflação implícita <code>Breakeven 2a</code> e scores externos + risco de recessão nos EUA), cada cenário projeta choques de <strong>surpresa</strong> frente ao que a curva já precifica hoje (evitando dupla contagem de cortes/altas já embutidos no preço):</p>
+  <p>• <strong>Choque nominal intermediário (<code>Δy<sub>pre</sub></code>):</strong> <code>0,50·ΔSelic<sub>surp</sub> + 0,22·ΔIPCA<sub>surp</sub> + 0,06 p.p. × ΔDBGG</code>.</p>
+  <p>• <strong>Choques na curva real (<code>Δy<sub>real</sub></code>):</strong> <code>k<sub>1</sub>·(ΔSelic<sub>surp</sub> − 0,50·ΔIPCA<sub>surp</sub>) + k<sub>2</sub>·ΔDBGG</code>, com <code>(k<sub>1</sub>, k<sub>2</sub>) = (0,32; 0,05 p.p.)</code> curto (2a), <code>(0,42; 0,08 p.p.)</code> intermediário (5a) e <code>(0,48; 0,10 p.p.)</code> longo (10a).</p>
+  <p>• <strong>Fórmula de renda fixa (carrego + marcação a mercado):</strong> <code>(1 + inflação) × (1 + taxa<sub>0</sub>) × (1 − D·Δy + 0,5·C·Δy²) − 1 − taxa_adm</code>, com fator de marcação limitado em <code>[0,45; 1,85]</code>. O spread de crédito doméstico (<code>Δcrédito</code>) combina fiscal (<code>ΔDBGG</code>), juros (<code>ΔSelic</code>), bolsa (<code>r<sub>bvsp</sub></code>) e atividade real (hiato do <code>IBC-Br</code>).</p>
+  <p>• <strong>Ativos em BRL com exposição externa (USDB11, WRLD11, IVVB11, NASD11, GOLD11, CMDB11, AGRI11 e HASH11):</strong> os retornos em <strong>USD</strong> são guiados exclusivamente por fatores externos (<code>us_growth_score</code>, <code>us_inflation_score</code>, <code>global_demand_score</code>, <code>gold_demand_score</code>, <code>agri_demand_score</code>, <code>global_fci</code>, probabilidade de recessão nos EUA e choque externo do cenário), desacoplados de choques puramente domésticos do Brasil — que entram apenas na conversão para BRL via <code>(1 + variação PTAX) × (1 + retorno em USD) − 1 − taxa_adm</code>.</p>
   <div class="table-wrap">
     <table class="data-table">
       <thead>
@@ -395,34 +395,34 @@
       <tbody>
         <tr><td><strong>LFTB11</strong></td><td>Pós-fixado</td><td class="num">0,85a / 20</td><td class="num">0,19%</td><td class="num">8%</td><td>~90% Selic média + ~10% NTN-B longa; <code>LFTB11.SA</code></td></tr>
         <tr><td><strong>LFIN11</strong></td><td>Pós-fixado</td><td class="num">0,15a / 0,5</td><td class="num">0,20%</td><td class="num">7%</td><td>Carrego CDI + spread LF; <code>LFIN11.SA</code> (fallback Selic)</td></tr>
-        <tr><td><strong>DEBB11</strong></td><td>Pós-fixado</td><td class="num">0,35a / 2,0</td><td class="num">0,60%</td><td class="num">5%</td><td>Carrego CDI + spread debêntures; <code>DEBB11.SA</code> (fallback LFTB11/Selic)</td></tr>
-        <tr><td><strong>KNCR11</strong></td><td>Crédito / FII</td><td class="num">0,40a / 2,5</td><td class="num">1,00%</td><td class="num">3%</td><td>CRI CDI+ com sensibilidade a crédito; <code>KNCR11.SA</code></td></tr>
-        <tr><td><strong>KDIF11</strong></td><td>Crédito / FII</td><td class="num">4,50a / 26</td><td class="num">1,00%</td><td class="num">3%</td><td>IPCA+ infra + spread de crédito; <code>KDIF11.SA</code> (fallback B5P211/IMA-B)</td></tr>
-        <tr><td><strong>JURO11</strong></td><td>Crédito / FII</td><td class="num">4,20a / 24</td><td class="num">1,00%</td><td class="num">3%</td><td>IPCA+ infra + spread de crédito; <code>JURO11.SA</code> (fallback B5P211/IMA-B)</td></tr>
-        <tr><td><strong>IRFM11</strong></td><td>Prefixado</td><td class="num">2,80a / 12</td><td class="num">0,20%</td><td class="num">6%</td><td>Curva Prefixada intermediária; <code>IRFM11.SA</code></td></tr>
-        <tr><td><strong>B5P211</strong></td><td>Inflação Curta</td><td class="num">2,20a / 7</td><td class="num">0,20%</td><td class="num">9%</td><td>Carrego real curto + IPCA + MtM; <code>B5P211.SA</code></td></tr>
-        <tr><td><strong>IMAB11</strong></td><td>Inflação Longa</td><td class="num">6,50a / 60</td><td class="num">0,25%</td><td class="num">8%</td><td>Carrego real intermediário + IPCA + MtM; <code>IMAB11.SA</code></td></tr>
-        <tr><td><strong>IB5M11</strong></td><td>Inflação Longa</td><td class="num">9,20a / 115</td><td class="num">0,25%</td><td class="num">4%</td><td>Carrego real longo + IPCA + MtM; <code>IB5M11.SA</code> (fallback IMAB11×1,42)</td></tr>
+        <tr><td><strong>DEBB11</strong></td><td>Pós-fixado</td><td class="num">0,35a / 2,0</td><td class="num">0,60%</td><td class="num">5%</td><td>Carrego CDI + spread debêntures (com IBC-Br); <code>DEBB11.SA</code></td></tr>
+        <tr><td><strong>KNCR11</strong></td><td>Crédito / FII</td><td class="num">0,40a / 2,5</td><td class="num">1,00%</td><td class="num">3%</td><td>CRI CDI+ com sensibilidade a crédito/IBC-Br; <code>KNCR11.SA</code></td></tr>
+        <tr><td><strong>KDIF11</strong></td><td>Crédito / FII</td><td class="num">4,50a / 26</td><td class="num">1,00%</td><td class="num">3%</td><td>IPCA+ 5a infra + spread de crédito; <code>KDIF11.SA</code> (fallback B5P211/IMA-B)</td></tr>
+        <tr><td><strong>JURO11</strong></td><td>Crédito / FII</td><td class="num">4,20a / 24</td><td class="num">1,00%</td><td class="num">3%</td><td>IPCA+ 5a infra + spread de crédito; <code>JURO11.SA</code> (fallback B5P211/IMA-B)</td></tr>
+        <tr><td><strong>IRFM11</strong></td><td>Prefixado</td><td class="num">2,80a / 12</td><td class="num">0,20%</td><td class="num">6%</td><td>Vértice Prefixado ~3a (67% 2a + 33% 5a) + surpresa; <code>IRFM11.SA</code></td></tr>
+        <tr><td><strong>B5P211</strong></td><td>Inflação Curta</td><td class="num">2,20a / 7</td><td class="num">0,20%</td><td class="num">9%</td><td>Vértice IPCA+ 2a + IPCA + MtM; <code>B5P211.SA</code></td></tr>
+        <tr><td><strong>IMAB11</strong></td><td>Inflação Longa</td><td class="num">6,50a / 60</td><td class="num">0,25%</td><td class="num">8%</td><td>Vértice IPCA+ 5a + IPCA + MtM; <code>IMAB11.SA</code></td></tr>
+        <tr><td><strong>IB5M11</strong></td><td>Inflação Longa</td><td class="num">9,20a / 115</td><td class="num">0,25%</td><td class="num">4%</td><td>Vértice IPCA+ 10a + IPCA + MtM; <code>IB5M11.SA</code> (fallback IMAB11×1,42)</td></tr>
         <tr><td><strong>BOVA11</strong></td><td>RV Brasil</td><td class="num">—</td><td class="num">0,10%</td><td class="num">5%</td><td>Réplica direta do Ibovespa; <code>BOVA11.SA</code> (fallback <code>^BVSP</code>)</td></tr>
-        <tr><td><strong>SMAL11</strong></td><td>RV Brasil</td><td class="num">—</td><td class="num">0,50%</td><td class="num">2%</td><td>1,18×Ibovespa − 1,2%×ΔSelic; <code>SMAL11.SA</code> (fallback BOVA11×1,15)</td></tr>
-        <tr><td><strong>DIVO11</strong></td><td>RV Brasil</td><td class="num">—</td><td class="num">0,50%</td><td class="num">4%</td><td>0,88×Ibovespa + prêmio dividendos; <code>DIVO11.SA</code> (fallback BOVA11×0,90)</td></tr>
-        <tr><td><strong>NDIV11</strong></td><td>RV Brasil</td><td class="num">—</td><td class="num">0,50%</td><td class="num">3%</td><td>0,86×Ibovespa + prêmio dividendos; <code>NDIV11.SA</code> (fallback DIVO11/BR)</td></tr>
-        <tr><td><strong>USDB11</strong></td><td>Câmbio</td><td class="num">—</td><td class="num">0,20%</td><td class="num">4%</td><td>PTAX + juro curto EUA (Fed Funds); <code>USDB11.SA</code> (fallback USDBRL=X)</td></tr>
-        <tr><td><strong>WRLD11</strong></td><td>RV Global</td><td class="num">—</td><td class="num">0,38%</td><td class="num">6%</td><td>Ações globais em BRL; <code>WRLD11.SA</code> (fallback IVVB11×0,92 / S&amp;P+EZU)</td></tr>
-        <tr><td><strong>IVVB11</strong></td><td>RV Global</td><td class="num">—</td><td class="num">0,23%</td><td class="num">6%</td><td>S&amp;P 500 em BRL; <code>IVVB11.SA</code> (fallback ^GSPC em BRL)</td></tr>
-        <tr><td><strong>NASD11</strong></td><td>RV Global</td><td class="num">—</td><td class="num">0,30%</td><td class="num">3%</td><td>Nasdaq-100 em BRL (maior beta global); <code>NASD11.SA</code> (fallback IVVB11×1,25)</td></tr>
-        <tr><td><strong>GOLD11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">0,30%</td><td class="num">4%</td><td>Ouro em BRL (hedge de estresse/inflação); <code>GOLD11.SA</code> (fallback GLD/GC=F)</td></tr>
-        <tr><td><strong>CMDB11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">0,40%</td><td class="num">3%</td><td>Commodities globais em BRL; <code>CMDB11.SA</code> (fallback DBC em BRL)</td></tr>
-        <tr><td><strong>AGRI11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">0,50%</td><td class="num">2%</td><td>Agronegócio/IAGRO em BRL; <code>AGRI11.SA</code> (fallback DBA em BRL)</td></tr>
-        <tr><td><strong>HASH11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">1,30%</td><td class="num">2%</td><td>Cesta cripto global em BRL (alta volatilidade); <code>HASH11.SA</code></td></tr>
+        <tr><td><strong>SMAL11</strong></td><td>RV Brasil</td><td class="num">—</td><td class="num">0,50%</td><td class="num">2%</td><td>1,18×Ibovespa − 1,80×Δy<sub>real,5a</sub> + 0,65×hiato IBC-Br; <code>SMAL11.SA</code></td></tr>
+        <tr><td><strong>DIVO11</strong></td><td>RV Brasil</td><td class="num">—</td><td class="num">0,50%</td><td class="num">4%</td><td>0,88×Ibovespa + prêmio dividendos + 0,20×hiato IBC-Br; <code>DIVO11.SA</code></td></tr>
+        <tr><td><strong>NDIV11</strong></td><td>RV Brasil</td><td class="num">—</td><td class="num">0,50%</td><td class="num">3%</td><td>0,86×Ibovespa + prêmio dividendos + 0,20×hiato IBC-Br; <code>NDIV11.SA</code></td></tr>
+        <tr><td><strong>USDB11</strong></td><td>Câmbio</td><td class="num">—</td><td class="num">0,20%</td><td class="num">4%</td><td>PTAX + juro curto EUA (Fed Funds / Treasury 2Y); <code>USDB11.SA</code></td></tr>
+        <tr><td><strong>WRLD11</strong></td><td>RV Global</td><td class="num">—</td><td class="num">0,38%</td><td class="num">6%</td><td>Ações globais em USD (EUA/demanda global) → BRL; fallback <code>VT</code> em BRL</td></tr>
+        <tr><td><strong>IVVB11</strong></td><td>RV Global</td><td class="num">—</td><td class="num">0,23%</td><td class="num">6%</td><td>S&amp;P 500 em USD (cresc./inflação EUA/risco ext.) → BRL; fallback <code>^GSPC</code></td></tr>
+        <tr><td><strong>NASD11</strong></td><td>RV Global</td><td class="num">—</td><td class="num">0,30%</td><td class="num">3%</td><td>Nasdaq-100 em USD (beta tech EUA/risco ext.) → BRL; fallback <code>QQQ</code> em BRL</td></tr>
+        <tr><td><strong>GOLD11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">0,30%</td><td class="num">4%</td><td>Ouro em USD (demanda ouro + inflação EUA + risk-off) → BRL; fallback <code>GLD/GC=F</code></td></tr>
+        <tr><td><strong>CMDB11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">0,40%</td><td class="num">3%</td><td>Commodities em USD (demanda global + inflação EUA) → BRL; fallback <code>DBC</code></td></tr>
+        <tr><td><strong>AGRI11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">0,50%</td><td class="num">2%</td><td>Agro em USD (demanda agrária + inflação EUA) → BRL; fallback <code>DBA</code></td></tr>
+        <tr><td><strong>HASH11</strong></td><td>Alternativos</td><td class="num">—</td><td class="num">1,30%</td><td class="num">2%</td><td>Cripto em USD (liquidez FCI + risco global) → BRL; fallback <code>BTC-USD</code> em BRL</td></tr>
       </tbody>
     </table>
   </div>
 
   <h3>2. Construção e ponderação dos cenários (até 9 cenários)</h3>
-  <p>Além dos 3 cenários do modelo por <strong>Regra</strong> (com suas probabilidades calibradas <code>p<sub>pess</sub></code>, <code>p<sub>base</sub></code> e <code>p<sub>opt</sub></code>), as bandas de 80% de <strong>ML (Ridge)</strong> e <strong>BVAR</strong> criam cenários coerentes de risco: <em>Estresse</em> (<code>upper_80</code> para IPCA, Selic, PTAX e DBGG; <code>lower_80</code> para IBC-Br e Ibovespa) e <em>Favorável</em> (inverso).</p>
+  <p>Além dos 3 cenários do modelo por <strong>Regra</strong> (com suas probabilidades calibradas <code>p<sub>pess</sub></code>, <code>p<sub>base</sub></code> e <code>p<sub>opt</sub></code>), o <strong>ML (Ridge)</strong> usa suas bandas conformais de 80% e o <strong>BVAR</strong> usa preferencialmente as caudas <strong>conjuntas da distribuição posterior</strong> (mediana dos 15% piores e 15% melhores sorteios multivariados em 252 DU, com fallback para IC 80% marginal em execuções antigas).</p>
   <p>• <strong>Combinado (padrão):</strong> Regra = <strong>50%</strong> (<code>0,50·p<sub>pess</sub></code>, <code>0,50·p<sub>base</sub></code>, <code>0,50·p<sub>opt</sub></code>); ML Ridge = <strong>25%</strong> (5% Estresse, 15% Central, 5% Favorável); BVAR = <strong>25%</strong> (5% Estresse, 15% Central, 5% Favorável).</p>
-  <p>• <strong>Apenas Regra:</strong> 100% distribuído em <code>p<sub>pess</sub></code>, <code>p<sub>base</sub></code> e <code>p<sub>opt</sub></code>.</p>
+  <p>• <strong>Apenas Regra (ou cenário isolado):</strong> 100% distribuído em <code>p<sub>pess</sub></code>, <code>p<sub>base</sub></code> e <code>p<sub>opt</sub></code>, ou 100% em um único cenário (<em>Pessimista</em>, <em>Base</em> ou <em>Otimista</em>).</p>
   <p>• <strong>Apenas ML + BVAR:</strong> 50% ML (10% / 30% / 10%) + 50% BVAR (10% / 30% / 10%).</p>
 
   <h3>3. Matriz de covariância anualizada (Σ) e volatilidade</h3>

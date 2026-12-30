@@ -21,12 +21,14 @@ from br_macro_monitor.config import (
 )
 from br_macro_monitor.db import query_df, utc_now_iso
 from br_macro_monitor.features import build_macro_panels, classify_regime
+from br_macro_monitor.global_outlook import compute_us_recession_model
 from br_macro_monitor.ml_forecast import generate_ml_forecasts
 
 FOCUS_MAP: dict[str, tuple[str, str]] = {
     "ipca_12m": ("ExpectativasMercadoAnuais", "IPCA"),
     "selic_meta": ("ExpectativasMercadoAnuais", "Selic"),
     "ptax_venda": ("ExpectativasMercadoAnuais", "Câmbio"),
+    "dbgg_pib": ("ExpectativasMercadoAnuais", "Dívida bruta do governo geral"),
 }
 
 # Se True, valores mais altos correspondem ao cenário pessimista (ex.: inflação, juros, câmbio, dívida).
@@ -56,30 +58,124 @@ def add_business_days(start: date, n_du: int) -> date:
     return cur.date()
 
 
+def _focus_selic_meeting_for_date(
+    conn: sqlite3.Connection,
+    target_date: date,
+    as_of_date: date,
+) -> tuple[float | None, float | None]:
+    """Extrai expectativa Focus da reunião do Copom mais próxima de target_date (estritamente <= as_of_date)."""
+    # Calendário regular do Copom: 8 reuniões/ano (R1≈Jan/Fev, R2≈Mar, R3≈Mai, R4≈Jun, R5≈Jul/Ago, R6≈Set, R7≈Nov, R8≈Dez)
+    meeting_num = min(8, max(1, int(round((target_date.month - 0.5) * 8.0 / 12.0)) + 1))
+    candidates = [f"R{meeting_num}/{target_date.year}"]
+    if meeting_num > 1:
+        candidates.append(f"R{meeting_num - 1}/{target_date.year}")
+    if meeting_num < 8:
+        candidates.append(f"R{meeting_num + 1}/{target_date.year}")
+    for ref_p in candidates:
+        row = conn.execute(
+            """
+            SELECT median, std
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativasMercadoSelic'
+              AND ref_period = ? AND ref_base = 0 AND survey_date <= ?
+            ORDER BY survey_date DESC
+            LIMIT 1
+            """,
+            (ref_p, as_of_date.isoformat()),
+        ).fetchone()
+        if row and row[0] is not None:
+            return float(row[0]), (float(row[1]) if row[1] is not None else None)
+    return None, None
+
+
+def _focus_pib_growth_for_asof(
+    conn: sqlite3.Connection,
+    target_date: date,
+    as_of_date: date,
+) -> float | None:
+    """Retorna mediana Focus de PIB Total (% a.a.) disponível estritamente até as_of_date."""
+    for yr in (str(target_date.year), str(as_of_date.year)):
+        row = conn.execute(
+            """
+            SELECT median
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativasMercadoAnuais' AND indicator = 'PIB Total'
+              AND ref_period = ? AND ref_base = 0 AND survey_date <= ?
+            ORDER BY survey_date DESC
+            LIMIT 1
+            """,
+            (yr, as_of_date.isoformat()),
+        ).fetchone()
+        if row and row[0] is not None:
+            return float(row[0])
+    return None
+
+
 def _focus_ref_for_asof(
     conn: sqlite3.Connection,
     target_var: str,
     target_date: date,
     as_of_date: date,
+    *,
+    horizon_du: int = 252,
 ) -> tuple[float | None, float | None, float | None]:
-    """Retorna (mediana, desvio-padrão, mediana_top5) disponíveis estritamente até as_of_date."""
+    """Retorna (mediana, desvio-padrão, mediana_top5) disponíveis estritamente até as_of_date.
+
+    Prioriza endpoints mais aderentes ao horizonte:
+    - IPCA (252 DU): ExpectativasMercadoInflacao12Meses (suavizada) -> fallback anual
+    - Selic: ExpectativasMercadoSelic (reunião Copom) -> fallback anual
+    - Câmbio (63 DU): ExpectativaMercadoMensais (MM/YYYY) -> fallback anual
+    - DBGG/PIB: ExpectativasMercadoAnuais (Dívida bruta do governo geral)
+    """
     if target_var not in FOCUS_MAP:
         return None, None, None
     ep, ind = FOCUS_MAP[target_var]
     yr = str(target_date.year)
-    row = conn.execute(
-        """
-        SELECT median, std
-        FROM raw_focus
-        WHERE endpoint = ? AND indicator = ? AND ref_period = ?
-          AND ref_base = 0 AND survey_date <= ?
-        ORDER BY survey_date DESC
-        LIMIT 1
-        """,
-        (ep, ind, yr, as_of_date.isoformat()),
-    ).fetchone()
-    if row is None:
-        # Fallback para ano corrente do snapshot
+    as_of_iso = as_of_date.isoformat()
+
+    med: float | None = None
+    std: float | None = None
+
+    # 1) Endpoints especializados por horizonte
+    if target_var == "ipca_12m" and horizon_du >= 180:
+        row_12m = conn.execute(
+            """
+            SELECT median, std
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativasMercadoInflacao12Meses'
+              AND indicator = 'IPCA' AND ref_base = 0 AND survey_date <= ?
+            ORDER BY survey_date DESC, CASE WHEN smoothed = 'S' THEN 1 ELSE 0 END DESC
+            LIMIT 1
+            """,
+            (as_of_iso,),
+        ).fetchone()
+        if row_12m and row_12m[0] is not None:
+            med = float(row_12m[0])
+            std = float(row_12m[1]) if row_12m[1] is not None else None
+
+    elif target_var == "selic_meta":
+        med, std = _focus_selic_meeting_for_date(conn, target_date, as_of_date)
+
+    elif target_var == "ptax_venda" and horizon_du <= 126:
+        mm_yyyy = f"{target_date.month:02d}/{target_date.year}"
+        row_m = conn.execute(
+            """
+            SELECT median, std
+            FROM raw_focus
+            WHERE endpoint = 'ExpectativaMercadoMensais'
+              AND indicator = 'Câmbio' AND ref_period = ?
+              AND ref_base = 0 AND survey_date <= ?
+            ORDER BY survey_date DESC
+            LIMIT 1
+            """,
+            (mm_yyyy, as_of_iso),
+        ).fetchone()
+        if row_m and row_m[0] is not None:
+            med = float(row_m[0])
+            std = float(row_m[1]) if row_m[1] is not None else None
+
+    # 2) Fallback / complemento em ExpectativasMercadoAnuais
+    if med is None:
         row = conn.execute(
             """
             SELECT median, std
@@ -89,10 +185,22 @@ def _focus_ref_for_asof(
             ORDER BY survey_date DESC
             LIMIT 1
             """,
-            (ep, ind, str(as_of_date.year), as_of_date.isoformat()),
+            (ep, ind, yr, as_of_iso),
         ).fetchone()
-    med = float(row[0]) if row and row[0] is not None else None
-    std = float(row[1]) if row and row[1] is not None else None
+        if row is None:
+            row = conn.execute(
+                """
+                SELECT median, std
+                FROM raw_focus
+                WHERE endpoint = ? AND indicator = ? AND ref_period = ?
+                  AND ref_base = 0 AND survey_date <= ?
+                ORDER BY survey_date DESC
+                LIMIT 1
+                """,
+                (ep, ind, str(as_of_date.year), as_of_iso),
+            ).fetchone()
+        med = float(row[0]) if row and row[0] is not None else None
+        std = float(row[1]) if row and row[1] is not None else None
 
     top5_val: float | None = None
     if ind in ("IPCA", "Selic"):
@@ -105,7 +213,7 @@ def _focus_ref_for_asof(
             ORDER BY survey_date DESC
             LIMIT 1
             """,
-            (ind, yr, as_of_date.isoformat()),
+            (ind, yr, as_of_iso),
         ).fetchone()
         if t5 and t5[0] is not None:
             top5_val = float(t5[0])
@@ -131,23 +239,32 @@ def _calibrate_probabilities(
     global_fci: float,
     focus_div_ipca: float,
     us_inflation_score: float = 0.0,
+    us_growth_score: float = 0.0,
     global_demand_score: float = 0.0,
     gold_demand_score: float = 0.0,
     agri_demand_score: float = 0.0,
     curve_stress_score: float = 0.0,
+    us_recession_prob: float | None = None,
 ) -> dict[str, float]:
     """Calibra probabilidades transparentes que somam exatamente 100%."""
+    rec_signal = (
+        float(np.clip((us_recession_prob - 0.25) * 4.0, -1.0, 2.0))
+        if us_recession_prob is not None
+        else 0.0
+    )
     risk_index = (
-        0.32 * np.clip(inflation_score, -2.0, 2.0)
-        - 0.22 * np.clip(growth_score, -2.0, 2.0)
+        0.30 * np.clip(inflation_score, -2.0, 2.0)
+        - 0.20 * np.clip(growth_score, -2.0, 2.0)
         + 0.18 * np.clip(fiscal_pressure / 3.0, -1.5, 2.0)
-        + 0.16 * np.clip(global_fci, -2.0, 2.0)
+        + 0.15 * np.clip(global_fci, -2.0, 2.0)
         + 0.12 * np.clip(focus_div_ipca, -1.0, 1.0)
-        + 0.10 * np.clip(us_inflation_score, -2.0, 2.0)
-        + 0.08 * np.clip(gold_demand_score, -2.0, 2.0)
-        - 0.12 * np.clip(global_demand_score, -2.0, 2.0)
-        - 0.08 * np.clip(agri_demand_score, -2.0, 2.0)
+        + 0.09 * np.clip(us_inflation_score, -2.0, 2.0)
+        - 0.06 * np.clip(us_growth_score, -2.0, 2.0)
+        + 0.07 * np.clip(gold_demand_score, -2.0, 2.0)
+        - 0.11 * np.clip(global_demand_score, -2.0, 2.0)
+        - 0.07 * np.clip(agri_demand_score, -2.0, 2.0)
         + 0.10 * np.clip(curve_stress_score, -2.0, 2.0)
+        + 0.14 * rec_signal
     )
     # Base ancorada em 55%; inclinação para pessimista ou otimista conforme índice de risco
     p_pess = float(np.clip(0.24 + 0.10 * risk_index, 0.12, 0.48))
@@ -328,12 +445,50 @@ def generate_outlook(
     gold_demand_score = _m_val("gold_demand_score")
     agri_demand_score = _m_val("agri_demand_score")
 
-    # Sinais opcionais da curva do Tesouro Direto (None = sem ajuste artificial se série faltar)
+    # Sinais opcionais da curva do Tesouro Direto e indicadores extras já coletados
     td_curve_stress_opt = _m_opt("tesouro_curve_stress_score")
     td_curve_stress = td_curve_stress_opt if td_curve_stress_opt is not None else 0.0
     td_be_focus_gap = _m_opt("tesouro_be_focus_gap")
     td_pre_selic_spread = _m_opt("tesouro_pre_selic_spread")
     td_ipca_long_d3m = _m_opt("tesouro_ipca_long_delta_3m")
+    td_br_us_spread = _m_opt("tesouro_br_us_spread_5y")
+    real_rate_ex_ante = _m_opt("real_rate_ex_ante")
+    igpm_m = _m_opt("igpm_mensal")
+    ipca_15_m = _m_opt("ipca_15")
+    ipca_serv_sub = _m_opt("ipca_servicos_sub")
+    ic_br_yoy = _m_opt("ic_br_yoy")
+    nfsp_primario = _m_opt("nfsp_primario_pib")
+    focus_primario = _m_opt("focus_primario_y0")
+
+    # Sinais causais extras derivados do histórico até as_of_date
+    def _last_z(col: str, window: int = 36) -> float:
+        if col not in monthly_df.columns:
+            return 0.0
+        s = pd.to_numeric(monthly_df[col], errors="coerce").dropna().tail(window)
+        if len(s) < 6 or float(s.std()) <= 1e-6:
+            return 0.0
+        return float(np.clip((float(s.iloc[-1]) - float(s.mean())) / float(s.std()), -2.5, 2.5))
+
+    balanca_z = _last_z("balanca_12m", window=36)
+    dtwex_yoy = 0.0
+    if "dtwexbgs" in monthly_df.columns:
+        sdxy = pd.to_numeric(monthly_df["dtwexbgs"], errors="coerce").dropna()
+        if len(sdxy) >= 13 and float(sdxy.iloc[-13]) > 0:
+            dtwex_yoy = float(np.clip((float(sdxy.iloc[-1]) / float(sdxy.iloc[-13]) - 1.0) * 100.0, -20.0, 20.0))
+    brent_yoy = 0.0
+    if "brent_spot" in monthly_df.columns:
+        sb = pd.to_numeric(monthly_df["brent_spot"], errors="coerce").dropna()
+        if len(sb) >= 13 and float(sb.iloc[-13]) > 0:
+            brent_yoy = float(np.clip((float(sb.iloc[-1]) / float(sb.iloc[-13]) - 1.0) * 100.0, -45.0, 60.0))
+
+    # Probabilidade causal de recessão nos EUA (12m) com dados estritamente <= as_of_date
+    us_rec_info = compute_us_recession_model(monthly_df)
+    us_rec_prob: float | None = (
+        float(us_rec_info["prob_pct"]) / 100.0
+        if us_rec_info.get("available") and us_rec_info.get("prob_pct") is not None
+        else None
+    )
+    us_rec_excess = float(np.clip((us_rec_prob - 0.25) * 3.0, -0.75, 1.8)) if us_rec_prob is not None else 0.0
 
     regime_label, regime_summary = classify_regime(
         growth_score,
@@ -343,6 +498,8 @@ def generate_outlook(
         curve_stress_score=td_curve_stress_opt,
     )
     ext_notes: list[str] = []
+    if us_rec_prob is not None and us_rec_prob >= 0.35:
+        ext_notes.append(f"risco elevado de recessão EUA ({us_rec_prob * 100:.0f}%)")
     if us_inflation_score >= 0.6:
         ext_notes.append("inflação EUA pressionada")
     elif us_inflation_score <= -0.6:
@@ -385,91 +542,264 @@ def generate_outlook(
         global_fci,
         focus_div_ipca,
         us_inflation_score=us_inflation_score,
+        us_growth_score=us_growth_score,
         global_demand_score=global_demand_score,
         gold_demand_score=gold_demand_score,
         agri_demand_score=agri_demand_score,
         curve_stress_score=td_curve_stress,
+        us_recession_prob=us_rec_prob,
     )
     horizons = (settings.horizon_du_short, settings.horizon_du_macro)
+
+    # Pré-carrega históricos e níveis correntes de todas as variáveis disponíveis
+    hist_map: dict[str, pd.Series[Any]] = {}
+    cur_map: dict[str, float] = {}
+    for var in TARGET_VARIABLES:
+        hist = _extract_variable_history(monthly_df, daily_df, var)
+        if not hist.empty:
+            hist_map[var] = hist
+            cur_map[var] = float(hist.iloc[-1])
 
     scenario_rows: list[tuple[Any, ...]] = []
     traj_rows: list[tuple[Any, ...]] = []
     base_252_map: dict[str, float] = {}
     asset_note = _educational_asset_reading(regime_label)
 
-    for var in TARGET_VARIABLES:
-        hist = _extract_variable_history(monthly_df, daily_df, var)
-        if hist.empty:
-            continue
-        cur = float(hist.iloc[-1])
-        higher_pess = HIGHER_IS_PESSIMISTIC.get(var, True)
-        sign_pess = 1.0 if higher_pess else -1.0
+    # Ordem causal de projeção por horizonte:
+    # 1) ptax_venda e ibcbr_sa -> 2) ipca_12m e selic_meta -> 3) dbgg_pib e bvsp
+    causal_order = ("ptax_venda", "ibcbr_sa", "ipca_12m", "selic_meta", "dbgg_pib", "bvsp")
 
-        # Tendência recente suave (arrefecida para evitar extrapolação explosiva)
-        recent_slope_1y = 0.0
-        if len(hist) >= 12:
-            if var == "ibcbr_sa":
-                yoy = (cur / float(hist.iloc[-12]) - 1.0) if float(hist.iloc[-12]) > 0 else 0.015
-                recent_slope_1y = cur * float(np.clip(yoy * 0.5, -0.04, 0.05))
-            elif var == "bvsp":
-                ext_eq = (
-                    0.03 * global_demand_score
-                    + 0.015 * agri_demand_score
-                    - 0.015 * gold_demand_score
-                    - 0.015 * float(np.clip(td_curve_stress, -2.0, 2.0))
-                )
-                recent_slope_1y = cur * float(
-                    np.clip(0.06 - 0.04 * global_fci + 0.02 * growth_score + ext_eq, -0.10, 0.18)
-                )
-            elif var == "dbgg_pib":
-                recent_slope_1y = float(np.clip(float(hist.iloc[-1] - hist.iloc[-12]) * 0.65, -2.5, 4.5))
+    for h in horizons:
+        t_dt = add_business_days(ref_date, h)
+        scale = h / 252.0
+        focus_pib_pct = _focus_pib_growth_for_asof(conn, t_dt, ref_date)
 
-        for h in horizons:
-            t_dt = add_business_days(ref_date, h)
-            scale = h / 252.0
-            f_med, f_std, f_top5 = _focus_ref_for_asof(conn, var, t_dt, ref_date)
+        # Armazena resultados do horizonte atual para feedback cruzado coerente
+        h_base: dict[str, float] = {}
+        h_pess: dict[str, float] = {}
+        h_opt: dict[str, float] = {}
+        h_vol: dict[str, float] = {}
+        h_fmed: dict[str, float | None] = {}
+        h_ftop5: dict[str, float | None] = {}
+
+        for var in causal_order:
+            if var not in hist_map:
+                continue
+            hist = hist_map[var]
+            cur = cur_map[var]
+            higher_pess = HIGHER_IS_PESSIMISTIC.get(var, True)
+            sign_pess = 1.0 if higher_pess else -1.0
+
+            f_med, f_std, f_top5 = _focus_ref_for_asof(conn, var, t_dt, ref_date, horizon_du=h)
+            h_fmed[var] = f_med
+            h_ftop5[var] = f_top5
+
+            # Incorpora sinal Top 5 suavemente (20%) quando disponível, mantendo f_med original para auditoria
+            f_anchor = (
+                (0.80 * f_med + 0.20 * f_top5)
+                if (f_med is not None and f_top5 is not None)
+                else f_med
+            )
+
             vol_h = _estimate_horizon_vol(hist, h, var)
             if f_std is not None and f_std > 0:
                 vol_h = 0.55 * vol_h + 0.45 * (f_std * np.sqrt(max(scale, 0.35)))
+            h_vol[var] = vol_h
 
-            # Projeção base transparente ancorada em Focus (quando disponível) + inércia/reversão à média
-            if f_med is not None:
-                weight_focus = 0.45 if h == 63 else 0.72
-                if var == "ipca_12m":
-                    model_anchor = 0.75 * cur + 0.25 * IPCA_TARGET_CENTER
-                elif var == "selic_meta":
-                    model_anchor = cur + 0.30 * (f_med - cur)
+            # ---- PASSO 1: Câmbio e Atividade ----
+            if var == "ptax_venda":
+                if f_anchor is not None:
+                    weight_focus = 0.48 if h == 63 else 0.70
+                    base_val = (1.0 - weight_focus) * cur + weight_focus * f_anchor
                 else:
-                    model_anchor = cur
-                base_val = (1.0 - weight_focus) * model_anchor + weight_focus * f_med
-            else:
-                base_val = cur + recent_slope_1y * scale
+                    base_val = cur
+                # Termos de troca, fluxo comercial, diferencial BR-EUA, dólar global e risco externo
+                rate_diff_sig = (
+                    float(np.clip((td_br_us_spread - 7.5) / 3.0, -1.5, 1.5))
+                    if td_br_us_spread is not None
+                    else 0.0
+                )
+                ic_sig = float(np.clip(ic_br_yoy / 20.0, -1.5, 1.5)) if ic_br_yoy is not None else 0.0
+                fx_adj = (
+                    -0.014 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5))
+                    - 0.008 * balanca_z
+                    - 0.008 * ic_sig
+                    - 0.010 * rate_diff_sig
+                    + 0.012 * float(np.clip(dtwex_yoy / 8.0, -1.5, 1.5))
+                    + 0.011 * float(np.clip(gold_demand_score, -2.0, 2.0))
+                    + 0.015 * us_rec_excess
+                    + 0.009 * float(np.clip(td_curve_stress, -2.0, 2.0))
+                )
+                base_val += cur * float(np.clip(fx_adj, -0.09, 0.12)) * scale
 
-            # Ajustes externos e da curva do Tesouro Direto (limitados e somente se a série estiver disponível)
-            if var == "ipca_12m":
-                base_val += 0.18 * float(np.clip(agri_demand_score, -2.0, 2.0)) * scale
+            elif var == "ibcbr_sa":
+                yoy_hist = (
+                    (cur / float(hist.iloc[-12]) - 1.0)
+                    if (len(hist) >= 12 and float(hist.iloc[-12]) > 0)
+                    else 0.018
+                )
+                if focus_pib_pct is not None:
+                    # Ancora crescimento anual esperado em 65% Focus PIB + 35% momentum suavizado do IBC-Br
+                    g_anchor = 0.65 * (focus_pib_pct / 100.0) + 0.35 * float(np.clip(yoy_hist * 0.65, -0.03, 0.05))
+                else:
+                    g_anchor = float(np.clip(yoy_hist * 0.55, -0.04, 0.05))
+                # Transmissão monetária (juro real acima do neutro ~5% freia atividade) + externo
+                mon_drag = (
+                    -0.004 * float(np.clip(real_rate_ex_ante - 5.0, -3.5, 5.5))
+                    if real_rate_ex_ante is not None
+                    else 0.0
+                )
+                ext_act = (
+                    0.006 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5))
+                    - 0.009 * us_rec_excess
+                )
+                td_drag = (
+                    -0.004 * float(np.clip(td_ipca_long_d3m, -2.5, 2.5))
+                    if td_ipca_long_d3m is not None
+                    else 0.0
+                )
+                g_eff = float(np.clip(g_anchor + mon_drag + ext_act + td_drag, -0.05, 0.065))
+                base_val = cur * (1.0 + g_eff * scale)
+
+            # ---- PASSO 2: Inflação e Política Monetária (com feedback de PTAX e IBC-Br) ----
+            elif var == "ipca_12m":
+                if f_anchor is not None:
+                    weight_focus = 0.45 if h == 63 else 0.72
+                    model_anchor = 0.75 * cur + 0.25 * IPCA_TARGET_CENTER
+                    base_val = (1.0 - weight_focus) * model_anchor + weight_focus * f_anchor
+                else:
+                    base_val = 0.75 * cur + 0.25 * IPCA_TARGET_CENTER
+
+                # Repasse cambial (pass-through ~4,5% da variação do PTAX em 12m, limitado)
+                fx_pt = 0.0
+                if "ptax_venda" in h_base and cur_map.get("ptax_venda", 0.0) > 0:
+                    fx_chg_pct = (h_base["ptax_venda"] / cur_map["ptax_venda"] - 1.0) * 100.0
+                    fx_pt = float(np.clip(0.045 * fx_chg_pct, -0.45, 0.55))
+
+                # Pressão de demanda (hiato de atividade projetado vs crescimento potencial ~2% a.a.)
+                act_pt = 0.0
+                if "ibcbr_sa" in h_base and cur_map.get("ibcbr_sa", 0.0) > 0:
+                    ibc_ann_pct = ((h_base["ibcbr_sa"] / cur_map["ibcbr_sa"] - 1.0) / max(scale, 0.25)) * 100.0
+                    act_pt = float(np.clip(0.08 * (ibc_ann_pct - 2.0), -0.30, 0.35))
+
+                # Choques de custos/prévia já observados (IGP-M, Brent, IPCA-15, Serviços Subjacentes)
+                cost_pt = 0.16 * float(np.clip(agri_demand_score, -2.0, 2.0)) * scale
+                if igpm_m is not None:
+                    cost_pt += float(np.clip(0.10 * (igpm_m - 0.35), -0.20, 0.25)) * scale
+                if brent_yoy != 0.0:
+                    cost_pt += float(np.clip(0.005 * brent_yoy, -0.20, 0.25)) * scale
+                if ipca_15_m is not None:
+                    cost_pt += float(np.clip(0.15 * (ipca_15_m - 0.35), -0.18, 0.22)) * (0.6 if h == 63 else 0.3)
+                if ipca_serv_sub is not None:
+                    cost_pt += float(np.clip(0.18 * (ipca_serv_sub - 0.40), -0.20, 0.25)) * scale
+
+                base_val += fx_pt + act_pt * scale + cost_pt
                 if td_be_focus_gap is not None:
                     # Desconta prêmio típico de liquidez/risco (~0,50 p.p.) embutido no breakeven
                     base_val += 0.10 * float(np.clip(td_be_focus_gap - 0.50, -2.5, 2.5)) * scale
+
             elif var == "selic_meta":
+                if f_anchor is not None:
+                    weight_focus = 0.50 if h == 63 else 0.72
+                    model_anchor = cur + 0.30 * (f_anchor - cur)
+                    base_val = (1.0 - weight_focus) * model_anchor + weight_focus * f_anchor
+                else:
+                    base_val = cur
                 if td_pre_selic_spread is not None:
                     # Desconta prêmio de prazo típico (~0,60 p.p.) entre Prefixado 2a e Selic spot
                     base_val += 0.15 * float(np.clip(td_pre_selic_spread - 0.60, -3.5, 3.5)) * scale
-            elif var == "ptax_venda":
-                fx_adj = (
-                    -0.015 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5))
-                    + 0.012 * float(np.clip(gold_demand_score, -2.0, 2.0))
-                    + 0.008 * float(np.clip(td_curve_stress, -2.0, 2.0))
+                # Reação de Taylor suave ao desvio do próprio IPCA projetado vs Focus/meta e atividade
+                if "ipca_12m" in h_base:
+                    ipca_ref = h_fmed.get("ipca_12m") if h_fmed.get("ipca_12m") is not None else IPCA_TARGET_CENTER
+                    taylor_pi = float(np.clip(0.25 * (h_base["ipca_12m"] - float(ipca_ref)), -0.60, 0.75))
+                    base_val += taylor_pi * scale
+                if "ibcbr_sa" in h_base and cur_map.get("ibcbr_sa", 0.0) > 0:
+                    ibc_ann_pct = ((h_base["ibcbr_sa"] / cur_map["ibcbr_sa"] - 1.0) / max(scale, 0.25)) * 100.0
+                    base_val += float(np.clip(0.08 * (ibc_ann_pct - 2.0), -0.30, 0.35)) * scale
+
+            # ---- PASSO 3: Dinâmica Fiscal e Bolsa (com feedback de Selic, IPCA, IBC-Br e PTAX) ----
+            elif var == "dbgg_pib":
+                trend_1y = (
+                    float(np.clip(float(hist.iloc[-1] - hist.iloc[-12]) * 0.55, -2.5, 4.0))
+                    if len(hist) >= 12
+                    else 0.5
                 )
-                base_val += cur * fx_adj * scale
-            elif var == "ibcbr_sa":
-                base_val += cur * 0.006 * float(np.clip(global_demand_score + 0.5 * agri_demand_score, -2.5, 2.5)) * scale
-                if td_ipca_long_d3m is not None:
-                    base_val -= cur * 0.004 * float(np.clip(td_ipca_long_d3m, -2.5, 2.5)) * scale
+                # Identidade dinâmica estrutural da dívida: Δ(D/PIB) ≈ (r_real - g_real)*D/PIB + déficit_primário
+                sel_proj = h_base.get("selic_meta", cur_map.get("selic_meta", 12.0))
+                ipca_proj = h_base.get("ipca_12m", cur_map.get("ipca_12m", 4.5))
+                r_real_proj = ((1.0 + sel_proj / 100.0) / (1.0 + ipca_proj / 100.0)) - 1.0
+                if "ibcbr_sa" in h_base and cur_map.get("ibcbr_sa", 0.0) > 0:
+                    g_real_proj = (h_base["ibcbr_sa"] / cur_map["ibcbr_sa"] - 1.0) / max(scale, 0.25)
+                else:
+                    g_real_proj = 0.02
+                # Custo efetivo da dívida acompanha parcialmente a Selic (parcela LFT/curta ~55% + carrego médio)
+                eff_real_cost = 0.65 * r_real_proj + 0.35 * 0.055
+                # Primário (% PIB): nfsp_primario_pib usa convenção BCB (+ = déficit); Focus Resultado primário usa (+ = superávit)
+                if nfsp_primario is not None:
+                    prim_deficit = float(np.clip(nfsp_primario, -3.0, 4.0))
+                elif focus_primario is not None:
+                    prim_deficit = float(np.clip(-focus_primario, -3.0, 4.0))
+                else:
+                    prim_deficit = 0.4
+                # Amortecedor contábil (~0,55) porque parte da DBGG é prefixada/longa e operações compromissadas variam
+                struct_delta_1y = float(
+                    np.clip(0.55 * (eff_real_cost - g_real_proj) * cur + prim_deficit, -2.5, 4.5)
+                )
+                model_dbgg = cur + (0.60 * struct_delta_1y + 0.40 * trend_1y) * scale
+                if f_anchor is not None:
+                    weight_focus = 0.40 if h == 63 else 0.60
+                    base_val = (1.0 - weight_focus) * model_dbgg + weight_focus * f_anchor
+                else:
+                    base_val = model_dbgg
+
+            elif var == "bvsp":
+                d_sel_proj = h_base.get("selic_meta", cur_map.get("selic_meta", 12.0)) - cur_map.get("selic_meta", 12.0)
+                ibc_g_proj = (
+                    (h_base["ibcbr_sa"] / cur_map["ibcbr_sa"] - 1.0) / max(scale, 0.25)
+                    if ("ibcbr_sa" in h_base and cur_map.get("ibcbr_sa", 0.0) > 0)
+                    else 0.02
+                )
+                fx_g_proj = (
+                    (h_base["ptax_venda"] / cur_map["ptax_venda"] - 1.0) / max(scale, 0.25)
+                    if ("ptax_venda" in h_base and cur_map.get("ptax_venda", 0.0) > 0)
+                    else 0.0
+                )
+                ext_eq = (
+                    0.028 * global_demand_score
+                    + 0.014 * agri_demand_score
+                    - 0.014 * gold_demand_score
+                    - 0.032 * us_rec_excess
+                    - 0.015 * float(np.clip(td_curve_stress, -2.0, 2.0))
+                )
+                dom_eq = (
+                    0.065
+                    - 0.035 * global_fci
+                    + 0.015 * growth_score
+                    - 0.028 * float(np.clip(d_sel_proj, -4.0, 4.0))
+                    + 1.10 * float(np.clip(ibc_g_proj - 0.02, -0.05, 0.05))
+                    - 0.12 * float(np.clip(fx_g_proj, -0.20, 0.25))
+                )
+                exp_ret_1y = float(np.clip(dom_eq + ext_eq, -0.14, 0.22))
+                base_val = cur * (1.0 + exp_ret_1y * scale)
+
+            else:
+                base_val = cur
 
             # Spreads dos cenários Pessimista e Otimista
             pess_val = base_val + sign_pess * (0.95 * vol_h)
             opt_val = base_val - sign_pess * (0.85 * vol_h)
+
+            # Acoplamento secundário suave nos extremos (pass-through cambial no IPCA e juro/atividade na DBGG)
+            if var == "ipca_12m" and "ptax_venda" in h_pess and cur_map.get("ptax_venda", 0.0) > 0:
+                dp_pess = (h_pess["ptax_venda"] - h_base["ptax_venda"]) / cur_map["ptax_venda"] * 100.0
+                dp_opt = (h_opt["ptax_venda"] - h_base["ptax_venda"]) / cur_map["ptax_venda"] * 100.0
+                pess_val += float(np.clip(0.03 * dp_pess, 0.0, 0.35))
+                opt_val += float(np.clip(0.03 * dp_opt, -0.30, 0.0))
+            elif var == "dbgg_pib" and "selic_meta" in h_pess:
+                ds_pess = (h_pess["selic_meta"] - h_base["selic_meta"]) / 100.0
+                ds_opt = (h_opt["selic_meta"] - h_base["selic_meta"]) / 100.0
+                pess_val += float(np.clip(0.35 * ds_pess * cur * scale, 0.0, 0.65))
+                opt_val += float(np.clip(0.35 * ds_opt * cur * scale, -0.55, 0.0))
 
             if var == "ipca_12m":
                 base_val = max(0.5, base_val)
@@ -484,8 +814,23 @@ def generate_outlook(
                 pess_val = max(0.1, pess_val)
                 opt_val = max(0.1, opt_val)
 
+            h_base[var] = base_val
+            h_pess[var] = pess_val
+            h_opt[var] = opt_val
             if h == settings.horizon_du_macro:
                 base_252_map[var] = base_val
+
+        # Persiste na ordem canônica TARGET_VARIABLES
+        for var in TARGET_VARIABLES:
+            if var not in h_base:
+                continue
+            cur = cur_map[var]
+            base_val = h_base[var]
+            pess_val = h_pess[var]
+            opt_val = h_opt[var]
+            vol_h = h_vol[var]
+            f_med = h_fmed[var]
+            f_top5 = h_ftop5[var]
 
             triggers = _build_triggers(var, base_val, pess_val, opt_val)
             triggers_json = json.dumps(triggers, ensure_ascii=False)

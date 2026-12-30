@@ -87,6 +87,13 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "tesouro_be_2y_comp",
             "tesouro_be_5y_comp",
             "tesouro_pre_selic_spread",
+            "nfci",
+            "ig_spread",
+            "reservas_int",
+            "btc_usd",
+            "qqq",
+            "vt",
+            "emb",
         } <= daily_cols
         assert {
             "us_growth_score",
@@ -101,8 +108,24 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "tesouro_be_focus_gap",
             "tesouro_pre_selic_spread",
             "tesouro_curve_stress_score",
+            "dgs2",
+            "nfci",
+            "ig_spread",
+            "ipca_15",
+            "ipca_servicos_sub",
+            "desocupacao_pnad",
+            "pim_yoy",
+            "pmc_yoy",
+            "nfsp_primario_pib",
+            "conta_corrente_pib",
+            "reservas_int",
+            "ic_br_yoy",
+            "focus_dbgg_y0",
+            "focus_primario_y0",
         } <= monthly_cols
+        bvar_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(bvar_forecasts)").fetchall()}
+        assert "joint_scenarios_json" in bvar_cols
         assert conn.execute("SELECT selic_meta FROM macro_panel_daily WHERE ref_date = '2025-01-02'").fetchone()[0] == 12.25
         meta_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(raw_tesouro_meta)").fetchall()}
         assert {"bond_type", "maturity_date", "isin_code", "available_buy", "min_inv_amt", "conv_date"} <= meta_cols
-        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "7"
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "8"

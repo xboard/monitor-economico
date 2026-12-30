@@ -352,3 +352,140 @@ def test_build_calculator_data_masks_stale_yahoo_prices_and_uses_proxy() -> None
             assert v is not None
             r12 *= 1.0 + v
         assert 0.80 < r12 < 1.35
+
+
+def test_foreign_usd_returns_decoupled_from_domestic_br_shock_and_ibcbr_affects_domestic() -> None:
+    cur = {
+        "selic_0": 13.5,
+        "ipca_0": 4.5,
+        "ptax_0": 5.8,
+        "bvsp_0": 125000.0,
+        "dbgg_0": 78.0,
+        "ibcbr_0": 100.0,
+        "us_rf_0": 0.042,
+        "y_pre_short_0": 0.130,
+        "y_pre_mid_0": 0.132,
+        "y_pre_long_0": 0.135,
+        "y_real_short_0": 0.068,
+        "y_real_mid_0": 0.066,
+        "y_real_long_0": 0.065,
+        "be_2y_0": 4.8,
+        "curve_pre_implied_d_selic_0": -0.011,
+        "us_growth_0": 0.5,
+        "us_infl_0": -0.2,
+        "global_dem_0": 0.4,
+        "gold_dem_0": 0.3,
+        "agri_dem_0": 0.6,
+        "global_fci_0": -0.2,
+        "us_rec_prob_0": 0.18,
+    }
+    # Choque puramente doméstico no Brasil com PTAX e ext_shock congelados:
+    # ativos globais em USD (convertidos pelo mesmo PTAX) NÃO podem mudar!
+    m_calm = {
+        "selic_meta": 12.5,
+        "ipca_12m": 4.2,
+        "ptax_venda": 5.8,
+        "bvsp": 135000.0,
+        "dbgg_pib": 78.0,
+        "ibcbr_sa": 103.5,
+        "ext_shock": 0.0,
+    }
+    m_br_crisis_same_fx = {
+        "selic_meta": 16.0,
+        "ipca_12m": 6.5,
+        "ptax_venda": 5.8,
+        "bvsp": 105000.0,
+        "dbgg_pib": 83.0,
+        "ibcbr_sa": 96.5,
+        "ext_shock": 0.0,
+    }
+    r_calm = project_asset_returns(m_calm, cur)
+    r_crisis = project_asset_returns(m_br_crisis_same_fx, cur)
+    for tk in ("IVVB11", "WRLD11", "NASD11", "GOLD11", "CMDB11", "AGRI11", "HASH11", "USDB11"):
+        assert abs(r_calm[tk] - r_crisis[tk]) < 1e-12
+
+    # Atividade doméstica (IBC-Br) mais fraca abre spread de crédito e reduz SMAL11/DIVO11
+    m_ibc_weak = dict(m_calm, ibcbr_sa=96.0)
+    r_weak = project_asset_returns(m_ibc_weak, cur)
+    assert r_weak["KNCR11"] < r_calm["KNCR11"]
+    assert r_weak["DEBB11"] < r_calm["DEBB11"]
+    assert r_weak["SMAL11"] < r_calm["SMAL11"]
+    assert r_weak["DIVO11"] < r_calm["DIVO11"]
+
+    # Choque externo adverso (ext_shock=+1) derruba ações globais/cripto e fortalece ouro
+    r_ext_stress = project_asset_returns(dict(m_calm, ext_shock=1.0), cur)
+    assert r_ext_stress["IVVB11"] < r_calm["IVVB11"]
+    assert r_ext_stress["NASD11"] < r_calm["NASD11"]
+    assert r_ext_stress["HASH11"] < r_calm["HASH11"]
+    assert r_ext_stress["GOLD11"] > r_calm["GOLD11"]
+
+
+def test_bvar_joint_scenarios_and_long_history_proxies() -> None:
+    conn = sqlite3.connect(":memory:")
+    init_db(conn)
+    regra, ml, bvar = _sample_inputs()
+    joint_payload = {
+        "pessimista": {"ipca_12m": 6.1, "selic_meta": 15.25, "ptax_venda": 6.35, "ibcbr_sa": 97.5, "dbgg_pib": 82.5, "bvsp": 109000.0},
+        "otimista": {"ipca_12m": 3.3, "selic_meta": 10.75, "ptax_venda": 5.15, "ibcbr_sa": 104.5, "dbgg_pib": 75.5, "bvsp": 154000.0},
+    }
+    bvar_joint = [dict(row, joint_scenarios=joint_payload) for row in bvar]
+    monthly_df = pd.DataFrame(
+        [
+            {
+                "ref_month": "2025-12",
+                "selic_meta": 13.75,
+                "ipca_12m": 4.8,
+                "ptax_venda": 5.8,
+                "bvsp": 124000.0,
+                "dbgg_pib": 78.5,
+                "ibcbr_sa": 102.0,
+                "tesouro_pre_2y": 14.1,
+                "tesouro_pre_5y": 14.4,
+                "tesouro_ipca_2y": 7.6,
+                "tesouro_ipca_5y": 7.2,
+                "tesouro_ipca_10y": 6.9,
+                "tesouro_be_2y": 5.8,
+            }
+        ]
+    )
+    payload = build_portfolio_analysis(
+        conn=conn,
+        latest_run={"run_id": "live_2025-12-31", "as_of_date": "2025-12-31", "regime_label": "Desinflação"},
+        latest_scenarios=regra,
+        latest_ml=ml,
+        latest_bvar=bvar_joint,
+        monthly_df=monthly_df,
+        daily_df=pd.DataFrame(),
+        global_outlook={"us_recession": {"prob_pct": 38.0}},
+    )
+    assert payload["meta"]["bvar_joint_tails"] is True
+    assert payload["meta"]["us_rec_prob_0_pct"] == 38.0
+    assert payload["pricing_inputs"]["macro_scenarios"]["bvar_pess"]["selic_meta"] == 15.25
+    assert payload["pricing_inputs"]["macro_scenarios"]["bvar_opt"]["ibcbr_sa"] == 104.5
+    # Vértices constantes do Tesouro Direto prevalecem
+    st = payload["pricing_inputs"]["initial_state"]
+    assert abs(st["y_real_short_0"] - 0.076) < 1e-6
+    assert abs(st["y_real_mid_0"] - 0.072) < 1e-6
+    assert abs(st["y_real_long_0"] - 0.069) < 1e-6
+
+    # Proxy BTC-USD / QQQ / VT preenche HASH11 / NASD11 / WRLD11 na calculadora
+    dates = pd.bdate_range("2022-01-01", "2025-12-31")
+    n = len(dates)
+    rng = np.random.default_rng(99)
+    daily_df = pd.DataFrame(
+        {
+            "ref_date": [d.date().isoformat() for d in dates],
+            "cdi_anual": np.full(n, 12.0),
+            "selic_meta": np.full(n, 12.25),
+            "usdbrl_spot": 5.0 * np.cumprod(1.0 + rng.normal(0.0001, 0.007, n)),
+            "btc_usd": 30000.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.03, n)),
+            "qqq": 350.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.012, n)),
+            "vt": 100.0 * np.cumprod(1.0 + rng.normal(0.0003, 0.009, n)),
+        }
+    )
+    calc = build_calculator_data(daily_df)
+    assert calc["available"] is True
+    assert calc["asset_sources"]["HASH11"]["proxy_months"] > 24
+    assert "BTC-USD" in calc["asset_sources"]["HASH11"]["source"]
+    assert "QQQ" in calc["asset_sources"]["NASD11"]["source"]
+    assert "VT" in calc["asset_sources"]["WRLD11"]["source"]

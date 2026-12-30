@@ -184,7 +184,14 @@ CREATE TABLE IF NOT EXISTS macro_panel_daily (
     tesouro_be_5y_comp REAL,
     curve_slope_ipca REAL,
     tesouro_pre_selic_spread REAL,
-    tesouro_br_us_spread_5y REAL
+    tesouro_br_us_spread_5y REAL,
+    nfci REAL,
+    ig_spread REAL,
+    reservas_int REAL,
+    btc_usd REAL,
+    qqq REAL,
+    vt REAL,
+    emb REAL
 );
 
 CREATE TABLE IF NOT EXISTS macro_panel_monthly (
@@ -306,7 +313,25 @@ CREATE TABLE IF NOT EXISTS macro_panel_monthly (
     tesouro_be_focus_gap REAL,
     tesouro_ipca_long_delta_3m REAL,
     tesouro_br_us_spread_5y REAL,
-    tesouro_curve_stress_score REAL
+    tesouro_curve_stress_score REAL,
+    dgs2 REAL,
+    nfci REAL,
+    ig_spread REAL,
+    ipca_15 REAL,
+    ipca_servicos_sub REAL,
+    desocupacao_pnad REAL,
+    pim_pf REAL,
+    pim_yoy REAL,
+    pmc_varejo REAL,
+    pmc_yoy REAL,
+    nfsp_primario_pib REAL,
+    conta_corrente_pib REAL,
+    reservas_int REAL,
+    ic_br REAL,
+    ic_br_yoy REAL,
+    focus_dbgg_y0 REAL,
+    focus_primario_y0 REAL,
+    emb REAL
 );
 
 CREATE TABLE IF NOT EXISTS indicators_summary (
@@ -521,6 +546,7 @@ CREATE TABLE IF NOT EXISTS bvar_forecasts (
     cv_rmse_std REAL,
     n_draws INTEGER NOT NULL,
     system_vars_json TEXT,
+    joint_scenarios_json TEXT,
     created_at TEXT NOT NULL,
     PRIMARY KEY (run_id, target_variable, horizon_du),
     FOREIGN KEY (run_id) REFERENCES forecast_runs (run_id) ON DELETE CASCADE
@@ -637,6 +663,7 @@ DAILY_MIGRATION_COLS: tuple[str, ...] = (
     "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
     "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
     "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
+    "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb",
 )
 
 MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
@@ -658,6 +685,11 @@ MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
     "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
     "tesouro_pre_selic_spread", "tesouro_be_focus_gap", "tesouro_ipca_long_delta_3m",
     "tesouro_br_us_spread_5y", "tesouro_curve_stress_score",
+    "dgs2", "nfci", "ig_spread",
+    "ipca_15", "ipca_servicos_sub", "desocupacao_pnad",
+    "pim_pf", "pim_yoy", "pmc_varejo", "pmc_yoy",
+    "nfsp_primario_pib", "conta_corrente_pib", "reservas_int",
+    "ic_br", "ic_br_yoy", "focus_dbgg_y0", "focus_primario_y0", "emb",
 )
 
 
@@ -669,15 +701,22 @@ def _ensure_real_columns(conn: sqlite3.Connection, table_name: str, columns: tup
             conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col} REAL")
 
 
+def _ensure_column(conn: sqlite3.Connection, table_name: str, col_name: str, col_type: str) -> None:
+    existing = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+    if col_name not in existing:
+        conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """Cria tabelas/índices idempotentes, migra colunas novas e registra versão do schema."""
     conn.executescript(SCHEMA_SQL)
     _ensure_real_columns(conn, "macro_panel_daily", DAILY_MIGRATION_COLS)
     _ensure_real_columns(conn, "macro_panel_monthly", MONTHLY_MIGRATION_COLS)
+    _ensure_column(conn, "bvar_forecasts", "joint_scenarios_json", "TEXT")
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '7', ?)
+        VALUES ('schema_version', '8', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),

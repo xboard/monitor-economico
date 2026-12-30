@@ -339,6 +339,45 @@ def generate_bvar_forecasts(
     horizons = (settings.horizon_du_short, settings.horizon_du_macro)
     traj_steps_du = (21, 63, 126, 189, 252)
 
+    # Cenários conjuntos coerentes a partir dos 300 sorteios da posterior (evita empilhar extremos marginais)
+    higher_pess_sign: dict[str, float] = {
+        "ipca_12m": 1.0,
+        "selic_meta": 1.0,
+        "ptax_venda": 1.0,
+        "dbgg_pib": 1.0,
+        "ibcbr_sa": -1.0,
+        "bvsp": -1.0,
+    }
+    joint_by_horizon: dict[int, str] = {}
+    for h in horizons:
+        step_m = min(max(1, round(h / 21.0)), max_steps_m)
+        mat_lvl = np.column_stack(
+            [
+                _cum_to_level(var, last_levels[var], cum_draws[:, step_m - 1, j])
+                for j, var in enumerate(active_vars)
+            ]
+        )
+        meds = np.median(mat_lvl, axis=0)
+        stds = np.std(mat_lvl, axis=0)
+        stds_safe = np.where(stds > 1e-8, stds, 1.0)
+        signs = np.array([higher_pess_sign.get(v, 1.0) for v in active_vars], dtype=float)
+        stress_score = ((mat_lvl - meds) / stds_safe) @ signs
+        order = np.argsort(stress_score)
+        tail_n = max(10, int(round(0.15 * len(order))))
+        fav_idx = order[:tail_n]
+        pess_idx = order[-tail_n:]
+        joint_payload = {
+            "pessimista": {
+                var: round(_apply_sanity_floor(var, float(np.median(mat_lvl[pess_idx, j]))), 4)
+                for j, var in enumerate(active_vars)
+            },
+            "otimista": {
+                var: round(_apply_sanity_floor(var, float(np.median(mat_lvl[fav_idx, j]))), 4)
+                for j, var in enumerate(active_vars)
+            },
+        }
+        joint_by_horizon[h] = json.dumps(joint_payload, ensure_ascii=False)
+
     fc_rows: list[tuple[Any, ...]] = []
     traj_rows: list[tuple[Any, ...]] = []
 
@@ -376,6 +415,7 @@ def generate_bvar_forecasts(
                     cv_rmse_std,
                     int(N_POSTERIOR_DRAWS),
                     sys_json,
+                    joint_by_horizon[h],
                     now_iso,
                 )
             )
@@ -405,8 +445,9 @@ def generate_bvar_forecasts(
         INSERT INTO bvar_forecasts (
             run_id, as_of_date, run_type, target_variable, horizon_du, target_date,
             model_name, ci_method, point_forecast, lower_80, upper_80, lower_95, upper_95,
-            lambda_tightness, lags, train_n, cv_folds, cv_rmse_std, n_draws, system_vars_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            lambda_tightness, lags, train_n, cv_folds, cv_rmse_std, n_draws,
+            system_vars_json, joint_scenarios_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(run_id, target_variable, horizon_du) DO UPDATE SET
             model_name = excluded.model_name,
             ci_method = excluded.ci_method,
@@ -422,6 +463,7 @@ def generate_bvar_forecasts(
             cv_rmse_std = excluded.cv_rmse_std,
             n_draws = excluded.n_draws,
             system_vars_json = excluded.system_vars_json,
+            joint_scenarios_json = excluded.joint_scenarios_json,
             created_at = excluded.created_at
         """,
         fc_rows,

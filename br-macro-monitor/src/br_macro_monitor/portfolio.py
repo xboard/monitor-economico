@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from scipy.optimize import linprog, minimize
+
+from br_macro_monitor.global_outlook import compute_us_recession_model
 
 ScenarioMode = Literal["combinado", "regra", "regra_pess", "regra_base", "regra_opt", "ml_bvar"]
 TargetMode = Literal["selic", "ipca", "nominal_0"]
@@ -215,7 +218,7 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         convexity=0.0,
         annual_fee=0.0020,
         market_col="usdb11",
-        proxy_note="Série USDB11.SA (fallback USDBRL=X/PTAX); variação cambial + juro curto EUA.",
+        proxy_note="Série USDB11.SA (fallback USDBRL=X/PTAX); variação cambial + juro curto EUA (Fed Funds / Treasury 2Y).",
     ),
     AssetSpec(
         ticker="WRLD11",
@@ -227,7 +230,7 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         convexity=0.0,
         annual_fee=0.0038,
         market_col="wrld11",
-        proxy_note="Série WRLD11.SA (fallback IVVB11×0,92 / S&P+EZU em BRL).",
+        proxy_note="Série WRLD11.SA (fallback VT em BRL / IVVB11×0,92 / S&P+EZU em BRL).",
     ),
     AssetSpec(
         ticker="IVVB11",
@@ -251,7 +254,7 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         convexity=0.0,
         annual_fee=0.0030,
         market_col="nasd11",
-        proxy_note="Série NASD11.SA (fallback IVVB11×1,25); growth/tech EUA + câmbio.",
+        proxy_note="Série NASD11.SA (fallback QQQ em BRL / IVVB11×1,25); growth/tech EUA + câmbio.",
     ),
     # Alternativos (BRL)
     AssetSpec(
@@ -300,7 +303,7 @@ PORTFOLIO_ASSETS: tuple[AssetSpec, ...] = (
         convexity=0.0,
         annual_fee=0.0130,
         market_col="hash11",
-        proxy_note="Série HASH11.SA; cesta cripto global em BRL (alta volatilidade).",
+        proxy_note="Série HASH11.SA (fallback BTC-USD em BRL); cesta cripto global em BRL (alta volatilidade).",
     ),
 )
 
@@ -512,6 +515,9 @@ def estimate_asset_covariance(daily_df: pd.DataFrame) -> tuple[np.ndarray, int, 
     ivvb_ret = _ret_col("ivvb11")
     sp500_ret = _ret_col("sp500")
     ezu_ret = _ret_col("ezu")
+    vt_ret = _ret_col("vt")
+    qqq_ret = _ret_col("qqq")
+    btc_ret = _ret_col("btc_usd")
     gld_ret = _ret_col("gld")
     if gld_ret.notna().sum() < 6:
         gld_ret = _ret_col("gold_fut")
@@ -592,13 +598,23 @@ def estimate_asset_covariance(daily_df: pd.DataFrame) -> tuple[np.ndarray, int, 
         "DIVO11": _pick("divo11", divo_fb),
         "NDIV11": _pick("ndiv11", _pick("divo11", divo_fb)),
         "USDB11": _pick("usdb11", usd_ret),
-        "WRLD11": _pick("wrld11", ivvb_ret * 0.92 if ivvb_ret.notna().sum() >= 8 else _brl_fx(wrld_usd)),
+        "WRLD11": _pick(
+            "wrld11",
+            _brl_fx(vt_ret)
+            if vt_ret.notna().sum() >= 8
+            else (ivvb_ret * 0.92 if ivvb_ret.notna().sum() >= 8 else _brl_fx(wrld_usd)),
+        ),
         "IVVB11": ivvb_ret if ivvb_ret.notna().sum() >= 8 else ivvb_fb,
-        "NASD11": _pick("nasd11", ivvb_ret * 1.25 if ivvb_ret.notna().sum() >= 8 else ivvb_fb * 1.25),
+        "NASD11": _pick(
+            "nasd11",
+            _brl_fx(qqq_ret)
+            if qqq_ret.notna().sum() >= 8
+            else (ivvb_ret * 1.25 if ivvb_ret.notna().sum() >= 8 else ivvb_fb * 1.25),
+        ),
         "GOLD11": _pick("gold11", _brl_fx(gld_ret)),
         "CMDB11": _pick("cmdb11", _brl_fx(dbc_ret)),
         "AGRI11": _pick("agri11", _brl_fx(dba_ret)),
-        "HASH11": _pick("hash11", empty_s),
+        "HASH11": _pick("hash11", _brl_fx(btc_ret) if btc_ret.notna().sum() >= 8 else empty_s),
     }
 
     ret_df = pd.DataFrame(ret_dict, columns=list(ASSET_TICKERS))
@@ -633,18 +649,30 @@ def estimate_asset_covariance(daily_df: pd.DataFrame) -> tuple[np.ndarray, int, 
     return np.asarray(cov_psd, dtype=float), n_obs, "empirica_shrinkage"
 
 
+def _last_valid_col(df: pd.DataFrame, col: str) -> float | None:
+    if df.empty or col not in df.columns:
+        return None
+    s = pd.to_numeric(df[col], errors="coerce").dropna()
+    if s.empty:
+        return None
+    v = float(s.iloc[-1])
+    return v if math.isfinite(v) else None
+
+
 def _extract_current_state(
     conn: sqlite3.Connection,
     monthly_df: pd.DataFrame,
     daily_df: pd.DataFrame,
+    global_outlook: dict[str, Any] | None = None,
 ) -> dict[str, float]:
-    """Lê níveis atuais de mercado e taxas de referência do Tesouro Direto."""
+    """Lê níveis atuais de mercado, vértices constantes do Tesouro Direto e estado externo."""
     state: dict[str, float] = {
         "selic_0": 13.0,
         "ipca_0": 4.5,
         "ptax_0": 5.5,
         "bvsp_0": 125000.0,
         "dbgg_0": 78.0,
+        "ibcbr_0": 100.0,
         "us_rf_0": 0.04,
         "y_pre_short_0": 0.130,
         "y_pre_mid_0": 0.131,
@@ -652,47 +680,109 @@ def _extract_current_state(
         "y_real_short_0": 0.068,
         "y_real_mid_0": 0.066,
         "y_real_long_0": 0.065,
+        "be_2y_0": 4.5,
+        "curve_pre_implied_d_selic_0": 0.0,
+        "us_growth_0": 0.0,
+        "us_infl_0": 0.0,
+        "global_dem_0": 0.0,
+        "gold_dem_0": 0.0,
+        "agri_dem_0": 0.0,
+        "global_fci_0": 0.0,
+        "us_rec_prob_0": 0.25,
     }
-    if not monthly_df.empty:
-        last_m = monthly_df.sort_values("ref_month").iloc[-1]
+    m_sorted = monthly_df.sort_values("ref_month") if (not monthly_df.empty and "ref_month" in monthly_df.columns) else monthly_df
+    d_sorted = daily_df.sort_values("ref_date") if (not daily_df.empty and "ref_date" in daily_df.columns) else daily_df
+
+    if not m_sorted.empty:
+        last_m = m_sorted.iloc[-1]
         state["selic_0"] = _safe_float(last_m.get("selic_meta"), state["selic_0"])
         state["ipca_0"] = _safe_float(last_m.get("ipca_12m"), state["ipca_0"])
         state["ptax_0"] = _safe_float(last_m.get("ptax_venda"), state["ptax_0"])
         state["bvsp_0"] = _safe_float(last_m.get("bvsp"), state["bvsp_0"])
         state["dbgg_0"] = _safe_float(last_m.get("dbgg_pib"), state["dbgg_0"])
+        ibc_v = _last_valid_col(m_sorted, "ibcbr_sa")
+        if ibc_v is not None and ibc_v > 0:
+            state["ibcbr_0"] = ibc_v
+        for dst, col in (
+            ("us_growth_0", "us_growth_score"),
+            ("us_infl_0", "us_inflation_score"),
+            ("global_dem_0", "global_demand_score"),
+            ("gold_dem_0", "gold_demand_score"),
+            ("agri_dem_0", "agri_demand_score"),
+            ("global_fci_0", "global_fci"),
+        ):
+            ext_v = _last_valid_col(m_sorted, col)
+            if ext_v is not None:
+                state[dst] = float(np.clip(ext_v, -2.5, 2.5))
 
-    if not daily_df.empty:
-        last_d = daily_df.sort_values("ref_date").iloc[-1]
+    if not d_sorted.empty:
+        last_d = d_sorted.iloc[-1]
         state["selic_0"] = _safe_float(last_d.get("selic_meta"), state["selic_0"])
         state["ptax_0"] = _safe_float(last_d.get("ptax_venda"), state["ptax_0"])
         state["bvsp_0"] = _safe_float(last_d.get("bvsp"), state["bvsp_0"])
-        ff_raw = _safe_float(last_d.get("fedfunds"), float("nan"))
-        if math.isfinite(ff_raw):
-            state["us_rf_0"] = float(np.clip(ff_raw / 100.0, 0.005, 0.08))
-        tp_short = last_d.get("tesouro_pre_short")
-        tp_long = last_d.get("tesouro_pre_long")
-        ti_short = last_d.get("tesouro_ipca_short")
-        ti_long = last_d.get("tesouro_ipca_long")
-        if tp_long is not None and math.isfinite(_safe_float(tp_long, float("nan"))):
-            state["y_pre_long_0"] = _safe_float(tp_long, 13.2) / 100.0
-        else:
-            state["y_pre_long_0"] = (state["selic_0"] + 0.5) / 100.0
-        if tp_short is not None and math.isfinite(_safe_float(tp_short, float("nan"))):
-            state["y_pre_short_0"] = _safe_float(tp_short, 13.0) / 100.0
-        else:
-            state["y_pre_short_0"] = (state["selic_0"] + 0.15) / 100.0
-        state["y_pre_mid_0"] = 0.45 * state["y_pre_short_0"] + 0.55 * state["y_pre_long_0"]
-        if ti_short is not None and math.isfinite(_safe_float(ti_short, float("nan"))):
-            state["y_real_short_0"] = _safe_float(ti_short, 6.8) / 100.0
-        if ti_long is not None and math.isfinite(_safe_float(ti_long, float("nan"))):
-            yl = _safe_float(ti_long, 6.5) / 100.0
-            state["y_real_long_0"] = yl
-            state["y_real_mid_0"] = 0.45 * state["y_real_short_0"] + 0.55 * yl
+
+    # Carrego livre de risco em USD: média de Fed Funds + Treasury 2Y (captura expectativa 12m do Fed)
+    ff_raw = _last_valid_col(d_sorted, "fedfunds")
+    if ff_raw is None:
+        ff_raw = _last_valid_col(m_sorted, "fedfunds")
+    dgs2_raw = _last_valid_col(d_sorted, "dgs2")
+    if dgs2_raw is None:
+        dgs2_raw = _last_valid_col(m_sorted, "dgs2")
+    if ff_raw is not None and dgs2_raw is not None:
+        state["us_rf_0"] = float(np.clip(0.5 * (ff_raw + dgs2_raw) / 100.0, 0.005, 0.08))
+    elif ff_raw is not None:
+        state["us_rf_0"] = float(np.clip(ff_raw / 100.0, 0.005, 0.08))
+    elif dgs2_raw is not None:
+        state["us_rf_0"] = float(np.clip(dgs2_raw / 100.0, 0.005, 0.08))
+
+    # Probabilidade causal de recessão nos EUA (para risco global e ativos em USD)
+    rec_prob_set = False
+    if global_outlook and isinstance(global_outlook.get("us_recession"), dict):
+        p_rec = _safe_float(global_outlook["us_recession"].get("prob_pct"), float("nan"))
+        if math.isfinite(p_rec):
+            state["us_rec_prob_0"] = float(np.clip(p_rec / 100.0, 0.02, 0.95))
+            rec_prob_set = True
+    if not rec_prob_set and not m_sorted.empty and len(m_sorted) >= 12:
+        try:
+            rec_mod = compute_us_recession_model(m_sorted)
+            if rec_mod.get("available") and rec_mod.get("prob_pct") is not None:
+                state["us_rec_prob_0"] = float(np.clip(float(rec_mod["prob_pct"]) / 100.0, 0.02, 0.95))
+        except Exception:
+            pass
+
+    # Vértices de maturidade constante do Tesouro Direto (preferencial) com fallback para short/long e raw_tesouro
+    def _pick_td(col_const: str, col_legacy: str) -> float | None:
+        for df_src in (d_sorted, m_sorted):
+            v = _last_valid_col(df_src, col_const)
+            if v is not None:
+                return v
+        for df_src in (d_sorted, m_sorted):
+            v = _last_valid_col(df_src, col_legacy)
+            if v is not None:
+                return v
+        return None
+
+    tp_2y = _pick_td("tesouro_pre_2y", "tesouro_pre_short")
+    tp_5y = _pick_td("tesouro_pre_5y", "tesouro_pre_long")
+    ti_2y = _pick_td("tesouro_ipca_2y", "tesouro_ipca_short")
+    ti_5y = _last_valid_col(d_sorted, "tesouro_ipca_5y") or _last_valid_col(m_sorted, "tesouro_ipca_5y")
+    ti_10y = _pick_td("tesouro_ipca_10y", "tesouro_ipca_long")
+
+    if tp_2y is not None or tp_5y is not None or ti_2y is not None or ti_10y is not None:
+        state["y_pre_short_0"] = (tp_2y / 100.0) if tp_2y is not None else (state["selic_0"] + 0.15) / 100.0
+        state["y_pre_long_0"] = (tp_5y / 100.0) if tp_5y is not None else (state["selic_0"] + 0.50) / 100.0
+        # IRFM11 tem duration ~2,8a (próxima ao vértice 3a = 67% Pre 2a + 33% Pre 5a)
+        state["y_pre_mid_0"] = 0.67 * state["y_pre_short_0"] + 0.33 * state["y_pre_long_0"]
+        if ti_2y is not None:
+            state["y_real_short_0"] = ti_2y / 100.0
+        if ti_10y is not None:
+            state["y_real_long_0"] = ti_10y / 100.0
+        if ti_5y is not None:
+            state["y_real_mid_0"] = ti_5y / 100.0
+        elif ti_10y is not None:
+            state["y_real_mid_0"] = 0.45 * state["y_real_short_0"] + 0.55 * state["y_real_long_0"]
     else:
-        # Tenta ler último registro de raw_tesouro se painel diário estiver vazio
-        row = conn.execute(
-            "SELECT MAX(ref_date) FROM raw_tesouro"
-        ).fetchone()
+        row = conn.execute("SELECT MAX(ref_date) FROM raw_tesouro").fetchone()
         if row and row[0]:
             td_df = pd.read_sql_query(
                 "SELECT bond_type, maturity_date, sell_rate FROM raw_tesouro WHERE ref_date = ?",
@@ -705,11 +795,25 @@ def _extract_current_state(
                 if not pre.empty:
                     state["y_pre_short_0"] = _safe_float(pre["sell_rate"].min(), 13.0) / 100.0
                     state["y_pre_long_0"] = _safe_float(pre["sell_rate"].max(), 13.2) / 100.0
-                    state["y_pre_mid_0"] = 0.45 * state["y_pre_short_0"] + 0.55 * state["y_pre_long_0"]
+                    state["y_pre_mid_0"] = 0.67 * state["y_pre_short_0"] + 0.33 * state["y_pre_long_0"]
                 if not ipca_b.empty:
                     state["y_real_short_0"] = _safe_float(ipca_b["sell_rate"].min(), 6.8) / 100.0
                     state["y_real_long_0"] = _safe_float(ipca_b["sell_rate"].max(), 6.5) / 100.0
                     state["y_real_mid_0"] = 0.45 * state["y_real_short_0"] + 0.55 * state["y_real_long_0"]
+
+    # Inflação implícita 2a e inclinação curta já embutida na curva (evita dupla contagem de choques de juros)
+    be_2y = _last_valid_col(d_sorted, "tesouro_be_2y")
+    if be_2y is None:
+        be_2y = _last_valid_col(m_sorted, "tesouro_be_2y")
+    if be_2y is not None:
+        state["be_2y_0"] = float(np.clip(be_2y, 1.5, 14.0))
+    else:
+        be_fisher = ((1.0 + state["y_pre_short_0"]) / max(1.0 + state["y_real_short_0"], 0.5) - 1.0) * 100.0
+        state["be_2y_0"] = float(np.clip(be_fisher, 1.5, 14.0)) if math.isfinite(be_fisher) else state["ipca_0"]
+
+    state["curve_pre_implied_d_selic_0"] = float(
+        np.clip((state["y_pre_short_0"] * 100.0 - state["selic_0"] - 0.60), -4.0, 4.0) / 100.0
+    )
     return state
 
 
@@ -731,39 +835,79 @@ def project_asset_returns(
     macro_target: dict[str, float],
     cur: dict[str, float],
 ) -> dict[str, float]:
-    """Projeta retorno total em 252 DU para os 22 ativos a partir de um cenário macro."""
+    """Projeta retorno total em 252 DU para os 22 ativos a partir de um cenário macro e estado externo."""
     selic_0 = cur["selic_0"]
     ipca_0 = cur["ipca_0"]
     ptax_0 = max(cur["ptax_0"], 0.1)
     bvsp_0 = max(cur["bvsp_0"], 1.0)
     dbgg_0 = cur["dbgg_0"]
+    ibcbr_0 = max(cur.get("ibcbr_0", 100.0), 1.0)
     us_rf = float(np.clip(cur.get("us_rf_0", 0.04), 0.005, 0.08))
+    be_2y_0 = _safe_float(cur.get("be_2y_0"), ipca_0)
+    curve_implied_d_selic = float(np.clip(cur.get("curve_pre_implied_d_selic_0", 0.0), -0.04, 0.04))
+
+    us_growth_0 = float(np.clip(cur.get("us_growth_0", 0.0), -2.5, 2.5))
+    us_infl_0 = float(np.clip(cur.get("us_infl_0", 0.0), -2.5, 2.5))
+    global_dem_0 = float(np.clip(cur.get("global_dem_0", 0.0), -2.5, 2.5))
+    gold_dem_0 = float(np.clip(cur.get("gold_dem_0", 0.0), -2.5, 2.5))
+    agri_dem_0 = float(np.clip(cur.get("agri_dem_0", 0.0), -2.5, 2.5))
+    global_fci_0 = float(np.clip(cur.get("global_fci_0", 0.0), -2.5, 2.5))
+    us_rec_prob_0 = float(np.clip(cur.get("us_rec_prob_0", 0.25), 0.02, 0.95))
 
     selic_t = _safe_float(macro_target.get("selic_meta"), selic_0)
     ipca_t = _safe_float(macro_target.get("ipca_12m"), ipca_0)
     ptax_t = max(_safe_float(macro_target.get("ptax_venda"), ptax_0), 0.1)
     bvsp_t = max(_safe_float(macro_target.get("bvsp"), bvsp_0), 1.0)
     dbgg_t = _safe_float(macro_target.get("dbgg_pib"), dbgg_0)
+    ibcbr_t = max(_safe_float(macro_target.get("ibcbr_sa"), ibcbr_0), 1.0)
+    ext_shock = float(np.clip(_safe_float(macro_target.get("ext_shock"), 0.0), -1.5, 1.5))
 
     selic_avg = 0.5 * (selic_0 + selic_t) / 100.0
     ipca_exp = ipca_t / 100.0
     d_selic = (selic_t - selic_0) / 100.0
-    d_ipca = (ipca_t - ipca_0) / 100.0
     d_dbgg_clipped = float(np.clip(dbgg_t - dbgg_0, -5.0, 6.0))
+    g_ibc = float(np.clip((ibcbr_t / ibcbr_0) - 1.0, -0.12, 0.12))
+    ibc_gap = g_ibc - 0.02
+
+    # Surpresas frente ao que a curva do Tesouro Direto já precifica hoje (evita dupla contagem)
+    d_selic_surp = float(np.clip(d_selic - 0.55 * curve_implied_d_selic, -0.06, 0.06))
+    d_ipca_surp = float(np.clip((ipca_t - (0.50 * ipca_0 + 0.50 * be_2y_0)) / 100.0, -0.05, 0.06))
 
     r_selic = float(np.clip(selic_avg, 0.0, 0.35))
     r_fx = float(np.clip((ptax_t / ptax_0) - 1.0, -0.55, 0.85))
     r_bvsp = float(np.clip((bvsp_t / bvsp_0) - 1.0, -0.60, 0.85))
 
-    # Proxy causal de abertura/fechamento de spread de crédito e aversão a risco no cenário
-    d_credit = float(np.clip(0.35 * d_dbgg_clipped + 0.25 * (d_selic * 100.0) - 0.10 * (r_bvsp * 10.0), -1.8, 3.0))
-    d_risk_global = float(np.clip(0.22 * (d_selic * 100.0) + 0.18 * (d_ipca * 100.0) - 0.18 * (r_bvsp * 10.0), -2.0, 3.0))
+    # Spread de crédito doméstico: prêmio fiscal + juro + bolsa + atividade real (IBC-Br)
+    d_credit = float(
+        np.clip(
+            0.35 * d_dbgg_clipped
+            + 0.25 * (d_selic * 100.0)
+            - 0.10 * (r_bvsp * 10.0)
+            - 0.18 * (ibc_gap * 100.0),
+            -1.8,
+            3.0,
+        )
+    )
 
-    # Choques na curva de juros (nominal e real) com impulso de prêmio fiscal
-    dy_pre_m = 0.50 * d_selic + 0.20 * d_ipca + 0.0006 * d_dbgg_clipped
-    dy_real_s = 0.30 * (d_selic - 0.50 * d_ipca) + 0.0005 * d_dbgg_clipped
-    dy_real_m = 0.40 * (d_selic - 0.50 * d_ipca) + 0.0008 * d_dbgg_clipped
-    dy_real_l = 0.45 * (d_selic - 0.50 * d_ipca) + 0.0010 * d_dbgg_clipped
+    # Aversão a risco GLOBAL estritamente externa (FCI/EUA/recessão + choque externo do cenário)
+    us_rec_exc = float(np.clip((us_rec_prob_0 - 0.25) * 3.0, -0.75, 1.80))
+    d_risk_global_base = float(
+        np.clip(
+            0.35 * global_fci_0
+            + 0.30 * us_infl_0
+            - 0.35 * us_growth_0
+            + 0.45 * us_rec_exc,
+            -1.5,
+            2.0,
+        )
+    )
+    d_risk_global = float(np.clip(0.55 * d_risk_global_base + 1.80 * ext_shock, -2.0, 3.0))
+
+    # Choques na curva de juros (nominal e real) guiados por surpresas vs. curva + prêmio fiscal
+    dy_pre_m = 0.50 * d_selic_surp + 0.22 * d_ipca_surp + 0.0006 * d_dbgg_clipped
+    dy_real_s = 0.32 * (d_selic_surp - 0.50 * d_ipca_surp) + 0.0005 * d_dbgg_clipped
+    dy_real_m = 0.42 * (d_selic_surp - 0.50 * d_ipca_surp) + 0.0008 * d_dbgg_clipped
+    dy_real_l = 0.48 * (d_selic_surp - 0.50 * d_ipca_surp) + 0.0010 * d_dbgg_clipped
 
     # Pós-fixado e crédito privado CDI+
     ntnb_ultra = _duration_bond_return(cur["y_real_long_0"], dy_real_l, 8.5, 95.0, ipca_exp, 0.0)
@@ -781,21 +925,22 @@ def project_asset_returns(
     r_kdif = _duration_bond_return(cur["y_real_mid_0"] + 0.012, dy_real_m + 0.0035 * d_credit, 4.5, 26.0, ipca_exp, 0.0100)
     r_juro = _duration_bond_return(cur["y_real_mid_0"] + 0.013, dy_real_m + 0.0040 * d_credit, 4.2, 24.0, ipca_exp, 0.0100)
 
-    # Renda variável Brasil (Ibovespa, Small Caps e dividendos)
+    # Renda variável Brasil (Ibovespa, Small Caps e dividendos com sensibilidade a juro real e atividade)
     r_bova = float(np.clip(r_bvsp - 0.0010, -0.60, 0.85))
-    r_smal = float(np.clip(1.18 * r_bvsp - 0.012 * (d_selic * 100.0) - 0.0050, -0.65, 1.00))
-    r_divo = float(np.clip(0.88 * r_bvsp + 0.012 - 0.0050, -0.55, 0.85))
-    r_ndiv = float(np.clip(0.86 * r_bvsp + 0.010 - 0.0050, -0.55, 0.85))
+    r_smal = float(np.clip(1.18 * r_bvsp - 1.80 * dy_real_m + 0.65 * ibc_gap - 0.0050, -0.65, 1.00))
+    r_divo = float(np.clip(0.88 * r_bvsp + 0.012 + 0.20 * ibc_gap - 0.0050, -0.55, 0.85))
+    r_ndiv = float(np.clip(0.86 * r_bvsp + 0.010 + 0.20 * ibc_gap - 0.0050, -0.55, 0.85))
 
-    # Câmbio, renda variável global e alternativos (todos precificados em BRL)
+    # Câmbio, renda variável global e alternativos: retornos em USD guiados apenas por fatores externos,
+    # e impacto doméstico do Brasil entra exclusivamente pela conversão cambial (1 + r_fx)
     r_usdb = float(np.clip((1.0 + r_fx) * (1.0 + us_rf) - 1.0 - 0.0020, -0.55, 0.85))
-    r_us_eq_usd = float(np.clip(0.080 - 0.042 * d_risk_global, -0.35, 0.45))
-    r_wrld_usd = float(np.clip(0.075 - 0.038 * d_risk_global, -0.35, 0.42))
-    r_nasd_usd = float(np.clip(0.100 - 0.062 * d_risk_global, -0.45, 0.60))
-    r_gold_usd = float(np.clip(0.055 + 0.020 * max(0.0, d_risk_global) + 0.006 * (d_ipca * 100.0), -0.25, 0.45))
-    r_cmdb_usd = float(np.clip(0.055 + 0.010 * (d_ipca * 100.0) - 0.028 * d_risk_global, -0.35, 0.55))
-    r_agri_usd = float(np.clip(0.060 + 0.012 * (d_ipca * 100.0) - 0.022 * d_risk_global, -0.35, 0.55))
-    r_hash_usd = float(np.clip(0.140 - 0.110 * d_risk_global + 0.18 * r_bvsp, -0.65, 0.95))
+    r_us_eq_usd = float(np.clip(0.080 + 0.018 * us_growth_0 - 0.012 * us_infl_0 - 0.075 * d_risk_global, -0.35, 0.45))
+    r_wrld_usd = float(np.clip(0.075 + 0.014 * us_growth_0 + 0.012 * global_dem_0 - 0.010 * us_infl_0 - 0.068 * d_risk_global, -0.35, 0.42))
+    r_nasd_usd = float(np.clip(0.100 + 0.022 * us_growth_0 - 0.020 * us_infl_0 - 0.100 * d_risk_global, -0.45, 0.60))
+    r_gold_usd = float(np.clip(0.055 + 0.018 * gold_dem_0 + 0.014 * us_infl_0 + 0.030 * max(0.0, d_risk_global), -0.25, 0.45))
+    r_cmdb_usd = float(np.clip(0.055 + 0.024 * global_dem_0 + 0.016 * us_infl_0 - 0.042 * d_risk_global, -0.35, 0.55))
+    r_agri_usd = float(np.clip(0.060 + 0.028 * agri_dem_0 + 0.012 * us_infl_0 - 0.032 * d_risk_global, -0.35, 0.55))
+    r_hash_usd = float(np.clip(0.140 - 0.045 * global_fci_0 - 0.180 * d_risk_global, -0.65, 0.95))
 
     r_wrld = float(np.clip((1.0 + r_fx) * (1.0 + r_wrld_usd) - 1.0 - 0.0038, -0.55, 0.85))
     r_ivvb = float(np.clip((1.0 + r_fx) * (1.0 + r_us_eq_usd) - 1.0 - 0.0023, -0.55, 0.85))
@@ -836,13 +981,14 @@ def _extract_macro_scenarios(
     latest_ml: list[dict[str, Any]],
     latest_bvar: list[dict[str, Any]],
     cur: dict[str, float],
-) -> tuple[dict[str, dict[str, float]], dict[str, float]]:
-    """Constrói os vetores macro 252 DU (Regra 3 cenários, ML central/caudas, BVAR central/caudas)."""
+) -> tuple[dict[str, dict[str, float]], dict[str, float], bool]:
+    """Constrói os vetores macro 252 DU (Regra 3 cenários, ML central/caudas, BVAR central/caudas conjuntas)."""
     base_macro: dict[str, float] = {
         "ipca_12m": cur["ipca_0"],
         "selic_meta": cur["selic_0"],
         "ptax_venda": cur["ptax_0"],
         "dbgg_pib": cur["dbgg_0"],
+        "ibcbr_sa": cur.get("ibcbr_0", 100.0),
         "bvsp": cur["bvsp_0"],
     }
     pess_macro = dict(base_macro)
@@ -898,6 +1044,40 @@ def _extract_macro_scenarios(
     ml_pess, ml_mid, ml_opt = _model_triplet(latest_ml, base_macro)
     bv_pess, bv_mid, bv_opt = _model_triplet(latest_bvar, base_macro)
 
+    # Usa draws conjuntos da posteriori do BVAR (coerência multivariada nas caudas) quando disponíveis
+    bvar_joint_used = False
+    for r in latest_bvar:
+        if r.get("horizon_du") != 252:
+            continue
+        raw_j = r.get("joint_scenarios")
+        if raw_j is None and r.get("joint_scenarios_json"):
+            try:
+                raw_j = json.loads(str(r["joint_scenarios_json"]))
+            except (TypeError, ValueError):
+                raw_j = None
+        if isinstance(raw_j, dict) and isinstance(raw_j.get("pessimista"), dict) and isinstance(raw_j.get("otimista"), dict):
+            for k, v in raw_j["pessimista"].items():
+                vf = _safe_float(v, float("nan"))
+                if math.isfinite(vf):
+                    bv_pess[str(k)] = vf
+            for k, v in raw_j["otimista"].items():
+                vf = _safe_float(v, float("nan"))
+                if math.isfinite(vf):
+                    bv_opt[str(k)] = vf
+            bvar_joint_used = True
+            break
+
+    # Choque externo coerente por cenário (desacopla ativos em USD de choques puramente domésticos)
+    pess_macro["ext_shock"] = 1.0
+    base_macro["ext_shock"] = 0.0
+    opt_macro["ext_shock"] = -0.85
+    ml_pess["ext_shock"] = 1.0
+    ml_mid["ext_shock"] = 0.0
+    ml_opt["ext_shock"] = -0.85
+    bv_pess["ext_shock"] = 1.0
+    bv_mid["ext_shock"] = 0.0
+    bv_opt["ext_shock"] = -0.85
+
     scenarios = {
         "regra_pess": pess_macro,
         "regra_base": base_macro,
@@ -909,7 +1089,7 @@ def _extract_macro_scenarios(
         "bvar_mid": bv_mid,
         "bvar_opt": bv_opt,
     }
-    return scenarios, probs
+    return scenarios, probs, bvar_joint_used
 
 
 def _scenario_weights_for_mode(mode: ScenarioMode, reg_probs: dict[str, float]) -> dict[str, float]:
@@ -1219,6 +1399,9 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     _, n_ivvb = _pct("ivvb11")
     r_sp500, n_sp500 = _pct("sp500")
     r_ezu, n_ezu = _pct("ezu")
+    r_vt, n_vt = _pct("vt")
+    r_qqq, n_qqq = _pct("qqq")
+    r_btc, n_btc = _pct("btc_usd")
     r_gld, n_gld = _pct("gld")
     r_gcf, n_gcf = _pct("gold_fut")
     r_dbc, n_dbc = _pct("dbc")
@@ -1341,24 +1524,33 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     _assign("IVVB11", "ivvb11", ivvb_fb, "proxy (^GSPC em BRL)" if n_sp500 >= 10 else "indisponível")
 
     wrld_fb = (
-        asset_returns["IVVB11"] * 0.92 if n_ivvb >= 10
+        (1.0 + r_vt.fillna(0.0)) * (1.0 + fx_daily) - 1.0
+        if n_vt >= 10
         else (
-            (1.0 + 0.70 * r_sp500.fillna(0.0) + 0.30 * r_ezu.fillna(0.0)) * (1.0 + fx_daily) - 1.0
-            if (n_sp500 >= 10 and n_ezu >= 10)
-            else ivvb_fb
+            asset_returns["IVVB11"] * 0.92 if n_ivvb >= 10
+            else (
+                (1.0 + 0.70 * r_sp500.fillna(0.0) + 0.30 * r_ezu.fillna(0.0)) * (1.0 + fx_daily) - 1.0
+                if (n_sp500 >= 10 and n_ezu >= 10)
+                else ivvb_fb
+            )
         )
     )
     _assign(
         "WRLD11",
         "wrld11",
         wrld_fb,
-        "proxy (IVVB11×0,92)" if n_ivvb >= 10 else ("proxy (S&P+EZU BRL)" if n_sp500 >= 10 else "indisponível"),
+        "proxy (VT em BRL)" if n_vt >= 10 else ("proxy (IVVB11×0,92)" if n_ivvb >= 10 else ("proxy (S&P+EZU BRL)" if n_sp500 >= 10 else "indisponível")),
+    )
+    nasd_fb_bt = (
+        (1.0 + r_qqq.fillna(0.0)) * (1.0 + fx_daily) - 1.0
+        if n_qqq >= 10
+        else asset_returns["IVVB11"] * 1.25
     )
     _assign(
         "NASD11",
         "nasd11",
-        asset_returns["IVVB11"] * 1.25,
-        "proxy (IVVB11×1,25)" if (n_ivvb >= 10 or n_sp500 >= 10) else "indisponível",
+        nasd_fb_bt,
+        "proxy (QQQ em BRL)" if n_qqq >= 10 else ("proxy (IVVB11×1,25)" if (n_ivvb >= 10 or n_sp500 >= 10) else "indisponível"),
     )
 
     gold_brl_fb = (
@@ -1375,7 +1567,8 @@ def build_six_month_backtest_data(daily_df: pd.DataFrame) -> dict[str, Any]:
     _assign("CMDB11", "cmdb11", cmdb_brl_fb, "proxy (DBC em BRL)" if n_dbc >= 10 else "indisponível")
     agri_brl_fb = (1.0 + r_dba.fillna(0.0)) * (1.0 + fx_daily) - 1.0 if n_dba >= 10 else zeros
     _assign("AGRI11", "agri11", agri_brl_fb, "proxy (DBA em BRL)" if n_dba >= 10 else "indisponível")
-    _assign("HASH11", "hash11", zeros, "indisponível (aguarda coleta)")
+    hash_brl_fb = (1.0 + r_btc.fillna(0.0)) * (1.0 + fx_daily) - 1.0 if n_btc >= 10 else zeros
+    _assign("HASH11", "hash11", hash_brl_fb, "proxy (BTC-USD em BRL)" if n_btc >= 10 else "indisponível (aguarda coleta)")
 
     ret_df = pd.DataFrame(asset_returns, index=sub.index)
     ret_df["__BENCH__"] = bench_series
@@ -1534,6 +1727,9 @@ def build_calculator_data(
     r_ivvb = _mret("ivvb11")
     r_sp500 = _mret("sp500")
     r_ezu = _mret("ezu")
+    r_vt = _mret("vt")
+    r_qqq = _mret("qqq")
+    r_btc = _mret("btc_usd")
     r_gld = _mret("gld")
     r_gcf = _mret("gold_fut")
     r_dbc = _mret("dbc")
@@ -1576,11 +1772,12 @@ def build_calculator_data(
     ivvb_fb = _brl(r_sp500, fx_m)
     ivvb_comb = r_ivvb.combine_first(ivvb_fb)
     wrld_usd = (0.70 * r_sp500 + 0.30 * r_ezu).combine_first(r_sp500)
-    wrld_fb = (r_ivvb * 0.92).combine_first(_brl(wrld_usd, fx_m))
-    nasd_fb = ivvb_comb * 1.25
+    wrld_fb = _brl(r_vt, fx_m).combine_first((r_ivvb * 0.92).combine_first(_brl(wrld_usd, fx_m)))
+    nasd_fb = _brl(r_qqq, fx_m).combine_first(ivvb_comb * 1.25)
     gold_fb = _brl(r_gld.combine_first(r_gcf), fx_m)
     cmdb_fb = _brl(r_dbc, fx_m)
     agri_fb = _brl(r_dba, fx_m)
+    hash_fb = _brl(r_btc, fx_m)
 
     # Mapeamento (real, proxy_preenchimento, rótulo_proxy)
     spec_series: dict[str, tuple[pd.Series[Any], pd.Series[Any], str]] = {
@@ -1599,13 +1796,13 @@ def build_calculator_data(
         "DIVO11": (divo_raw, eq_br_fb, eq_br_lbl),
         "NDIV11": (_mret("ndiv11"), divo_comb, f"DIVO11/{eq_br_lbl}"),
         "USDB11": (_mret("usdb11"), fx_m, "USDBRL=X/PTAX"),
-        "WRLD11": (_mret("wrld11"), wrld_fb, "IVVB11×0,92 / S&P+EZU BRL"),
+        "WRLD11": (_mret("wrld11"), wrld_fb, "VT em BRL / IVVB11×0,92"),
         "IVVB11": (r_ivvb, ivvb_fb, "^GSPC em BRL"),
-        "NASD11": (_mret("nasd11"), nasd_fb, "IVVB11×1,25"),
+        "NASD11": (_mret("nasd11"), nasd_fb, "QQQ em BRL / IVVB11×1,25"),
         "GOLD11": (_mret("gold11"), gold_fb, "GLD/GC=F em BRL"),
         "CMDB11": (_mret("cmdb11"), cmdb_fb, "DBC em BRL"),
         "AGRI11": (_mret("agri11"), agri_fb, "DBA em BRL"),
-        "HASH11": (_mret("hash11"), empty_s, "sem proxy (apenas real)"),
+        "HASH11": (_mret("hash11"), hash_fb, "BTC-USD em BRL"),
     }
 
     # Descarta o primeiro mês (sem pct_change) e mantém no máximo 120 meses
@@ -1720,16 +1917,17 @@ def build_portfolio_analysis(
     latest_bvar: list[dict[str, Any]],
     monthly_df: pd.DataFrame,
     daily_df: pd.DataFrame,
+    global_outlook: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Calcula cenários de retorno dos 22 ativos e otimizações pré-computadas para o site estático."""
-    cur = _extract_current_state(conn, monthly_df, daily_df)
+    cur = _extract_current_state(conn, monthly_df, daily_df, global_outlook=global_outlook)
     cov, cov_n_obs, cov_method = estimate_asset_covariance(daily_df)
     vols = np.sqrt(np.maximum(np.diag(cov), 1e-8))
     w_mkt = np.array([a.mkt_weight for a in PORTFOLIO_ASSETS], dtype=float)
     w_mkt = w_mkt / np.sum(w_mkt)
     risk_free = max(0.02, cur["selic_0"] / 100.0)
 
-    macro_scens, reg_probs = _extract_macro_scenarios(latest_scenarios, latest_ml, latest_bvar, cur)
+    macro_scens, reg_probs, bvar_joint_used = _extract_macro_scenarios(latest_scenarios, latest_ml, latest_bvar, cur)
     asset_scen_map: dict[str, dict[str, float]] = {
         k: project_asset_returns(m, cur) for k, m in macro_scens.items()
     }
@@ -1936,6 +2134,9 @@ def build_portfolio_analysis(
             "ptax_0": round(cur["ptax_0"], 2),
             "bvsp_0": round(cur["bvsp_0"], 0),
             "dbgg_0_pct": round(cur["dbgg_0"], 2),
+            "ibcbr_0": round(cur["ibcbr_0"], 2),
+            "be_2y_0_pct": round(cur["be_2y_0"], 2),
+            "us_rec_prob_0_pct": round(cur["us_rec_prob_0"] * 100.0, 1),
             "y_pre_long_0_pct": round(cur["y_pre_long_0"] * 100.0, 2),
             "y_real_short_0_pct": round(cur["y_real_short_0"] * 100.0, 2),
             "y_real_mid_0_pct": round(cur["y_real_mid_0"] * 100.0, 2),
@@ -1947,6 +2148,7 @@ def build_portfolio_analysis(
             "regra_probs": {k: round(v * 100.0, 1) for k, v in reg_probs.items()},
             "has_ml": any(m.get("horizon_du") == 252 for m in latest_ml),
             "has_bvar": any(b.get("horizon_du") == 252 for b in latest_bvar),
+            "bvar_joint_tails": bvar_joint_used,
         },
         "options": {
             "scenario_modes": [{"id": k, "label": v} for k, v in SCENARIO_MODE_LABELS.items()],
