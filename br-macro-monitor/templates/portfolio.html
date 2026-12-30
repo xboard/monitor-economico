@@ -14,7 +14,7 @@
   <div class="field">
     <div class="field-label-row">
       <label for="pf-scenario-mode">Fonte dos cenários / views</label>
-      <button type="button" class="info-tip info-tip-left" aria-label="Sobre fonte dos cenários">i<span class="info-tip-box">Define quais projeções de 252 DU entram no cálculo: <strong>Combinado</strong> usa 50% nos 3 cenários Regra, 25% no ML Ridge e 25% no BVAR; <strong>Apenas Regra</strong> usa só Pessimista/Base/Otimista; <strong>Apenas ML + BVAR</strong> divide 50%/50% entre os modelos estatísticos.</span></button>
+      <button type="button" class="info-tip info-tip-left" aria-label="Sobre fonte dos cenários">i<span class="info-tip-box">Define quais projeções de 252 DU entram no cálculo: <strong>Combinado</strong> usa 50% nos 3 cenários Regra, 25% no ML Ridge e 25% no BVAR; <strong>Apenas Regra</strong> combina Pessimista/Base/Otimista pelas probabilidades calibradas; <strong>Apenas Pessimista / Base / Otimista</strong> aplica 100% de peso no cenário individual escolhido (útil para testes de convicção ou estresse); <strong>Apenas ML + BVAR</strong> divide 50%/50% entre os modelos estatísticos.</span></button>
     </div>
     <select id="pf-scenario-mode" class="select"></select>
     <div class="pf-param-inline" aria-hidden="true">

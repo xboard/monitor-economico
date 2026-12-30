@@ -145,11 +145,23 @@ def test_build_portfolio_analysis_and_strict_json(tmp_path: Path) -> None:
         daily_df=pd.DataFrame(),
     )
     assert len(payload["assets"]) == 22
-    assert set(payload["scenario_matrices"].keys()) == {"combinado", "regra", "ml_bvar"}
+    assert set(payload["scenario_matrices"].keys()) == {
+        "combinado",
+        "regra",
+        "regra_pess",
+        "regra_base",
+        "regra_opt",
+        "ml_bvar",
+    }
     assert len(payload["scenario_matrices"]["regra"]["rows"]) == 3
+    for single_mode in ("regra_pess", "regra_base", "regra_opt"):
+        s_rows = payload["scenario_matrices"][single_mode]["rows"]
+        assert len(s_rows) == 1
+        assert s_rows[0]["scenario_id"] == single_mode
+        assert s_rows[0]["prob_pct"] == 100.0
     assert len(payload["scenario_matrices"]["ml_bvar"]["rows"]) == 6
     assert len(payload["scenario_matrices"]["combinado"]["rows"]) == 9
-    assert len(payload["configs"]) == 3 * 3 * 3 * 2
+    assert len(payload["configs"]) == 6 * 3 * 3 * 2
     inputs = payload["inputs"]
     assert len(inputs["tickers"]) == 22
     assert len(inputs["w_mkt"]) == 22

@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linprog, minimize
 
-ScenarioMode = Literal["combinado", "regra", "ml_bvar"]
+ScenarioMode = Literal["combinado", "regra", "regra_pess", "regra_base", "regra_opt", "ml_bvar"]
 TargetMode = Literal["selic", "ipca", "nominal_0"]
 ConfidenceMode = Literal["calibrada", "baixa", "alta"]
 CapMode = Literal["diversificado", "flexivel"]
@@ -370,6 +370,9 @@ CAP_VALUES: dict[CapMode, float] = {
 SCENARIO_MODE_LABELS: dict[ScenarioMode, str] = {
     "combinado": "Combinado (Regra 50% + ML 25% + BVAR 25%)",
     "regra": "Apenas Regra (Pessimista / Base / Otimista)",
+    "regra_pess": "Apenas Cenário Pessimista (Regra 100%)",
+    "regra_base": "Apenas Cenário Base (Regra 100%)",
+    "regra_opt": "Apenas Cenário Otimista (Regra 100%)",
     "ml_bvar": "Apenas ML (Ridge) + BVAR (Minnesota)",
 }
 
@@ -910,6 +913,8 @@ def _extract_macro_scenarios(
 
 
 def _scenario_weights_for_mode(mode: ScenarioMode, reg_probs: dict[str, float]) -> dict[str, float]:
+    if mode in ("regra_pess", "regra_base", "regra_opt"):
+        return {mode: 1.0}
     if mode == "regra":
         return {
             "regra_pess": reg_probs["pessimista"],
@@ -1780,7 +1785,7 @@ def build_portfolio_analysis(
     # Pré-computa todas as combinações de controles (100% client-side instantâneo no GitHub Pages)
     configs: dict[str, Any] = {}
     scenario_matrices: dict[str, Any] = {}
-    sc_modes: tuple[ScenarioMode, ...] = ("combinado", "regra", "ml_bvar")
+    sc_modes: tuple[ScenarioMode, ...] = ("combinado", "regra", "regra_pess", "regra_base", "regra_opt", "ml_bvar")
     tgt_modes: tuple[TargetMode, ...] = ("selic", "ipca", "nominal_0")
     conf_modes: tuple[ConfidenceMode, ...] = ("calibrada", "baixa", "alta")
     cap_modes: tuple[CapMode, ...] = ("diversificado", "flexivel")
@@ -1814,7 +1819,7 @@ def build_portfolio_analysis(
             },
         }
         # Dispersão entre os centros de cada fonte de modelo calibra a confiança de Idzorek
-        if sm == "regra":
+        if sm in ("regra", "regra_pess", "regra_base", "regra_opt"):
             model_centers = np.array(
                 [[asset_scen_map[sc][t] for t in ASSET_TICKERS] for sc in ("regra_pess", "regra_base", "regra_opt")],
                 dtype=float,

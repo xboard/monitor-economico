@@ -58,7 +58,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       el.innerHTML = list.map((it) => `<option value="${it.id}">${it.label}</option>`).join('');
     };
-    fillSelect(scSel, opts.scenario_modes, false);
+    const scenarioModeOpts = (opts.scenario_modes || []).slice();
+    const extraRegraModes = [
+      { id: 'regra_pess', label: 'Apenas Cenário Pessimista (Regra 100%)' },
+      { id: 'regra_base', label: 'Apenas Cenário Base (Regra 100%)' },
+      { id: 'regra_opt', label: 'Apenas Cenário Otimista (Regra 100%)' },
+    ];
+    const regraIdx = scenarioModeOpts.findIndex((it) => it.id === 'regra');
+    let insertAt = regraIdx >= 0 ? regraIdx + 1 : scenarioModeOpts.length;
+    extraRegraModes.forEach((item) => {
+      if (!scenarioModeOpts.some((it) => it.id === item.id)) {
+        scenarioModeOpts.splice(insertAt, 0, item);
+        insertAt += 1;
+      }
+    });
+    fillSelect(scSel, scenarioModeOpts, false);
     fillSelect(tgtSel, opts.target_modes, Boolean(jsInputs));
     fillSelect(confSel, opts.confidence_modes, Boolean(jsInputs));
     fillSelect(capSel, opts.cap_modes, Boolean(jsInputs));
@@ -461,9 +475,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const pB = (rp.base || 55) / pSum;
       const pO = (rp.otimista || 21) / pSum;
       const defs = [
-        ['regra_pess', 'Regra — Pessimista', 'Regra', mode === 'regra' ? pP : (mode === 'combinado' ? 0.5 * pP : 0)],
-        ['regra_base', 'Regra — Base', 'Regra', mode === 'regra' ? pB : (mode === 'combinado' ? 0.5 * pB : 0)],
-        ['regra_opt', 'Regra — Otimista', 'Regra', mode === 'regra' ? pO : (mode === 'combinado' ? 0.5 * pO : 0)],
+        ['regra_pess', 'Regra — Pessimista', 'Regra', mode === 'regra_pess' ? 1.0 : (mode === 'regra' ? pP : (mode === 'combinado' ? 0.5 * pP : 0))],
+        ['regra_base', 'Regra — Base', 'Regra', mode === 'regra_base' ? 1.0 : (mode === 'regra' ? pB : (mode === 'combinado' ? 0.5 * pB : 0))],
+        ['regra_opt', 'Regra — Otimista', 'Regra', mode === 'regra_opt' ? 1.0 : (mode === 'regra' ? pO : (mode === 'combinado' ? 0.5 * pO : 0))],
         ['ml_pess', 'ML Ridge — Estresse (IC 80%)', 'ML (Ridge)', mode === 'ml_bvar' ? 0.10 : (mode === 'combinado' ? 0.05 : 0)],
         ['ml_mid', 'ML Ridge — Central', 'ML (Ridge)', mode === 'ml_bvar' ? 0.30 : (mode === 'combinado' ? 0.15 : 0)],
         ['ml_opt', 'ML Ridge — Favorável (IC 80%)', 'ML (Ridge)', mode === 'ml_bvar' ? 0.10 : (mode === 'combinado' ? 0.05 : 0)],

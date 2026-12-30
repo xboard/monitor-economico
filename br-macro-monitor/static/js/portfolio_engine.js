@@ -918,6 +918,9 @@
   }
 
   function scenarioWeightsForMode(mode, regProbs) {
+    if (mode === 'regra_pess' || mode === 'regra_base' || mode === 'regra_opt') {
+      return { [mode]: 1.0 };
+    }
     const pP = regProbs.pessimista ?? 0.24;
     const pB = regProbs.base ?? 0.55;
     const pO = regProbs.otimista ?? 0.21;
@@ -942,7 +945,7 @@
     scenOrder.forEach((sc, idx) => { byId[sc] = fullRetMatrix[idx]; });
     let centers;
     let baseC;
-    if (scenarioMode === 'regra') {
+    if (scenarioMode === 'regra' || scenarioMode === 'regra_pess' || scenarioMode === 'regra_base' || scenarioMode === 'regra_opt') {
       centers = [byId.regra_pess, byId.regra_base, byId.regra_opt];
       baseC = 0.65;
     } else if (scenarioMode === 'ml_bvar') {
