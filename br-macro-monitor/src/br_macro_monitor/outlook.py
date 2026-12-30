@@ -710,8 +710,9 @@ def generate_outlook(
                     base_val += 0.15 * float(np.clip(td_pre_selic_spread - 0.60, -3.5, 3.5)) * scale
                 # Reação de Taylor suave ao desvio do próprio IPCA projetado vs Focus/meta e atividade
                 if "ipca_12m" in h_base:
-                    ipca_ref = h_fmed.get("ipca_12m") if h_fmed.get("ipca_12m") is not None else IPCA_TARGET_CENTER
-                    taylor_pi = float(np.clip(0.25 * (h_base["ipca_12m"] - float(ipca_ref)), -0.60, 0.75))
+                    ipca_fmed = h_fmed.get("ipca_12m")
+                    ipca_ref = ipca_fmed if ipca_fmed is not None else IPCA_TARGET_CENTER
+                    taylor_pi = float(np.clip(0.25 * (h_base["ipca_12m"] - ipca_ref), -0.60, 0.75))
                     base_val += taylor_pi * scale
                 if "ibcbr_sa" in h_base and cur_map.get("ibcbr_sa", 0.0) > 0:
                     ibc_ann_pct = ((h_base["ibcbr_sa"] / cur_map["ibcbr_sa"] - 1.0) / max(scale, 0.25)) * 100.0
