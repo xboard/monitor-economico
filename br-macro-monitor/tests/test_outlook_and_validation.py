@@ -13,6 +13,7 @@ from br_macro_monitor.db import (
     init_db,
     upsert_raw_focus,
     upsert_raw_ipeadata,
+    upsert_raw_market,
     upsert_raw_sgs,
     upsert_raw_tesouro,
 )
@@ -160,11 +161,15 @@ def test_outlook_incorporates_embi_country_risk(tmp_path: Path) -> None:
             init_db(conn)
             _seed_synthetic_history(conn)
             ipea_rows = []
-            for dt in pd.date_range("2022-01-31", "2024-06-30", freq="ME"):
-                iso = dt.date().isoformat()
+            mkt_rows = []
+            for i, dt in enumerate(pd.date_range("2022-01-31", "2024-06-30", freq="ME")):
+                iso = min(dt.date(), date(2024, 6, 28)).isoformat()
                 val = tail_embi if iso >= "2024-04-01" else 220.0 + (dt.month % 5) * 4.0
                 ipea_rows.append(("embi_brasil", "JPM366_EMBI366", iso, val, iso))
+                bvsp_px = 110000.0 + 450.0 * i
+                mkt_rows.append(("^BVSP", iso, bvsp_px, bvsp_px, 1_000_000.0, iso))
             upsert_raw_ipeadata(conn, ipea_rows)
+            upsert_raw_market(conn, mkt_rows)
             conn.commit()
             res = generate_outlook(conn, settings, as_of_date=date(2024, 6, 28), run_type="live")
             assert res is not None
