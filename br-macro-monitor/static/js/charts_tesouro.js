@@ -377,8 +377,8 @@
 
     if (metaEl && activeTopTab === 'tesouro') {
       const modeLabel = tdData.source_mode === 'api_e_csv'
-        ? 'CSV Tesouro Transparente + API oficial Tesouro Direto'
-        : 'CSV oficial Tesouro Transparente (fallback)';
+        ? 'CSV Tesouro Transparente + Portal Tesouro Direto'
+        : 'CSV oficial Tesouro Transparente';
       metaEl.textContent = `Referência oficial: ${fmtDateBr(tdData.ref_date)} · ${sum.total_bonds} títulos vigentes (${sum.buyable_bonds} abertos p/ compra) · Fonte: ${modeLabel}.`;
     }
 
@@ -495,8 +495,8 @@
     const sum = tdData.summary || {};
     if (srcEl) {
       const srcDesc = tdData.source_mode === 'api_e_csv'
-        ? `Fontes oficiais: Tesouro Transparente (CSV) + API Tesouro Direto${tdData.api_timestamp ? ` (${tdData.api_timestamp.replace('T', ' ').slice(0, 16)})` : ''}`
-        : 'Fonte oficial: Tesouro Transparente (precotaxatesourodireto.csv) · API indisponível no build (status derivado do CSV)';
+        ? `Fontes oficiais: Tesouro Transparente (CSV) + Portal Tesouro Direto${tdData.api_timestamp ? ` (${tdData.api_timestamp.replace('T', ' ').slice(0, 16)})` : ''}`
+        : 'Fonte oficial: Tesouro Transparente (precotaxatesourodireto.csv) · status derivado do CSV';
       srcEl.textContent = `${srcDesc} · Data base: ${fmtDateBr(tdData.ref_date)}`;
     }
 

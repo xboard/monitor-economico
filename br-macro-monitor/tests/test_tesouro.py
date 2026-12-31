@@ -9,7 +9,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from br_macro_monitor.collectors import parse_tesouro_api_json, parse_tesouro_csv
+from br_macro_monitor.collectors import (
+    parse_tesouro_api_json,
+    parse_tesouro_csv,
+    parse_tesouro_portal_csvs,
+)
 from br_macro_monitor.db import init_db, upsert_raw_tesouro, upsert_raw_tesouro_meta
 from br_macro_monitor.reporting import _write_json
 from br_macro_monitor.tesouro import build_tesouro_direto_data, classify_tesouro_bond
@@ -89,6 +93,56 @@ def test_parse_tesouro_api_json_extracts_status_and_metadata() -> None:
     assert meta_rows[0][4] == "BRSTNCNTB342"
     assert meta_rows[1][0] == "Tesouro IGPM+ com Juros Semestrais"
     assert meta_rows[1][6] == 0  # apenas resgate
+
+
+def test_parse_tesouro_portal_csvs_merges_investir_and_resgatar() -> None:
+    investir_csv = "\n".join(
+        [
+            "Título;Rentabilidade anual;Investimento mínimo;Preço unitário de investimento;Vencimento",
+            "Tesouro Selic 2031;SELIC + 0,1078%;R$ 165,00;R$ 16.500,00;01/03/2031",
+            "Tesouro IPCA+ 2035;IPCA + 7,05%;R$ 23,50;R$ 2.350,50;15/05/2035",
+            "Tesouro RendA+ 2050;IPCA + 6,85%;R$ 11,20;R$ 1.120,00;15/12/2069",
+        ]
+    ).encode("utf-8-sig")
+    resgatar_csv = "\n".join(
+        [
+            "Título;Rentabilidade anual;Preço unitário de resgate;Vencimento",
+            "Tesouro Selic 2027;SELIC + 0,0400%;R$ 16.200,00;01/03/2027",
+            "Tesouro Selic 2031;SELIC + 0,1178%;R$ 16.480,00;01/03/2031",
+            "Tesouro IPCA+ 2035;IPCA + 7,17%;R$ 2.320,10;15/05/2035",
+            "Tesouro IGP-M+ com Juros Semestrais 2031;IGP-M + 6,10%;R$ 6.200,00;01/01/2031",
+        ]
+    ).encode("utf-8")
+
+    rows = parse_tesouro_portal_csvs(investir_csv, resgatar_csv, ref_date="2026-01-02")
+    by_key = {(r[0], r[1]): r for r in rows}
+
+    # Selic 2027 existe apenas em resgatar -> available_buy == 0
+    sel27 = by_key[("Tesouro Selic", "2027-03-01")]
+    assert sel27[6] == 0
+    assert sel27[7] == 1
+    assert sel27[9] == 0.04
+    assert sel27[11] == 16200.0
+
+    # IPCA+ 2035 existe em ambos -> compra + resgate + mínimo
+    ip35 = by_key[("Tesouro IPCA+", "2035-05-15")]
+    assert ip35[5] == "IPCA"
+    assert ip35[6] == 1
+    assert ip35[8] == 7.05
+    assert ip35[9] == 7.17
+    assert ip35[10] == 2350.50
+    assert ip35[11] == 2320.10
+    assert ip35[12] == 23.50
+
+    # RendA+ normalizado para o tipo do CSV oficial
+    assert ("Tesouro Renda+ Aposentadoria Extra", "2069-12-15") in by_key
+    # IGP-M+ normalizado para IGPM+
+    igpm = by_key[("Tesouro IGPM+ com Juros Semestrais", "2031-01-01")]
+    assert igpm[5] == "IGPM"
+    assert igpm[6] == 0
+
+    # Resposta HTML (WAF) deve ser descartada com segurança
+    assert parse_tesouro_portal_csvs(b"<!DOCTYPE html><html>Blocked</html>", None) == []
 
 
 def test_classify_tesouro_bond_conv_dates_and_coupons() -> None:

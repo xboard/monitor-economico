@@ -47,6 +47,9 @@ def _safe_float(val: Any) -> float | None:
 def _norm_key(bond_type: str, maturity_date: str) -> str:
     txt = unicodedata.normalize("NFKD", str(bond_type or "")).encode("ascii", "ignore").decode("ascii")
     norm_type = " ".join(txt.lower().split())
+    norm_type = norm_type.replace("igp-m", "igpm").replace("c/ juros", "com juros")
+    if norm_type.startswith("tesouro renda+"):
+        norm_type = "tesouro renda+"
     return f"{norm_type}|{str(maturity_date or '')[:10]}"
 
 
@@ -795,7 +798,7 @@ def build_tesouro_direto_data(
         "source_mode": source_mode,
         "sources": {
             "csv": "Tesouro Transparente (precotaxatesourodireto.csv)",
-            "api": "Tesouro Direto API (treasurybondsinfo.json)" if source_mode == "api_e_csv" else None,
+            "api": "Portal Tesouro Direto (Investir/Resgatar CSV)" if source_mode == "api_e_csv" else None,
         },
         "summary": {
             "total_bonds": len(bonds_out),

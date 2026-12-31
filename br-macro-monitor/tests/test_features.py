@@ -10,6 +10,7 @@ from br_macro_monitor.db import (
     db_session,
     init_db,
     upsert_raw_fred,
+    upsert_raw_ipeadata,
     upsert_raw_market,
     upsert_raw_sgs,
     upsert_raw_tesouro,
@@ -166,3 +167,64 @@ def test_tesouro_breakeven_coupon_complement_flag(tmp_path: Path) -> None:
         assert row_bullet["tesouro_be_2y_comp"] == 0.0
         assert row_bullet["tesouro_be_5y_comp"] == 0.0
 
+
+def test_embi_causal_fred_proxy_splice_and_dgs5_spread(tmp_path: Path) -> None:
+    db_path = tmp_path / "embi_splice.db"
+    with db_session(db_path) as conn:
+        init_db(conn)
+        bdays = pd.bdate_range("2024-05-01", "2024-12-31")
+        ipea_rows = []
+        fred_rows = []
+        td_rows = []
+        for dt in bdays:
+            iso = dt.date().isoformat()
+            # Ipeadata EMBI+ oficial encerra em 2024-07-30 com último valor 228 bps
+            if iso <= "2024-07-30":
+                ipea_rows.append(("embi_brasil", "JPM366_EMBI366", iso, 228.0, iso))
+            # Após outubro/2024 simula estresse forte no EM OAS e VXEWZ
+            stress = 1.5 if iso >= "2024-11-01" else 0.0
+            fred_rows.extend([
+                ("BAMLEMCBPIOAS", iso, 2.40 + stress, iso),
+                ("VXEWZCLS", iso, 30.0 + stress * 12.0, iso),
+                ("DGS5", iso, 4.10, iso),
+                ("DGS10", iso, 4.50, iso),
+            ])
+            td_rows.extend([
+                ("Tesouro Prefixado", "2027-01-01", iso, 11.4, 11.5, 800.0, 798.0, iso),
+                ("Tesouro Prefixado", "2031-01-01", iso, 12.1, 12.2, 520.0, 518.0, iso),
+            ])
+        upsert_raw_ipeadata(conn, ipea_rows)
+        upsert_raw_fred(conn, fred_rows)
+        upsert_raw_tesouro(conn, td_rows)
+        conn.commit()
+
+        daily_full, monthly_full = build_macro_panels(conn)
+        row_last_real = daily_full[daily_full["ref_date"] == "2024-07-30"].iloc[0]
+        row_first_proxy = daily_full[daily_full["ref_date"] == "2024-07-31"].iloc[0]
+        row_stress = daily_full[daily_full["ref_date"] == "2024-12-20"].iloc[0]
+
+        # Histórico oficial preservado intacto até 30/07/2024
+        assert row_last_real["embi_brasil"] == 228.0
+        assert row_last_real["embi_is_proxy"] == 0.0
+
+        # Transição contínua em 31/07/2024 sem salto artificial (calibrada na sobreposição de 60 DU)
+        assert row_first_proxy["embi_is_proxy"] == 1.0
+        assert abs(float(row_first_proxy["embi_brasil"]) - 228.0) < 5.0
+
+        # Estresse pós-novembro eleva o proxy significativamente
+        assert row_stress["embi_is_proxy"] == 1.0
+        assert float(row_stress["embi_brasil"]) > 310.0
+
+        # Spread BR-EUA 5a usa DGS5 (4.10) em vez de DGS10 (4.50)
+        assert float(row_first_proxy["dgs5"]) == 4.10
+        assert abs(float(row_first_proxy["tesouro_br_us_spread_5y"]) - (float(row_first_proxy["tesouro_pre_5y"]) - 4.10)) < 1e-6
+
+        # Mensal preserva continuidade após julho/2024
+        row_dec = monthly_full[monthly_full["ref_month"] == "2024-12"].iloc[0]
+        assert pd.notna(row_dec["embi_brasil"])
+        assert row_dec["embi_is_proxy"] == 1.0
+
+        # Sem look-ahead: corte em 2024-07-30 usa apenas EMBI+ oficial (nenhum ponto proxy)
+        daily_cut, _ = build_macro_panels(conn, as_of_date="2024-07-30")
+        assert (daily_cut["embi_is_proxy"] == 0.0).all()
+        assert daily_cut["embi_brasil"].max() == 228.0

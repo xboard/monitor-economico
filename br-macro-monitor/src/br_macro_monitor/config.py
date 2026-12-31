@@ -59,6 +59,7 @@ class IpeadataSeriesSpec:
     unit: str
     label_pt: str
     description: str
+    discontinued_after: str | None = None
 
 
 SGS_SERIES: tuple[SGSSeriesSpec, ...] = (
@@ -126,6 +127,7 @@ FOCUS_ENDPOINTS: tuple[FocusEndpointSpec, ...] = (
 FRED_SERIES: tuple[FredSeriesSpec, ...] = (
     # EUA — Curva, política monetária e risco
     FredSeriesSpec("DGS10", "Treasury 10Y (EUA)", "% a.a.", "Rendimento dos títulos do Tesouro dos EUA de 10 anos"),
+    FredSeriesSpec("DGS5", "Treasury 5Y (EUA)", "% a.a.", "Rendimento dos títulos do Tesouro dos EUA de 5 anos (par de prazo do spread soberano BR–EUA 5a)"),
     FredSeriesSpec("DGS2", "Treasury 2Y (EUA)", "% a.a.", "Rendimento dos títulos do Tesouro dos EUA de 2 anos"),
     FredSeriesSpec("T10Y2Y", "Spread 10Y - 2Y (EUA)", "p.p.", "Inclinação da curva soberana norte-americana"),
     FredSeriesSpec("DFII10", "Treasury Real 10Y / TIPS (EUA)", "% a.a.", "Juro real de 10 anos nos EUA (principal driver do Ouro)"),
@@ -134,8 +136,10 @@ FRED_SERIES: tuple[FredSeriesSpec, ...] = (
     FredSeriesSpec("FEDFUNDS", "Fed Funds Rate", "% a.a.", "Taxa básica efetiva do Federal Reserve"),
     FredSeriesSpec("BAMLH0A0HYM2", "Spread High Yield (EUA)", "p.p.", "Prêmio de risco de crédito corporativo high yield EUA (ICE BofA)"),
     FredSeriesSpec("BAMLC0A0CM", "Spread Crédito IG (EUA)", "p.p.", "Prêmio de risco de crédito grau de investimento EUA (ICE BofA OAS)"),
+    FredSeriesSpec("BAMLEMCBPIOAS", "Spread Crédito Emergentes (EM OAS)", "p.p.", "ICE BofA Emerging Markets Corporate Plus Index OAS em USD sobre Treasuries (base do proxy Risco-País pós-07/2024)"),
     FredSeriesSpec("NFCI", "Condições Financeiras EUA (NFCI)", "z-score", "Chicago Fed National Financial Conditions Index (positivo = mais restritivo)"),
     FredSeriesSpec("VIXCLS", "VIX", "pts", "Volatilidade implícita de 30 dias do S&P 500"),
+    FredSeriesSpec("VXEWZCLS", "Volatilidade ETF Brasil (VXEWZ)", "pts", "CBOE Brazil ETF Volatility Index — volatilidade implícita 30d do EWZ (aversão a risco Brasil no proxy pós-07/2024)"),
     FredSeriesSpec("DTWEXBGS", "Dólar Global (Broad)", "Índice", "Índice amplo do dólar americano ponderado pelo comércio"),
     # EUA — Inflação, atividade e emprego
     FredSeriesSpec("CPIAUCSL", "CPI Total (EUA)", "Índice", "Índice de preços ao consumidor EUA (base YoY)"),
@@ -214,8 +218,13 @@ IPEADATA_SERIES: tuple[IpeadataSeriesSpec, ...] = (
         sercodigo="JPM366_EMBI366",
         frequency="D",
         unit="bps",
-        label_pt="Risco-País (EMBI+ Brasil)",
-        description="Spread soberano EMBI+ Brasil calculado pelo J.P. Morgan via Ipeadata (pontos-base)",
+        label_pt="Risco-País EMBI+ Brasil (histórico até 07/2024 · estendido via FRED)",
+        description=(
+            "Spread soberano EMBI+ Brasil (J.P. Morgan via Ipeadata, encerrado em 30/07/2024); "
+            "a partir de 31/07/2024 a série analítica é estendida causalmente via proxy FRED "
+            "(BAMLEMCBPIOAS + VXEWZCLS + spread soberano Pre 5a − DGS5)"
+        ),
+        discontinued_after="2024-07-30",
     ),
 )
 
@@ -265,6 +274,14 @@ TESOURO_CSV_URL = (
     "796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv"
 )
 
+TESOURO_PORTAL_INVESTIR_CSV_URL = (
+    "https://www.tesourodireto.com.br/documents/d/guest/rendimento-investir-csv?download=true"
+)
+TESOURO_PORTAL_RESGATAR_CSV_URL = (
+    "https://www.tesourodireto.com.br/documents/d/guest/rendimento-resgatar-csv?download=true"
+)
+
+# Endpoint JSON legado descontinuado pela B3/Tesouro Direto (HTTP 410 Gone); mantido apenas para compatibilidade
 TESOURO_API_URL = (
     "https://www.tesourodireto.com.br/json/br/com/b3/tesourodireto/"
     "service/api/treasurybondsinfo.json"

@@ -169,13 +169,13 @@
         </tr>
         <tr>
           <td><strong>Stress da Curva TD</strong> (<code>tesouro_curve_stress_score</code>)</td>
-          <td>Média z-score 36m de (Breakeven 2a − Focus), Juro Real 5a (IPCA+), Δ3m Real Longo e (Pre 5a − Treasury 10Y)</td>
+          <td>Média z-score 36m de (Breakeven 2a − Focus), Juro Real 5a (IPCA+), Δ3m Real Longo e (Pre 5a − Treasury 5Y <code>DGS5</code>)</td>
           <td>+0,10</td>
           <td>[−2,0; +2,0]</td>
         </tr>
         <tr>
-          <td><strong>Risco-País EMBI+ Brasil</strong> (<code>embi_zscore</code>)</td>
-          <td><code>zscore_36m</code> do EMBI+ Brasil (<code>JPM366_EMBI366</code>, Ipeadata OData v4, em bps)</td>
+          <td><strong>Risco-País Brasil (EMBI+ / Proxy)</strong> (<code>embi_zscore</code>)</td>
+          <td><code>zscore_36m</code> da série contínua em bps: EMBI+ oficial (<code>JPM366_EMBI366</code> até 30/07/2024) + proxy causal FRED (<code>BAMLEMCBPIOAS</code> + <code>VXEWZCLS</code> + Pre 5a − <code>DGS5</code>) a partir de 31/07/2024</td>
           <td>+0,09</td>
           <td>[−2,0; +2,0]</td>
         </tr>
@@ -204,8 +204,8 @@
 </section>
 
 <section class="panel prose-panel">
-  <h2>Indicadores Externos: EUA, Global, Ouro, Agro &amp; Risco-País (EMBI+)</h2>
-  <p>O painel amplia a coleta gratuita via <strong>FRED</strong> (24 séries), <strong>yfinance</strong> (25 ativos) e <strong>Ipeadata OData v4</strong> (<code>JPM366_EMBI366</code> — EMBI+ Brasil, sem necessidade de chave de API) para monitorar o ciclo norte-americano, o risco-país soberano, a demanda global (Zona do Euro, China, emergentes e metais industriais), os fundamentos reais do <strong>Ouro</strong> e a dinâmica das <strong>commodities agrárias</strong>. Todas as transformações (YoY, MoM, rácios e z-scores móveis de 36 meses) são estritamente causais (<code>ffill</code> controlado, sem <code>bfill</code>).</p>
+  <h2>Indicadores Externos: EUA, Global, Ouro, Agro &amp; Risco-País (EMBI+ / Proxy FRED)</h2>
+  <p>O painel amplia a coleta gratuita via <strong>FRED</strong> (29 séries), <strong>yfinance</strong> (44 ativos) e <strong>Ipeadata OData v4</strong> (<code>JPM366_EMBI366</code> — histórico oficial do EMBI+ Brasil até 30/07/2024, quando o J.P. Morgan encerrou a distribuição gratuita via Ipeadata) para monitorar o ciclo norte-americano, o risco-país soberano, a demanda global (Zona do Euro, China, emergentes e metais industriais), os fundamentos reais do <strong>Ouro</strong> e a dinâmica das <strong>commodities agrárias</strong>. Como o Ipeadata descontinuou a atualização do <code>JPM366_EMBI366</code> após julho/2024, a série <code>embi_brasil</code> é estendida diariamente de forma <strong>estritamente causal</strong> a partir de 31/07/2024 usando três fontes oficiais abertas do FRED: spread de crédito emergente em USD (<code>BAMLEMCBPIOAS</code> × 100 bps, peso 55%), volatilidade implícita do ETF Brasil (<code>VXEWZCLS</code>, peso 45%) e ajuste soberano doméstico (<code>Tesouro Prefixado 5a − Treasury 5Y DGS5</code>), calibrados em nível pela mediana da razão EMBI+/proxy nos últimos 60 dias úteis de sobreposição até 30/07/2024 (flag <code>embi_is_proxy = 1</code>, sem salto artificial e sem <em>look-ahead</em>). Todas as transformações (YoY, MoM, rácios e z-scores móveis de 36 meses) são estritamente causais (<code>ffill</code> controlado, sem <code>bfill</code>).</p>
   <div class="table-wrap">
     <table class="data-table">
       <thead>

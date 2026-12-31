@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const kpiTips = {
       tesouro_be_2y: 'Inflação implícita de 2 anos (equação de Fisher entre Tesouro Prefixado 2a e IPCA+ 2a bullet). Incorpora expectativa de inflação + prêmio de risco.',
       tesouro_be_5y: 'Inflação implícita de 5 anos (equação de Fisher entre Tesouro Prefixado 5a e IPCA+ 5a bullet). Mede ancoragem inflacionária e prêmio fiscal de médio prazo.',
-      embi_brasil: 'Risco-país soberano (J.P. Morgan EMBI+ Brasil via Ipeadata, em pontos-base sobre Treasuries EUA). Alimenta probabilidades de estresse, PTAX, Ibovespa e spreads de crédito.',
+      embi_brasil: 'Risco-país soberano em bps: histórico oficial J.P. Morgan EMBI+ Brasil (Ipeadata até 30/07/2024) estendido causalmente via proxy FRED (BAMLEMCBPIOAS + VXEWZCLS + spread Pre 5a − DGS5). Alimenta probabilidades de estresse, PTAX, Ibovespa e spreads de crédito.',
     };
     const kpis = data.kpis || [];
     const ordered = primaryIds.map((id) => kpis.find((k) => k.indicator_id === id)).filter(Boolean);

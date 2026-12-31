@@ -111,10 +111,10 @@
     <div class="panel-head">
       <div>
         <div class="panel-title-row">
-          <h2>Risco-País (EMBI+ Brasil) vs. Spread Soberano BR–EUA 5a &amp; Juro Real 5a</h2>
-          <button type="button" class="info-tip info-tip-left" aria-label="Como ler EMBI+ Brasil e spread soberano">i<span class="info-tip-box"><strong>O que mostra:</strong> o <strong>EMBI+ Brasil</strong> (J.P. Morgan / Ipeadata, em pontos-base sobre Treasuries dos EUA) comparado ao diferencial de juro nominal 5a BR–EUA e ao juro real do Tesouro IPCA+ 5a.<br /><br /><strong>Como ler:</strong> alta do EMBI+ acima de ~250–300 bps indica elevação direta da percepção de risco soberano, pressionando dólar, crédito privado e bolsa doméstica; queda sustentada abaixo de ~180 bps reflete compressão de prêmio de risco.</span></button>
+          <h2>Risco-País (EMBI+ / Proxy FRED) vs. Spread Soberano BR–EUA 5a &amp; Juro Real 5a</h2>
+          <button type="button" class="info-tip info-tip-left" aria-label="Como ler Risco-País e spread soberano">i<span class="info-tip-box"><strong>O que mostra:</strong> o histórico oficial do <strong>EMBI+ Brasil</strong> (J.P. Morgan / Ipeadata até 30/07/2024, linha contínua) estendido diariamente de forma estritamente causal (linha tracejada) via <strong>Proxy FRED</strong> — combinando <code>BAMLEMCBPIOAS</code> (spread de crédito EM em USD), <code>VXEWZCLS</code> (volatilidade implícita do ETF Brasil) e o diferencial soberano local <code>Pre 5a − Treasury 5Y (DGS5)</code>, ancorado na mediana de sobreposição de 60 dias úteis.<br /><br /><strong>Como ler:</strong> alta acima de ~250–300 bps indica elevação direta da percepção de risco soberano, pressionando dólar, crédito privado e bolsa doméstica; queda sustentada abaixo de ~180 bps reflete compressão de prêmio de risco.</span></button>
         </div>
-        <div class="panel-sub">Fonte: Ipeadata (JPM366_EMBI366) &amp; Tesouro Direto / FRED. Alterne entre histórico mensal e diário.</div>
+        <div class="panel-sub">Linha contínua: EMBI+ oficial (Ipeadata até 07/2024) · Tracejada: proxy causal FRED (EM OAS + VXEWZ + Pre 5a − DGS5).</div>
       </div>
       <div class="table-controls">
         <select id="embi-freq-select" class="select" aria-label="Frequência do EMBI+ Brasil">

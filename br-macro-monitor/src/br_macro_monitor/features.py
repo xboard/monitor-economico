@@ -30,6 +30,68 @@ def _safe_zscore(series: pd.Series, window: int = 60, min_periods: int = 12) -> 
     return (series - mu) / sd.replace(0.0, np.nan)
 
 
+def _splice_embi_country_risk(
+    embi_ipea: pd.Series,
+    em_oas: pd.Series,
+    vxewz: pd.Series,
+    br_us_spread_5y: pd.Series,
+    *,
+    last_raw_ipea_dt: pd.Timestamp | None = None,
+) -> tuple[pd.Series, pd.Series]:
+    """Estende causalmente o EMBI+ Brasil (encerrado em 30/07/2024 no Ipeadata) via proxy FRED.
+
+    Combina séries oficiais gratuitas do FRED (ICE BofA EM Corporate Plus OAS em bps e
+    CBOE Brazil ETF Volatility Index VXEWZCLS) com o diferencial soberano local Pre 5a − DGS5,
+    ancorando o nível pela mediana da razão EMBI+/proxy nos últimos até 60 dias úteis de
+    sobreposição estritamente <= last_raw_ipea_dt (zero look-ahead bias e transição contínua).
+    """
+    idx = embi_ipea.index
+    oas_num = pd.to_numeric(em_oas, errors="coerce")
+    c_oas = (oas_num * 100.0).where(oas_num > 0.0)
+    vx_num = pd.to_numeric(vxewz, errors="coerce")
+    c_vx = (55.0 + 6.0 * vx_num).where(vx_num > 0.0)
+
+    has_oas = c_oas.notna()
+    has_vx = c_vx.notna()
+    raw_proxy = pd.Series(np.nan, index=idx, dtype=float)
+    both = has_oas & has_vx
+    raw_proxy.loc[both] = 0.55 * c_oas.loc[both] + 0.45 * c_vx.loc[both]
+    raw_proxy.loc[has_oas & ~has_vx] = c_oas.loc[has_oas & ~has_vx]
+    raw_proxy.loc[~has_oas & has_vx] = c_vx.loc[~has_oas & has_vx]
+
+    br_spread_num = pd.to_numeric(br_us_spread_5y, errors="coerce")
+    br_tilt = (12.0 * (br_spread_num - 7.5)).clip(-45.0, 90.0).fillna(0.0)
+    raw_proxy = (raw_proxy + br_tilt).clip(60.0, 1200.0)
+
+    ipea_num = pd.to_numeric(embi_ipea, errors="coerce")
+    valid_ipea = ipea_num.dropna()
+
+    if valid_ipea.empty:
+        is_proxy = pd.Series(np.where(raw_proxy.notna(), 1.0, np.nan), index=idx, dtype=float)
+        return raw_proxy, is_proxy
+
+    cutoff_dt = last_raw_ipea_dt if last_raw_ipea_dt is not None else pd.Timestamp(str(valid_ipea.index.max()))
+    hist_mask = idx <= cutoff_dt
+    post_mask = idx > cutoff_dt
+
+    overlap_mask = hist_mask & ipea_num.notna() & raw_proxy.notna() & (raw_proxy > 0.0) & (ipea_num > 0.0)
+    if bool(overlap_mask.any()):
+        ratios = (ipea_num.loc[overlap_mask] / raw_proxy.loc[overlap_mask]).tail(60)
+        scale = float(np.clip(float(ratios.median()), 0.55, 1.80))
+    else:
+        scale = 1.0
+
+    proxy_scaled = (raw_proxy * scale).clip(60.0, 1200.0)
+    spliced = ipea_num.copy()
+    is_proxy = pd.Series(np.where(ipea_num.notna(), 0.0, np.nan), index=idx, dtype=float)
+
+    use_proxy = post_mask & proxy_scaled.notna()
+    spliced.loc[use_proxy] = proxy_scaled.loc[use_proxy]
+    is_proxy.loc[use_proxy] = 1.0
+
+    return spliced, is_proxy
+
+
 def _extract_focus_annual_daily(
     conn: sqlite3.Connection,
     endpoint: str,
@@ -413,10 +475,12 @@ def build_macro_panels(
 
     fred_map = {
         "dgs10": "DGS10",
+        "dgs5": "DGS5",
         "dgs2": "DGS2",
         "t10y2y": "T10Y2Y",
         "fedfunds": "FEDFUNDS",
         "vix": "VIXCLS",
+        "vxewz": "VXEWZCLS",
         "dtwexbgs": "DTWEXBGS",
         "brent_spot": "DCOILBRENTEU",
         "dfii10": "DFII10",
@@ -424,13 +488,19 @@ def build_macro_panels(
         "t10yie": "T10YIE",
         "hy_spread": "BAMLH0A0HYM2",
         "ig_spread": "BAMLC0A0CM",
+        "em_oas": "BAMLEMCBPIOAS",
         "nfci": "NFCI",
     }
     for col, sid in fred_map.items():
         _assign_ffill(col, fred_piv, sid, limit=25)
 
-    # Ipeadata (Risco-País EMBI+ Brasil em bps)
+    # Ipeadata (Risco-País EMBI+ Brasil histórico em bps; continuação pós-07/2024 feita abaixo via proxy FRED)
     _assign_ffill("embi_brasil", ipea_piv, "embi_brasil", limit=15)
+    last_raw_ipea_dt: pd.Timestamp | None = None
+    if not ipea_piv.empty and "embi_brasil" in ipea_piv.columns:
+        valid_raw_ipea = ipea_piv["embi_brasil"].dropna()
+        if not valid_raw_ipea.empty:
+            last_raw_ipea_dt = pd.Timestamp(str(valid_raw_ipea.index.max()))
 
     # Rácios relativos de metais (termômetros causais de apetite por risco e ciclo industrial)
     daily["gold_silver_ratio"] = np.where(
@@ -518,8 +588,18 @@ def build_macro_panels(
     daily["tesouro_pre_selic_spread"] = (
         daily["tesouro_pre_2y"].combine_first(daily["tesouro_pre_short"]) - daily["selic_meta"]
     )
+    us_5y_ref = daily["dgs5"].combine_first(daily["dgs10"])
     daily["tesouro_br_us_spread_5y"] = (
-        daily["tesouro_pre_5y"].combine_first(daily["tesouro_pre_long"]) - daily["dgs10"]
+        daily["tesouro_pre_5y"].combine_first(daily["tesouro_pre_long"]) - us_5y_ref
+    )
+
+    # Extensão estritamente causal do EMBI+ Brasil após encerramento no Ipeadata (30/07/2024)
+    daily["embi_brasil"], daily["embi_is_proxy"] = _splice_embi_country_risk(
+        daily["embi_brasil"],
+        daily["em_oas"],
+        daily["vxewz"],
+        daily["tesouro_br_us_spread_5y"],
+        last_raw_ipea_dt=last_raw_ipea_dt,
     )
 
     # Índice composto de condições financeiras globais (positivo = mais restritivo)
@@ -793,7 +873,8 @@ def build_macro_panels(
         "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
         "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
         "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
-        "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb", "embi_brasil",
+        "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb",
+        "embi_brasil", "embi_is_proxy", "dgs5", "vxewz", "em_oas",
     ]
     daily_out = daily_out[daily_cols]
 
@@ -833,7 +914,8 @@ def build_macro_panels(
         "pim_pf", "pim_yoy", "pmc_varejo", "pmc_yoy",
         "nfsp_primario_pib", "conta_corrente_pib", "reservas_int",
         "ic_br", "ic_br_yoy", "focus_dbgg_y0", "focus_primario_y0", "emb",
-        "embi_brasil", "embi_delta_3m", "embi_zscore",
+        "embi_brasil", "embi_is_proxy", "embi_delta_3m", "embi_zscore",
+        "dgs5", "vxewz", "em_oas",
     ]
     monthly_out = monthly_out[monthly_cols]
 
@@ -852,8 +934,8 @@ def _semantic_signal(indicator_id: str, current: float, delta_3m: float | None, 
         return "neutro"
     if indicator_id in {
         "ipca_12m", "cores_mean_12m_est", "ipca_difusao", "ipca_15", "ipca_servicos_sub",
-        "dbgg_pib", "nfsp_primario_pib", "desocupacao_pnad", "embi_brasil",
-        "vix", "dgs10", "ptax_venda",
+        "dbgg_pib", "nfsp_primario_pib", "desocupacao_pnad", "embi_brasil", "vxewz", "em_oas",
+        "vix", "dgs10", "dgs5", "ptax_venda",
         "us_cpi_yoy", "us_core_pce_yoy", "hy_spread", "ig_spread", "nfci",
         "us_unrate", "us_inflation_score", "gold_demand_score",
         "tesouro_be_2y", "tesouro_be_5y", "tesouro_ipca_5y", "tesouro_curve_stress_score",
@@ -889,7 +971,9 @@ def compute_indicators_summary(monthly_df: pd.DataFrame) -> pd.DataFrame:
         ("curve_slope_pre", "Inclinação Pre (Longo−Curto)", "Juros", "p.p."),
         ("tesouro_ipca_5y", "Juro Real 5a (IPCA+)", "Juros", "% a.a."),
         ("tesouro_curve_stress_score", "Score Stress da Curva TD", "Juros", "z-score"),
-        ("embi_brasil", "Risco-País (EMBI+ Brasil)", "Fiscal", "bps"),
+        ("embi_brasil", "Risco-País (EMBI+ / Proxy)", "Fiscal", "bps"),
+        ("vxewz", "Volatilidade ETF Brasil (VXEWZ)", "Fiscal", "pts"),
+        ("em_oas", "Spread Crédito EM (OAS)", "Global", "p.p."),
         ("ipca_12m", "IPCA 12m", "Inflação", "%"),
         ("cores_mean_12m_est", "Média dos Núcleos (12m est.)", "Inflação", "%"),
         ("ipca_15", "IPCA-15 mensal", "Inflação", "% m/m"),

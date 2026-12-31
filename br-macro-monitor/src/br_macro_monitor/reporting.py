@@ -700,7 +700,7 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
         ("curve_slope_pre", "Inclinação Pre (L−C)", "p.p.", "Diferença entre o vértice prefixado mais longo e o mais curto."),
         ("tesouro_ipca_5y", "Juro Real 5a (IPCA+)", "% a.a.", "Taxa real constante de 5 anos interpolada na curva IPCA+ bullet."),
         ("tesouro_ipca_long_delta_3m", "Δ3m Juro Real Longo", "p.p.", "Abertura (+) ou fechamento (−) trimestral do juro real longo."),
-        ("tesouro_br_us_spread_5y", "Pre 5a − Treasury 10Y", "p.p.", "Diferencial nominal entre a curva BR intermediária e o juro soberano americano."),
+        ("tesouro_br_us_spread_5y", "Pre 5a − Treasury 5Y", "p.p.", "Diferencial nominal entre a curva BR de 5 anos e o Treasury 5Y dos EUA (DGS5, fallback DGS10)."),
         ("tesouro_curve_stress_score", "Score Stress Curva TD", "z-score", "Média causal 36m de breakeven−Focus, juro real 5a, Δ3m real longo e spread BR−EUA."),
     ]
     tesouro_curve_signals: list[dict[str, Any]] = []

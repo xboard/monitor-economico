@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import logging
 import math
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -23,8 +25,9 @@ from br_macro_monitor.config import (
     IPEADATA_SERIES,
     MARKET_TICKERS,
     SGS_SERIES,
-    TESOURO_API_URL,
     TESOURO_CSV_URL,
+    TESOURO_PORTAL_INVESTIR_CSV_URL,
+    TESOURO_PORTAL_RESGATAR_CSV_URL,
     Settings,
 )
 from br_macro_monitor.db import (
@@ -430,12 +433,231 @@ def parse_tesouro_csv(
 
 
 def _normalize_tesouro_bond_type(name: str) -> str:
-    """Converte o nome completo da API (ex.: 'Tesouro IPCA+ 2035') para a chave do CSV."""
+    """Converte o nome completo (ex.: 'Tesouro IPCA+ 2035') para a chave canônica do CSV."""
     cleaned = " ".join(str(name or "").split()).strip()
     if not cleaned:
         return ""
     # Remove ano final (ex.: 'Tesouro Renda+ Aposentadoria Extra 2065' -> 'Tesouro Renda+ Aposentadoria Extra')
-    return re.sub(r"\s+(?:19|20)\d{2}$", "", cleaned).strip()
+    base = re.sub(r"\s+(?:19|20)\d{2}$", "", cleaned).strip()
+    base = re.sub(r"\bIGP-M\+", "IGPM+", base, flags=re.IGNORECASE)
+    base = re.sub(r"\bc/\s*Juros Semestrais", "com Juros Semestrais", base, flags=re.IGNORECASE)
+    if base.lower() in {"tesouro renda+", "tesouro renda+ aposentadoria"}:
+        return "Tesouro Renda+ Aposentadoria Extra"
+    return base
+
+
+def _norm_ascii_header(text: str) -> str:
+    raw = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode("ascii")
+    return " ".join(raw.lower().split())
+
+
+def _parse_portal_money(raw: Any) -> float | None:
+    if raw is None:
+        return None
+    txt = str(raw).replace("R$", "").replace("\xa0", " ").strip()
+    return _safe_float(txt)
+
+
+def _parse_portal_rate(raw: Any) -> tuple[float | None, str | None]:
+    if raw is None:
+        return None, None
+    txt = " ".join(str(raw).replace("\xa0", " ").split()).strip()
+    if not txt or txt in {"-", "--", "N/A"}:
+        return None, None
+    up = txt.upper()
+    indexer: str | None = None
+    if "IPCA" in up:
+        indexer = "IPCA"
+    elif "SELIC" in up:
+        indexer = "SELIC"
+    elif "IGP-M" in up or "IGPM" in up:
+        indexer = "IGPM"
+    elif "%" in up:
+        indexer = "PREFIXADO"
+
+    # Extrai taxa numérica (ex.: 'IPCA + 7,05%', 'SELIC + 0,1078%', 'IPCA - 0,15%', '13,22%')
+    m = re.search(r"([+-])?\s*(\d+(?:[.,]\d+)?)\s*%?", txt)
+    if not m:
+        return None, indexer
+    sign = -1.0 if m.group(1) == "-" else 1.0
+    val = _safe_float(m.group(2))
+    return (sign * val if val is not None else None), indexer
+
+
+def _parse_portal_date(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    txt = str(raw).strip()
+    if not txt:
+        return None
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(txt[:10], fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def _decode_csv_text(content: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            txt = content.decode(enc)
+            if txt.strip():
+                return txt
+        except UnicodeDecodeError:
+            continue
+    return ""
+
+
+def _parse_portal_single_csv(content: bytes | None) -> list[dict[str, Any]]:
+    if not content:
+        return []
+    text = _decode_csv_text(content)
+    if not text:
+        return []
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return []
+    # Rejeita respostas HTML (ex.: página de erro / desafio WAF retornada com 200)
+    first_low = lines[0].lstrip().lower()
+    if first_low.startswith(("<!doctype", "<html")):
+        return []
+    sep = ";" if lines[0].count(";") >= lines[0].count(",") else ","
+    reader = csv.DictReader(io.StringIO("\n".join(lines)), delimiter=sep)
+    if not reader.fieldnames:
+        return []
+
+    norm_fields = {_norm_ascii_header(f): f for f in reader.fieldnames if f}
+
+    def _find_col(*keywords: str) -> str | None:
+        for kw in keywords:
+            for nh, orig in norm_fields.items():
+                if kw in nh:
+                    return orig
+        return None
+
+    c_title = _find_col("titulo", "nome")
+    c_mat = _find_col("vencimento")
+    c_rate = _find_col("rentabilidade", "taxa")
+    c_min = _find_col("minimo")
+    c_pu = _find_col("preco", "pu", "unitario")
+    if not (c_title and c_mat):
+        return []
+
+    parsed: list[dict[str, Any]] = []
+    for row in reader:
+        bond_name = " ".join(str(row.get(c_title) or "").split()).strip()
+        mat_dt = _parse_portal_date(row.get(c_mat))
+        if not bond_name or not mat_dt:
+            continue
+        rate_val, indexer = _parse_portal_rate(row.get(c_rate)) if c_rate else (None, None)
+        pu_val = _parse_portal_money(row.get(c_pu)) if c_pu else None
+        min_val = _parse_portal_money(row.get(c_min)) if c_min else None
+        parsed.append(
+            {
+                "bond_name": bond_name,
+                "bond_type": _normalize_tesouro_bond_type(bond_name),
+                "maturity_date": mat_dt,
+                "rate": rate_val,
+                "indexer": indexer,
+                "pu": pu_val,
+                "min_inv_amt": min_val,
+            }
+        )
+    return parsed
+
+
+def parse_tesouro_portal_csvs(
+    investir_content: bytes | None,
+    resgatar_content: bytes | None,
+    *,
+    ref_date: str | None = None,
+    ingested_at: str | None = None,
+) -> list[tuple[Any, ...]]:
+    """Combina os CSVs oficiais Investir e Resgatar do portal Tesouro Direto em linhas para raw_tesouro_meta."""
+    now_iso = ingested_at or utc_now_iso()
+    eff_ref = ref_date or date.today().isoformat()
+    inv_rows = _parse_portal_single_csv(investir_content)
+    res_rows = _parse_portal_single_csv(resgatar_content)
+    if not inv_rows and not res_rows:
+        return []
+
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _key_for(item: dict[str, Any]) -> tuple[str, str]:
+        return (str(item["bond_type"]), str(item["maturity_date"]))
+
+    for item in res_rows:
+        k = _key_for(item)
+        pu_s = item.get("pu")
+        merged[k] = {
+            "bond_type": item["bond_type"],
+            "maturity_date": item["maturity_date"],
+            "bond_name": item["bond_name"],
+            "indexer": item.get("indexer"),
+            "available_buy": 0,
+            "available_sell": 1 if (pu_s is None or float(pu_s) > 0.0) else 0,
+            "buy_rate": None,
+            "sell_rate": item.get("rate"),
+            "buy_pu": None,
+            "sell_pu": pu_s,
+            "min_inv_amt": None,
+        }
+
+    for item in inv_rows:
+        k = _key_for(item)
+        pu_b = item.get("pu")
+        rate_b = item.get("rate")
+        avail_b = 1 if (pu_b is not None and float(pu_b) > 0.0 and rate_b is not None) else 0
+        rec = merged.get(k)
+        if rec is None:
+            merged[k] = {
+                "bond_type": item["bond_type"],
+                "maturity_date": item["maturity_date"],
+                "bond_name": item["bond_name"],
+                "indexer": item.get("indexer"),
+                "available_buy": avail_b,
+                "available_sell": 1,
+                "buy_rate": rate_b,
+                "sell_rate": None,
+                "buy_pu": pu_b,
+                "sell_pu": None,
+                "min_inv_amt": item.get("min_inv_amt"),
+            }
+        else:
+            rec["bond_name"] = item["bond_name"] or rec["bond_name"]
+            rec["indexer"] = item.get("indexer") or rec.get("indexer")
+            rec["available_buy"] = avail_b
+            rec["buy_rate"] = rate_b
+            rec["buy_pu"] = pu_b
+            rec["min_inv_amt"] = item.get("min_inv_amt")
+
+    out: list[tuple[Any, ...]] = []
+    for rec in merged.values():
+        features_json = json.dumps({"source": "portal_tesouro_direto_csv"}, ensure_ascii=False)
+        out.append(
+            (
+                rec["bond_type"],
+                rec["maturity_date"],
+                eff_ref,
+                rec["bond_name"],
+                None,  # isin_code (não publicado no CSV do portal)
+                rec["indexer"],
+                int(rec["available_buy"]),
+                int(rec["available_sell"]),
+                rec["buy_rate"],
+                rec["sell_rate"],
+                rec["buy_pu"],
+                rec["sell_pu"],
+                rec["min_inv_amt"],
+                0.01,  # min_red_qty padrão do Tesouro Direto (1% do título)
+                None,  # conv_date inferido pela classificação contratual
+                now_iso,
+                features_json,
+                now_iso,
+            )
+        )
+    return out
 
 
 def parse_tesouro_api_json(
@@ -546,7 +768,7 @@ def parse_tesouro_api_json(
 
 
 def collect_tesouro(conn: Any, settings: Settings) -> SourceResult:
-    """Coleta taxas indicativas e PUs do Tesouro Direto (CSV oficial + API treasurybondsinfo.json)."""
+    """Coleta taxas indicativas e PUs do Tesouro Direto (CSV Tesouro Transparente + CSVs do Portal)."""
     res = SourceResult(source="tesouro_direto", status="ok")
     history_cutoff = settings.history_start_date
     weekly_before = date.today() - timedelta(days=settings.tesouro_retention_days)
@@ -575,26 +797,56 @@ def collect_tesouro(conn: Any, settings: Settings) -> SourceResult:
             res.details["history_cutoff"] = history_cutoff.isoformat()
             res.details["weekly_before"] = weekly_before.isoformat()
 
-            # Enriquecimento oficial opcional via API JSON do Tesouro Direto (resiliente a bloqueios)
-            try:
-                api_resp = client.get(
-                    TESOURO_API_URL,
-                    headers={
-                        "User-Agent": "Mozilla/5.0 (compatible; br-macro-monitor/1.0)",
-                        "Accept": "application/json",
-                    },
-                    timeout=min(max(settings.http_timeout_seconds, 15.0), 30.0),
-                )
-                api_resp.raise_for_status()
-                api_payload = api_resp.json()
-                meta_rows, _ = parse_tesouro_api_json(api_payload, ingested_at=now_iso)
+            # Enriquecimento oficial opcional via CSVs Investir/Resgatar do portal Tesouro Direto
+            # (substitui o endpoint legado treasurybondsinfo.json descontinuado com HTTP 410 Gone)
+            portal_headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/csv,text/plain,*/*;q=0.8",
+                "Referer": "https://www.tesourodireto.com.br/",
+            }
+            portal_timeout = min(max(settings.http_timeout_seconds, 15.0), 30.0)
+            inv_bytes: bytes | None = None
+            res_bytes: bytes | None = None
+            portal_errs: list[str] = []
+
+            for label_p, url_p in (
+                ("investir", TESOURO_PORTAL_INVESTIR_CSV_URL),
+                ("resgatar", TESOURO_PORTAL_RESGATAR_CSV_URL),
+            ):
+                try:
+                    p_resp = client.get(url_p, headers=portal_headers, timeout=portal_timeout)
+                    p_resp.raise_for_status()
+                    if label_p == "investir":
+                        inv_bytes = p_resp.content
+                    else:
+                        res_bytes = p_resp.content
+                except Exception as p_exc:  # noqa: BLE001
+                    portal_errs.append(f"{label_p}: {p_exc}")
+
+            meta_rows = parse_tesouro_portal_csvs(
+                inv_bytes,
+                res_bytes,
+                ref_date=date.today().isoformat(),
+                ingested_at=now_iso,
+            )
+            if meta_rows:
+                # Se ambos os CSVs (Investir + Resgatar) responderam, limpa snapshot anterior obsoleto
+                if inv_bytes and res_bytes:
+                    conn.execute("DELETE FROM raw_tesouro_meta")
                 meta_upserted = upsert_raw_tesouro_meta(conn, meta_rows)
-                res.details["api_status"] = "ok"
+                res.details["api_status"] = "portal_csv"
                 res.details["api_bonds"] = meta_upserted
-            except Exception as api_exc:  # noqa: BLE001
+            else:
                 res.details["api_status"] = "fallback_csv"
-                res.details["api_error"] = str(api_exc)
-                logger.info("API Tesouro Direto indisponível; mantendo fallback CSV oficial: %s", api_exc)
+                if portal_errs:
+                    res.details["api_error"] = "; ".join(portal_errs)
+                logger.info(
+                    "CSVs do Portal Tesouro Direto indisponíveis; mantendo base CSV oficial do Tesouro Transparente (%s)",
+                    "; ".join(portal_errs) if portal_errs else "sem registros válidos",
+                )
     except Exception as exc:  # noqa: BLE001
         res.status = "error"
         res.errors.append(str(exc))
@@ -725,6 +977,27 @@ def collect_ipeadata(conn: Any, settings: Settings, start_date: date | None = No
 
     with httpx.Client(timeout=settings.http_timeout_seconds, follow_redirects=True, headers=headers) as client:
         for spec in IPEADATA_SERIES:
+            if spec.discontinued_after:
+                try:
+                    existing_row = conn.execute(
+                        "SELECT MAX(ref_date), COUNT(*) FROM raw_ipeadata WHERE series_name = ?",
+                        (spec.name,),
+                    ).fetchone()
+                except Exception:  # noqa: BLE001
+                    existing_row = None
+                if (
+                    existing_row
+                    and existing_row[0]
+                    and str(existing_row[0]) >= spec.discontinued_after
+                    and int(existing_row[1]) > 0
+                ):
+                    loaded[spec.name] = 0
+                    res.details[f"{spec.name}_note"] = (
+                        f"histórico preservado até {existing_row[0]} "
+                        "(série encerrada no Ipeadata; continuação via proxy FRED)"
+                    )
+                    continue
+
             urls = (
                 f"https://www.ipeadata.gov.br/api/odata4/ValoresSerie(SERCODIGO='{spec.sercodigo}')",
                 f"https://www.ipeadata.gov.br/api/odata4/Metadados('{spec.sercodigo}')/Valores",
@@ -767,7 +1040,13 @@ def collect_ipeadata(conn: Any, settings: Settings, start_date: date | None = No
                     count += 1
                 loaded[spec.name] = count
                 if count == 0:
-                    res.errors.append(f"{spec.name} ({spec.sercodigo}): sem observações >= {start_iso}")
+                    if spec.discontinued_after and start_iso > spec.discontinued_after:
+                        res.details[f"{spec.name}_note"] = (
+                            f"série encerrada em {spec.discontinued_after} no Ipeadata; "
+                            "continuação via proxy FRED"
+                        )
+                    else:
+                        res.errors.append(f"{spec.name} ({spec.sercodigo}): sem observações >= {start_iso}")
             except Exception as exc:  # noqa: BLE001
                 res.errors.append(f"{spec.name} ({spec.sercodigo}): {exc}")
                 loaded[spec.name] = 0

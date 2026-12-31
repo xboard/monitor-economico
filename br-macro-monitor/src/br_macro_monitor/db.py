@@ -202,7 +202,11 @@ CREATE TABLE IF NOT EXISTS macro_panel_daily (
     qqq REAL,
     vt REAL,
     emb REAL,
-    embi_brasil REAL
+    embi_brasil REAL,
+    embi_is_proxy REAL,
+    dgs5 REAL,
+    vxewz REAL,
+    em_oas REAL
 );
 
 CREATE TABLE IF NOT EXISTS macro_panel_monthly (
@@ -344,8 +348,12 @@ CREATE TABLE IF NOT EXISTS macro_panel_monthly (
     focus_primario_y0 REAL,
     emb REAL,
     embi_brasil REAL,
+    embi_is_proxy REAL,
     embi_delta_3m REAL,
-    embi_zscore REAL
+    embi_zscore REAL,
+    dgs5 REAL,
+    vxewz REAL,
+    em_oas REAL
 );
 
 CREATE TABLE IF NOT EXISTS indicators_summary (
@@ -677,7 +685,8 @@ DAILY_MIGRATION_COLS: tuple[str, ...] = (
     "tesouro_pre_2y", "tesouro_pre_5y", "tesouro_ipca_2y", "tesouro_ipca_5y", "tesouro_ipca_10y",
     "tesouro_be_2y", "tesouro_be_5y", "tesouro_be_2y_comp", "tesouro_be_5y_comp", "curve_slope_ipca",
     "tesouro_pre_selic_spread", "tesouro_br_us_spread_5y",
-    "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb", "embi_brasil",
+    "nfci", "ig_spread", "reservas_int", "btc_usd", "qqq", "vt", "emb",
+    "embi_brasil", "embi_is_proxy", "dgs5", "vxewz", "em_oas",
 )
 
 MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
@@ -704,7 +713,8 @@ MONTHLY_MIGRATION_COLS: tuple[str, ...] = (
     "pim_pf", "pim_yoy", "pmc_varejo", "pmc_yoy",
     "nfsp_primario_pib", "conta_corrente_pib", "reservas_int",
     "ic_br", "ic_br_yoy", "focus_dbgg_y0", "focus_primario_y0", "emb",
-    "embi_brasil", "embi_delta_3m", "embi_zscore",
+    "embi_brasil", "embi_is_proxy", "embi_delta_3m", "embi_zscore",
+    "dgs5", "vxewz", "em_oas",
 )
 
 
@@ -731,7 +741,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', '9', ?)
+        VALUES ('schema_version', '10', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
         """,
         (utc_now_iso(),),

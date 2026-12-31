@@ -190,3 +190,37 @@ def test_collect_ipeadata_parses_odata_and_filters_date(
             ("embi_brasil", "JPM366_EMBI366", "2025-05-12", 228.5),
         ]
 
+
+def test_collect_ipeadata_skips_discontinued_series_when_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def _fail_client(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("Não deveria consultar Ipeadata quando o histórico até 2024-07-30 já existe")
+
+    class _NoCallClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> _NoCallClient:
+            return self
+
+        def __exit__(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+        def get(self, *args: Any, **kwargs: Any) -> Any:
+            return _fail_client()
+
+    monkeypatch.setattr(httpx, "Client", _NoCallClient)
+    settings = Settings(db_path=tmp_path / "ipea_cached.db")
+    with db_session(settings.db_path) as conn:
+        init_db(conn)
+        conn.execute(
+            "INSERT INTO raw_ipeadata (series_name, sercodigo, ref_date, value, ingested_at) "
+            "VALUES ('embi_brasil', 'JPM366_EMBI366', '2024-07-30', 228.0, '2024-08-02T00:00:00+00:00')"
+        )
+        conn.commit()
+        res = collect_ipeadata(conn, settings, start_date=date(2025, 1, 1))
+        assert res.status == "ok"
+        assert res.rows_upserted == 0
+        assert not res.errors
+        assert "embi_brasil_note" in res.details

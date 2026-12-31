@@ -67,16 +67,45 @@ document.addEventListener('DOMContentLoaded', async () => {
         const existing = window.echarts.getInstanceByDom(el);
         if (existing) existing.dispose();
       }
-      el.innerHTML = '<div class="chart-error">Aguardando coleta do EMBI+ Brasil (Ipeadata) e curva do Tesouro Direto.</div>';
+      el.innerHTML = '<div class="chart-error">Aguardando coleta do Risco-País (Ipeadata / Proxy FRED) e curva do Tesouro Direto.</div>';
       return;
     }
     el.innerHTML = '';
     const xVals = src.map((r) => r[xKey]);
-    BRMM.createChart('chart-embi-spread')?.setOption(dualAxisOpt(xVals, [
-      { name: 'EMBI+ Brasil (bps)', type: 'line', yAxisIndex: 0, data: src.map((r) => r.embi_brasil), showSymbol: false, lineStyle: { color: p.err, width: 2.2 } },
-      { name: 'Spread BR–EUA 5a (p.p.)', type: 'line', yAxisIndex: 1, data: src.map((r) => r.tesouro_br_us_spread_5y), showSymbol: false, lineStyle: { color: p.primary, width: 1.8 } },
+    const hasProxy = src.some((r) => r.embi_is_proxy === 1 && r.embi_brasil !== null && r.embi_brasil !== undefined);
+    const hasOfficial = src.some((r) => r.embi_is_proxy !== 1 && r.embi_brasil !== null && r.embi_brasil !== undefined);
+    const embiSeries = [];
+    if (hasOfficial) {
+      embiSeries.push({
+        name: hasProxy ? 'EMBI+ Brasil (oficial até 07/2024, bps)' : 'EMBI+ Brasil (bps)',
+        type: 'line',
+        yAxisIndex: 0,
+        data: src.map((r) => (r.embi_is_proxy === 1 ? null : r.embi_brasil)),
+        showSymbol: false,
+        lineStyle: { color: p.err, width: 2.2 },
+      });
+    }
+    if (hasProxy) {
+      embiSeries.push({
+        name: 'Risco-País Proxy FRED (EM OAS + VXEWZ, bps)',
+        type: 'line',
+        yAxisIndex: 0,
+        data: src.map((r, i) => {
+          if (r.embi_is_proxy === 1) return r.embi_brasil;
+          if (i + 1 < src.length && src[i + 1].embi_is_proxy === 1 && r.embi_brasil !== null && r.embi_brasil !== undefined) {
+            return r.embi_brasil;
+          }
+          return null;
+        }),
+        showSymbol: false,
+        lineStyle: { color: p.err, width: 2.2, type: [5, 3] },
+      });
+    }
+    embiSeries.push(
+      { name: 'Spread BR–EUA 5a (Pre 5a − UST 5Y, p.p.)', type: 'line', yAxisIndex: 1, data: src.map((r) => r.tesouro_br_us_spread_5y), showSymbol: false, lineStyle: { color: p.primary, width: 1.8 } },
       { name: 'Tesouro IPCA+ 5a (% a.a.)', type: 'line', yAxisIndex: 1, data: src.map((r) => r.tesouro_ipca_5y), showSymbol: false, lineStyle: { color: p.warn, width: 1.6, type: 'dashed' } },
-    ], 'bps', 'p.p. / %'));
+    );
+    BRMM.createChart('chart-embi-spread')?.setOption(dualAxisOpt(xVals, embiSeries, 'bps', 'p.p. / %'));
   };
 
   const renderAll = () => {

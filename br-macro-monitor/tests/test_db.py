@@ -113,6 +113,10 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "vt",
             "emb",
             "embi_brasil",
+            "embi_is_proxy",
+            "dgs5",
+            "vxewz",
+            "em_oas",
         } <= daily_cols
         assert {
             "us_growth_score",
@@ -142,12 +146,16 @@ def test_legacy_table_migration_adds_new_columns(tmp_path: Path) -> None:
             "focus_dbgg_y0",
             "focus_primario_y0",
             "embi_brasil",
+            "embi_is_proxy",
             "embi_delta_3m",
             "embi_zscore",
+            "dgs5",
+            "vxewz",
+            "em_oas",
         } <= monthly_cols
         bvar_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(bvar_forecasts)").fetchall()}
         assert "joint_scenarios_json" in bvar_cols
         assert conn.execute("SELECT selic_meta FROM macro_panel_daily WHERE ref_date = '2025-01-02'").fetchone()[0] == 12.25
         meta_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(raw_tesouro_meta)").fetchall()}
         assert {"bond_type", "maturity_date", "isin_code", "available_buy", "min_inv_amt", "conv_date"} <= meta_cols
-        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "9"
+        assert conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()[0] == "10"
