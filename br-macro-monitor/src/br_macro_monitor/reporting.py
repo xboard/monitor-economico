@@ -916,7 +916,11 @@ def export_site_data(conn: sqlite3.Connection, settings: Settings) -> dict[str, 
     calculadora_data = build_calculator_data(daily_df=daily_calc_df, monthly_df=monthly_df)
     _write_json(out_dir / "calculadora.json", calculadora_data)
 
-    tesouro_direto_data = build_tesouro_direto_data(conn)
+    tesouro_direto_data = build_tesouro_direto_data(
+        conn,
+        latest_scenarios=latest_scenarios,
+        monthly_df=monthly_df,
+    )
     _write_json(out_dir / "tesouro_direto.json", tesouro_direto_data)
 
     report_md = generate_markdown_report(

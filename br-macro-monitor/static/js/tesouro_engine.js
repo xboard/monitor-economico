@@ -279,6 +279,7 @@
   function computeShockedRate(bond, baseRatePct, remainingYears, shocks, transmitSelic) {
     const s = shocks || {};
     const selicBps = Number(s.selicShockBps || 0);
+    const ipcaPp = Number(s.ipcaShockPp || 0);
     const parNomBps = Number(s.parallelNomBps || 0);
     const twistBps = Number(s.twistBps || 0);
     const realBps = Number(s.realRateBps || 0);
@@ -293,12 +294,16 @@
     const twistShiftBps = twistFactor * twistBps;
 
     if (bond.family === 'prefixado') {
+      // Transmissão macro opcional: Selic pesa mais no vértice curto; IPCA desloca taxa nominal (Fisher)
       const selicPassBps = transmitSelic ? Math.exp(-remainingYears / 2.2) * selicBps * 0.45 : 0.0;
-      return Math.max(0.0, baseRatePct + (parNomBps + twistShiftBps + selicPassBps) / 100.0);
+      const ipcaPassBps = transmitSelic ? Math.exp(-remainingYears / 6.0) * (ipcaPp * 100.0) * 0.55 : 0.0;
+      return Math.max(0.0, baseRatePct + (parNomBps + twistShiftBps + selicPassBps + ipcaPassBps) / 100.0);
     }
 
-    // IPCA+, RendA+, Educa+, IGPM+
-    return Math.max(-1.0, baseRatePct + (realBps + twistShiftBps * 0.65) / 100.0);
+    // IPCA+, RendA+, Educa+, IGPM+: juro real reage a (ΔSelic - ~0,48·ΔIPCA) amortecido pelo prazo
+    const realSelicPassBps = transmitSelic ? Math.exp(-remainingYears / 4.5) * selicBps * 0.25 : 0.0;
+    const realIpcaPassBps = transmitSelic ? -Math.exp(-remainingYears / 5.0) * (ipcaPp * 100.0) * 0.12 : 0.0;
+    return Math.max(-1.0, baseRatePct + (realBps + twistShiftBps * 0.65 + realSelicPassBps + realIpcaPassBps) / 100.0);
   }
 
   function priceAtDateWithScale(bond, evalDateIso, vnaAtEval, ratePct) {
@@ -441,6 +446,7 @@
     const transmitSelic = p.transmitSelic !== undefined ? Boolean(p.transmitSelic) : true;
     const shocks = {
       selicShockBps,
+      ipcaShockPp,
       parallelNomBps: Number(p.parallelNomBps || 0),
       twistBps: Number(p.twistBps || 0),
       realRateBps: Number(p.realRateBps || 0),
@@ -722,6 +728,7 @@
       const frac = i / steps;
       const dt = i === steps ? exitIso : addDaysIso(refIso, Math.round(totalDc * frac));
       if (i === 0) {
+        const q0 = getRefQuote(bond, Boolean(bond.available_buy));
         out.push({
           date: refIso,
           dc: 0,
@@ -729,6 +736,8 @@
           netPct: 0.0,
           grossVal: Number(params.investAmount || 10000),
           netVal: Number(params.investAmount || 10000),
+          exitPu: q0.pu,
+          exitRatePct: q0.ratePct,
         });
         continue;
       }
@@ -740,6 +749,8 @@
         netPct: res.netReturnPct,
         grossVal: res.totalGross,
         netVal: res.totalNet,
+        exitPu: res.exitPu,
+        exitRatePct: res.exitRatePct,
       });
     }
     return out;

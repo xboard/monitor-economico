@@ -176,3 +176,44 @@ def test_build_tesouro_direto_data_and_strict_json(tmp_path: Path) -> None:
     out = tmp_path / "tesouro_direto.json"
     _write_json(out, data)
     json.loads(out.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+
+    # Verifica integração opcional com cenários macro de 252 DU do Monitor
+    monthly_df = pd.DataFrame(
+        [
+            {"ref_month": "2025-11", "selic_meta": 12.25, "ipca_12m": 4.80, "dbgg_pib": 77.5},
+            {"ref_month": "2025-12", "selic_meta": 12.50, "ipca_12m": 4.90, "dbgg_pib": 78.2},
+        ]
+    )
+    latest_scenarios = [
+        {"horizon_du": 252, "scenario": "pessimista", "target_variable": "selic_meta", "point_forecast": 15.0, "probability": 0.28},
+        {"horizon_du": 252, "scenario": "pessimista", "target_variable": "ipca_12m", "point_forecast": 7.0, "probability": 0.28},
+        {"horizon_du": 252, "scenario": "pessimista", "target_variable": "dbgg_pib", "point_forecast": 83.0, "probability": 0.28},
+        {"horizon_du": 252, "scenario": "base", "target_variable": "selic_meta", "point_forecast": 13.0, "probability": 0.50},
+        {"horizon_du": 252, "scenario": "base", "target_variable": "ipca_12m", "point_forecast": 5.1, "probability": 0.50},
+        {"horizon_du": 252, "scenario": "base", "target_variable": "dbgg_pib", "point_forecast": 79.5, "probability": 0.50},
+        {"horizon_du": 252, "scenario": "otimista", "target_variable": "selic_meta", "point_forecast": 10.5, "probability": 0.22},
+        {"horizon_du": 252, "scenario": "otimista", "target_variable": "ipca_12m", "point_forecast": 3.8, "probability": 0.22},
+        {"horizon_du": 252, "scenario": "otimista", "target_variable": "dbgg_pib", "point_forecast": 75.5, "probability": 0.22},
+    ]
+    data_macro = build_tesouro_direto_data(
+        conn,
+        latest_scenarios=latest_scenarios,
+        monthly_df=monthly_df,
+    )
+    ms = data_macro["macro_scenarios"]
+    assert ms is not None
+    assert ms["as_of_month"] == "2025-12"
+    assert ms["selic_0_pct"] == 12.5
+    assert ms["ipca_0_pct"] == 4.9
+    sc252 = ms["scenarios_252du"]
+    assert set(sc252.keys()) == {"pessimista", "base", "otimista"}
+    assert sc252["pessimista"]["selic_shock_bps"] == 250
+    assert sc252["pessimista"]["ipca_shock_pp"] == 2.1
+    assert sc252["pessimista"]["parallel_nom_bps"] > sc252["base"]["parallel_nom_bps"] > sc252["otimista"]["parallel_nom_bps"]
+    assert sc252["pessimista"]["fiscal_nom_bps"] > 0
+    assert sc252["otimista"]["fiscal_nom_bps"] < 0
+
+    out_macro = tmp_path / "tesouro_direto_macro.json"
+    _write_json(out_macro, data_macro)
+    json.loads(out_macro.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+

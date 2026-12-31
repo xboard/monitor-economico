@@ -683,10 +683,13 @@
       <div class="panel-head">
         <div class="panel-title-row">
           <h2>Premissas Globais &amp; Choques de Cenário</h2>
-          <button type="button" class="info-tip info-tip-left" aria-label="Sobre as premissas e choques">i<span class="info-tip-box"><strong>Base:</strong> Selic e IPCA usados para acúmulo (carry) e projeção do VNA (padrões livres).<br /><br /><strong>Choques:</strong> deslocamento paralelo nominal (LTN/NTN-F), inclinação/twist (pivô 3,5 anos), juro real (IPCA+/RendA+/Educa+/IGPM+), choque de IPCA e spread LFT. Opcionalmente, o choque da Selic se propaga ao vértice curto prefixado.</span></button>
+          <button type="button" class="info-tip info-tip-left" aria-label="Sobre as premissas e choques">i<span class="info-tip-box"><strong>Base:</strong> Selic e IPCA usados para acúmulo (carry) e projeção do VNA.<br /><br /><strong>Choques:</strong> deslocamento paralelo nominal (LTN/NTN-F), inclinação/twist (pivô 3,5 anos), juro real (IPCA+/RendA+/Educa+/IGPM+), choque de IPCA e spread LFT. Com a propagação macro ativada, choques de <strong>Selic</strong> e <strong>IPCA</strong> também deslocam a taxa de mercado (MtM) de Prefixados e IPCA+ de forma coerente com a duration.<br /><br /><strong>Cenários do Monitor:</strong> aplicam diretamente as projeções de 252 DU (<em>Pessimista</em>, <em>Base</em> e <em>Otimista</em>) de Selic, IPCA e DBGG.</span></button>
         </div>
         <div class="td-preset-bar" role="group" aria-label="Cenários prontos">
           <button type="button" class="btn-secondary td-preset-btn is-active" data-td-preset="base">Base (0 bps)</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="monitor_pessimista" id="td-preset-mon-pess" hidden>Monitor: Pessimista</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="monitor_base" id="td-preset-mon-base" hidden>Monitor: Base</button>
+          <button type="button" class="btn-secondary td-preset-btn" data-td-preset="monitor_otimista" id="td-preset-mon-opt" hidden>Monitor: Otimista</button>
           <button type="button" class="btn-secondary td-preset-btn" data-td-preset="corte_selic">Corte Selic −200</button>
           <button type="button" class="btn-secondary td-preset-btn" data-td-preset="alta_juros">Alta Juros +200</button>
           <button type="button" class="btn-secondary td-preset-btn" data-td-preset="twist">Twist +150</button>
@@ -779,7 +782,7 @@
         <div class="field td-toggle-field">
           <label class="model-toggle">
             <input type="checkbox" id="td-transmit-selic" checked />
-            Transmitir choque Selic ao trecho curto Prefixado
+            Propagar choques de Selic e IPCA à curva de mercado (MtM)
           </label>
           <span class="calc-param-state" id="td-replay-note">Replay histórico carregado</span>
         </div>
@@ -825,7 +828,7 @@
         <p class="page-meta" id="td-ind-meta" style="margin-top: 10px;">—</p>
       </section>
 
-      <section class="kpi-grid" id="td-ind-kpis" aria-label="Resultados líquidos e métricas de risco"></section>
+      <section class="kpi-grid-5" id="td-ind-kpis" aria-label="Resultados líquidos, PU estimado e métricas de risco"></section>
       <section class="kpi-grid" id="td-ind-risk-kpis" aria-label="Métricas avançadas de sensibilidade e break-even"></section>
 
       <section class="split-grid">

@@ -294,21 +294,42 @@
     if (unavail) unavail.hidden = true;
     if (ws) ws.hidden = false;
 
-    // Inicializa premissas padrão derivadas da própria curva oficial do Tesouro
+    // Inicializa premissas padrão derivadas da curva oficial e da base macro do Monitor
     const sum = tdData.summary || {};
+    let fallbackIpca = 4.5;
     if (sum.implied_ipca_2y_pct !== null && sum.implied_ipca_2y_pct !== undefined) {
-      state.baseIpcaPct = Math.max(0, Math.min(15, Number(sum.implied_ipca_2y_pct)));
+      fallbackIpca = Math.max(0, Math.min(15, Number(sum.implied_ipca_2y_pct)));
     }
-    if (tdData.custody_rules && tdData.custody_rules.ref_min_wage_brl) {
-      state.minWageBrl = Number(tdData.custody_rules.ref_min_wage_brl);
-    }
-
-    // Tenta ler Selic do dia de calculadora.json se já estiver no DOM apenas como ponto inicial editável
+    let fallbackSelic = 12.5;
     if (sum.max_pre_rate_pct && sum.max_pre_rate_pct > 4) {
       const preShort = tdData.bonds.find((b) => b.family === 'prefixado' && b.available_buy);
       if (preShort && preShort.buy_rate) {
-        state.baseSelicPct = Math.round(Math.max(4, Math.min(20, Number(preShort.buy_rate) - 0.5)) * 4) / 4;
+        fallbackSelic = Math.round(Math.max(4, Math.min(20, Number(preShort.buy_rate) - 0.5)) * 4) / 4;
       }
+    }
+
+    // Fallback para builds legados onde tesouro_direto.json ainda não contém macro_scenarios
+    if (!tdData.macro_scenarios || !tdData.macro_scenarios.scenarios_252du || !Object.keys(tdData.macro_scenarios.scenarios_252du).length) {
+      try {
+        const cen = await fetchJson('data/cenarios.json');
+        const built = buildMacroScenariosFromCenarios(cen, fallbackSelic, fallbackIpca);
+        if (built) tdData.macro_scenarios = built;
+      } catch (_) {}
+    }
+
+    const ms = tdData.macro_scenarios || null;
+    if (ms && Number.isFinite(Number(ms.selic_0_pct))) {
+      state.baseSelicPct = Math.max(2, Math.min(22, Number(ms.selic_0_pct)));
+    } else {
+      state.baseSelicPct = fallbackSelic;
+    }
+    if (ms && Number.isFinite(Number(ms.ipca_0_pct))) {
+      state.baseIpcaPct = Math.max(0, Math.min(15, Number(ms.ipca_0_pct)));
+    } else {
+      state.baseIpcaPct = fallbackIpca;
+    }
+    if (tdData.custody_rules && tdData.custody_rules.ref_min_wage_brl) {
+      state.minWageBrl = Number(tdData.custody_rules.ref_min_wage_brl);
     }
 
     // Título padrão: primeiro IPCA+ aberto para compra (ou primeiro título)
@@ -336,10 +357,111 @@
       metaEl.textContent = `Referência oficial: ${fmtDateBr(tdData.ref_date)} · ${sum.total_bonds} títulos vigentes (${sum.buyable_bonds} abertos p/ compra) · Fonte: ${modeLabel}.`;
     }
 
+    syncMonitorPresetButtons();
     syncParamInputsToState();
     populateSelectors();
     bindTesouroControls();
     renderAll();
+  }
+
+  function buildMacroScenariosFromCenarios(cen, fallbackSelic, fallbackIpca) {
+    if (!cen || !Array.isArray(cen.forecasts) || !cen.forecasts.length) return null;
+    const hist = Array.isArray(cen.history_monthly) ? cen.history_monthly : [];
+    const lastNum = (key) => {
+      for (let i = hist.length - 1; i >= 0; i -= 1) {
+        const v = hist[i] && hist[i][key];
+        if (v !== null && v !== undefined && Number.isFinite(Number(v))) return Number(v);
+      }
+      return null;
+    };
+    const s0 = lastNum('selic_meta') ?? fallbackSelic;
+    const i0 = lastNum('ipca_12m') ?? fallbackIpca;
+    const d0 = lastNum('dbgg_pib') ?? 78.0;
+    const asOfMonth = hist.length ? (hist[hist.length - 1].ref_month || hist[hist.length - 1].ref_date || null) : null;
+
+    const bySc = {};
+    const probs = {};
+    cen.forecasts.forEach((row) => {
+      if (Number(row.horizon_du) !== 252) return;
+      const sc = String(row.scenario || '').trim().toLowerCase();
+      const varName = String(row.target_variable || '').trim();
+      const pt = Number(row.point_forecast);
+      if (!['pessimista', 'base', 'otimista'].includes(sc) || !Number.isFinite(pt)) return;
+      if (!bySc[sc]) bySc[sc] = {};
+      bySc[sc][varName] = pt;
+      if (row.probability !== null && row.probability !== undefined && Number.isFinite(Number(row.probability))) {
+        probs[sc] = Number(row.probability);
+      }
+    });
+
+    const labels = { pessimista: 'Pessimista', base: 'Base', otimista: 'Otimista' };
+    const scenMap = {};
+    ['pessimista', 'base', 'otimista'].forEach((sc) => {
+      const vals = bySc[sc];
+      if (!vals) return;
+      const scSelic = Number.isFinite(vals.selic_meta) ? vals.selic_meta : s0;
+      const scIpca = Number.isFinite(vals.ipca_12m) ? vals.ipca_12m : i0;
+      const scDbgg = Number.isFinite(vals.dbgg_pib) ? vals.dbgg_pib : d0;
+      const dSelic = scSelic - s0;
+      const dIpca = scIpca - i0;
+      const dDbgg = scDbgg - d0;
+      const parNomBps = Math.max(-600, Math.min(600, Math.round((0.50 * dSelic + 0.22 * dIpca + 0.06 * dDbgg) * 100)));
+      const realBps = Math.max(-500, Math.min(500, Math.round((0.42 * (dSelic - 0.50 * dIpca) + 0.08 * dDbgg) * 100)));
+      const fiscNomBps = Math.max(-300, Math.min(300, Math.round(0.06 * dDbgg * 100)));
+      const fiscRealBps = Math.max(-300, Math.min(300, Math.round(0.08 * dDbgg * 100)));
+      scenMap[sc] = {
+        label: labels[sc],
+        probability_pct: probs[sc] !== undefined ? Number((probs[sc] * 100).toFixed(1)) : null,
+        selic_pct: Number(scSelic.toFixed(2)),
+        ipca_pct: Number(scIpca.toFixed(2)),
+        dbgg_pct: Number(scDbgg.toFixed(2)),
+        selic_shock_bps: Math.round(dSelic * 100),
+        ipca_shock_pp: Number(dIpca.toFixed(2)),
+        dbgg_delta_pp: Number(dDbgg.toFixed(2)),
+        parallel_nom_bps: parNomBps,
+        real_rate_bps: realBps,
+        fiscal_nom_bps: fiscNomBps,
+        fiscal_real_bps: fiscRealBps,
+      };
+    });
+
+    if (!Object.keys(scenMap).length) return null;
+    return {
+      as_of_month: asOfMonth,
+      selic_0_pct: Number(s0.toFixed(2)),
+      ipca_0_pct: Number(i0.toFixed(2)),
+      dbgg_0_pct: Number(d0.toFixed(2)),
+      scenarios_252du: scenMap,
+    };
+  }
+
+  function defaultReplayNoteText() {
+    const sr = (tdData && tdData.stress_replays) || {};
+    const ip1 = sr.ipca && sr.ipca['1m'] ? `IPCA+ 1m: +${Math.round(sr.ipca['1m'].bps)}bp` : null;
+    const pr1 = sr.prefixado && sr.prefixado['1m'] ? `Pre 1m: +${Math.round(sr.prefixado['1m'].bps)}bp` : null;
+    return [ip1, pr1].filter(Boolean).join(' · ') || 'Sem replay histórico';
+  }
+
+  function syncMonitorPresetButtons() {
+    const scMap = (tdData && tdData.macro_scenarios && tdData.macro_scenarios.scenarios_252du) || {};
+    const defs = [
+      { id: 'td-preset-mon-pess', key: 'pessimista', fallback: 'Monitor: Pessimista' },
+      { id: 'td-preset-mon-base', key: 'base', fallback: 'Monitor: Base' },
+      { id: 'td-preset-mon-opt', key: 'otimista', fallback: 'Monitor: Otimista' },
+    ];
+    defs.forEach((d) => {
+      const btn = document.getElementById(d.id);
+      if (!btn) return;
+      const sc = scMap[d.key];
+      if (!sc) {
+        btn.hidden = true;
+        return;
+      }
+      btn.hidden = false;
+      const pTxt = sc.probability_pct !== null && sc.probability_pct !== undefined ? ` (${Math.round(sc.probability_pct)}%)` : '';
+      btn.textContent = `Monitor: ${sc.label}${pTxt}`;
+      btn.title = `Cenário ${sc.label} (252 DU) · Selic: ${fmtPct(sc.selic_pct, 2)} (${fmtSignedBps(sc.selic_shock_bps)}) · IPCA: ${fmtPct(sc.ipca_pct, 2)} (${fmtSignedPct(sc.ipca_shock_pp, 2)} p.p.) · DBGG: ${fmtPct(sc.dbgg_pct, 1)}`;
+    });
   }
 
   function renderSourceAndKpis() {
@@ -393,10 +515,7 @@
 
     const replayNote = document.getElementById('td-replay-note');
     if (replayNote) {
-      const sr = tdData.stress_replays || {};
-      const ip1 = sr.ipca && sr.ipca['1m'] ? `IPCA+ 1m: +${Math.round(sr.ipca['1m'].bps)}bp` : null;
-      const pr1 = sr.prefixado && sr.prefixado['1m'] ? `Pre 1m: +${Math.round(sr.prefixado['1m'].bps)}bp` : null;
-      replayNote.textContent = [ip1, pr1].filter(Boolean).join(' · ') || 'Sem replay histórico';
+      replayNote.textContent = defaultReplayNoteText();
     }
   }
 
@@ -917,14 +1036,28 @@
     const metaEl = document.getElementById('td-ind-meta');
     if (metaEl) {
       const sideTxt = bond.available_buy ? `compra em ${fmtBrl(sim.entryPu)} (${fmtRateWithIndexer(bond, sim.entryRatePct)})` : `base venda/resgate ${fmtBrl(sim.entryPu)} (${fmtRateWithIndexer(bond, sim.entryRatePct)})`;
-      metaEl.textContent = `${bond.display_name} · ${sideTxt} · Prazo: ${sim.dcHold} dias corridos (${sim.duHold} DU) · Resgate: ${fmtDateBr(sim.exitDateIso)} · ${bond.custody_rule}`;
+      const exitPuTxt = sim.atMaturity && bond.cashflow_type === 'renda_mensal'
+        ? 'resgate via parcelas mensais até vencimento'
+        : `PU saída est.: ${fmtBrl(sim.exitPu)} (${fmtRateWithIndexer(bond, sim.exitRatePct)})`;
+      metaEl.textContent = `${bond.display_name} · ${sideTxt} · ${exitPuTxt} · Prazo: ${sim.dcHold} dias corridos (${sim.duHold} DU) · Resgate: ${fmtDateBr(sim.exitDateIso)} · ${bond.custody_rule}`;
     }
 
     const kpi1 = document.getElementById('td-ind-kpis');
     if (kpi1) {
       const netCls = sim.netProfit >= 0 ? 'td-pos' : 'td-neg';
+      const puChgPct = sim.entryPu > 0 ? ((sim.exitPu / sim.entryPu) - 1) * 100 : 0;
+      const rateDiffBps = Math.round((sim.exitRatePct - sim.entryRatePct) * 100);
+      const isRendaMat = sim.atMaturity && bond.cashflow_type === 'renda_mensal';
+      const puValTxt = isRendaMat ? 'Liquidado (renda)' : fmtBrl(sim.exitPu);
+      const puSubTxt = isRendaMat
+        ? `Entrada: ${fmtBrl(sim.entryPu)} · Renda paga no período`
+        : (sim.atMaturity
+          ? `Vencimento · Entrada: ${fmtBrl(sim.entryPu)} (${fmtSignedPct(puChgPct, 1)})`
+          : `Hoje: ${fmtBrl(sim.entryPu)} (${fmtSignedPct(puChgPct, 1)}) · Saída: ${fmtRateWithIndexer(bond, sim.exitRatePct)} (${fmtSignedBps(rateDiffBps)})`);
+      const puCls = isRendaMat ? '' : (puChgPct >= 0 ? 'td-pos' : 'td-neg');
       kpi1.innerHTML = [
         { label: 'Valor líquido final', value: fmtBrl(sim.totalNet), sub: `Bruto: ${fmtBrl(sim.totalGross)} · Aporte: ${fmtBrl(sim.investAmount)}`, cls: '' },
+        { label: 'PU de mercado estimado', value: puValTxt, sub: puSubTxt, cls: puCls },
         { label: 'Retorno líquido (% total)', value: fmtSignedPct(sim.netReturnPct, 2), sub: `Anualizado: ${fmtSignedPct(sim.netAaPct, 2)} a.a. · Lucro: ${fmtBrl(sim.netProfit)}`, cls: netCls },
         { label: 'Custódia B3 + Impostos', value: fmtBrl(sim.totalCustody + sim.totalBroker + sim.totalIof + sim.totalIr), sub: `B3: ${fmtBrl(sim.totalCustody)} · IR (${fmtPct(sim.irBracketPct, 1)}): ${fmtBrl(sim.totalIr)}${sim.totalIof > 0.01 ? ` · IOF: ${fmtBrl(sim.totalIof)}` : ''}`, cls: '' },
         { label: 'vs. Tesouro Selic líq.', value: fmtSignedPct(sim.netReturnPct - simSelic.netReturnPct, 2), sub: `Selic líq. no período: ${fmtSignedPct(simSelic.netReturnPct, 2)} (${fmtBrl(simSelic.totalNet)})`, cls: sim.totalNet >= simSelic.totalNet ? 'td-pos' : 'td-neg' },
@@ -969,7 +1102,14 @@
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
-        formatter: (ps) => `<strong>${fmtDateBr(ps[0].axisValue)}</strong><br/>` + ps.map((p) => `${p.marker} ${p.seriesName}: <b>${fmtSignedPct(p.data, 2)}</b>`).join('<br/>'),
+        formatter: (ps) => {
+          const idx = ps[0].dataIndex;
+          const pt = tl[idx];
+          const puLine = pt && pt.exitPu !== undefined
+            ? `<br/><span style="opacity:0.85">PU est.: <b>${fmtBrl(pt.exitPu)}</b> (${escHtml(fmtRateWithIndexer(bond, pt.exitRatePct))})</span>`
+            : '';
+          return `<strong>${fmtDateBr(ps[0].axisValue)}</strong><br/>` + ps.map((p) => `${p.marker} ${p.seriesName}: <b>${fmtSignedPct(p.data, 2)}</b>`).join('<br/>') + puLine;
+        },
       },
       legend: { bottom: 0, textStyle: { color: pal.muted, fontSize: 11 } },
       grid: { left: 52, right: 16, top: 18, bottom: 48 },
@@ -1317,11 +1457,14 @@
         const ex = getHorizonExitDate(b, state.cmpHorizon, refIso);
         const s = ENGINE.simulateHolding(b, getCommonParams(refIso, ex, state.cmpAmount));
         const r = ENGINE.computeRiskMetrics(b, state.cmpAmount, refIso);
+        const puExitTxt = (s.atMaturity && b.cashflow_type === 'renda_mensal') ? 'Renda' : fmtBrl(s.exitPu);
         return `<tr>
           <td><strong>${escHtml(b.display_name)}</strong></td>
           <td>${b.available_buy ? 'Compra' : 'Resgate'}</td>
           <td class="num">${fmtDateBr(ex)}</td>
           <td class="num">${fmtRateWithIndexer(b, s.entryRatePct)}</td>
+          <td class="num">${fmtRateWithIndexer(b, s.exitRatePct)}</td>
+          <td class="num">${puExitTxt}</td>
           <td class="num">${fmtSignedPct(s.grossReturnPct, 2)}</td>
           <td class="num ${s.netProfit >= 0 ? 'td-pos' : 'td-neg'}"><strong>${fmtSignedPct(s.netReturnPct, 2)}</strong></td>
           <td class="num">${fmtSignedPct(s.netAaPct, 2)}</td>
@@ -1331,7 +1474,7 @@
           <td class="num">${b.ret_12m_pct !== null ? fmtSignedPct(b.ret_12m_pct, 2) : '—'}</td>
         </tr>`;
       }).join('');
-      tbl.innerHTML = `<table class="data-table"><thead><tr><th>Título</th><th>Status</th><th class="num">Saída</th><th class="num">Taxa base</th><th class="num">Bruto %</th><th class="num">Líq. %</th><th class="num">% a.a. líq.</th><th class="num">B3+IR+IOF</th><th class="num">Dur.</th><th class="num">DV01</th><th class="num">12m real.</th></tr></thead><tbody>${trs}</tbody></table>`;
+      tbl.innerHTML = `<table class="data-table"><thead><tr><th>Título</th><th>Status</th><th class="num">Saída</th><th class="num">Taxa base</th><th class="num">Taxa saída</th><th class="num">PU saída est.</th><th class="num">Bruto %</th><th class="num">Líq. %</th><th class="num">% a.a. líq.</th><th class="num">B3+IR+IOF</th><th class="num">Dur.</th><th class="num">DV01</th><th class="num">12m real.</th></tr></thead><tbody>${trs}</tbody></table>`;
     }
   }
 
@@ -1562,33 +1705,63 @@
 
   function applyScenarioPreset(preset) {
     const sr = (tdData && tdData.stress_replays) || {};
+    const ms = (tdData && tdData.macro_scenarios) || null;
+    const replayNote = document.getElementById('td-replay-note');
     state.shockSelicBps = 0;
     state.shockNomBps = 0;
     state.shockRealBps = 0;
     state.shockIpcaPp = 0;
     state.shockTwistBps = 0;
     state.shockLftBps = 0;
-    if (preset === 'corte_selic') {
-      state.shockSelicBps = -200;
-      state.shockNomBps = -150;
-      state.shockRealBps = -75;
-    } else if (preset === 'alta_juros') {
-      state.shockSelicBps = 200;
-      state.shockNomBps = 200;
-      state.shockRealBps = 125;
-    } else if (preset === 'twist') {
-      state.shockTwistBps = 150;
-    } else if (preset === 'choque_ipca') {
-      state.shockIpcaPp = 2.0;
-      state.shockNomBps = 125;
-    } else if (preset === 'replay_1m') {
-      state.shockNomBps = (sr.prefixado && sr.prefixado['1m']) ? Math.round(sr.prefixado['1m'].bps) : 150;
-      state.shockRealBps = (sr.ipca && sr.ipca['1m']) ? Math.round(sr.ipca['1m'].bps) : 100;
-      state.shockLftBps = (sr.selic && sr.selic['1m']) ? Math.round(sr.selic['1m'].bps) : 10;
-    } else if (preset === 'replay_3m') {
-      state.shockNomBps = (sr.prefixado && sr.prefixado['3m']) ? Math.round(sr.prefixado['3m'].bps) : 250;
-      state.shockRealBps = (sr.ipca && sr.ipca['3m']) ? Math.round(sr.ipca['3m'].bps) : 175;
-      state.shockLftBps = (sr.selic && sr.selic['3m']) ? Math.round(sr.selic['3m'].bps) : 15;
+
+    if (preset && preset.startsWith('monitor_') && ms && ms.scenarios_252du) {
+      const key = preset.replace('monitor_', '');
+      const sc = ms.scenarios_252du[key];
+      if (sc) {
+        if (Number.isFinite(Number(ms.selic_0_pct))) {
+          state.baseSelicPct = Math.max(2, Math.min(22, Number(ms.selic_0_pct)));
+        }
+        if (Number.isFinite(Number(ms.ipca_0_pct))) {
+          state.baseIpcaPct = Math.max(0, Math.min(15, Number(ms.ipca_0_pct)));
+        }
+        state.shockSelicBps = Math.max(-600, Math.min(600, Math.round(Number(sc.selic_shock_bps || 0))));
+        state.shockIpcaPp = Math.max(-4, Math.min(6, Number(sc.ipca_shock_pp || 0)));
+        if (state.transmitSelic) {
+          // Evita dupla contagem: Selic e IPCA já se propagam à curva; adiciona apenas prêmio fiscal residual
+          state.shockNomBps = Math.max(-600, Math.min(600, Math.round(Number(sc.fiscal_nom_bps || 0))));
+          state.shockRealBps = Math.max(-500, Math.min(500, Math.round(Number(sc.fiscal_real_bps || 0))));
+        } else {
+          state.shockNomBps = Math.max(-600, Math.min(600, Math.round(Number(sc.parallel_nom_bps || 0))));
+          state.shockRealBps = Math.max(-500, Math.min(500, Math.round(Number(sc.real_rate_bps || 0))));
+        }
+        if (replayNote) {
+          replayNote.textContent = `Monitor 252 DU (${sc.label}): Selic ${fmtPct(sc.selic_pct, 2)} · IPCA ${fmtPct(sc.ipca_pct, 2)} · DBGG ${fmtSignedPct(sc.dbgg_delta_pp, 1)} p.p.`;
+        }
+      }
+    } else {
+      if (preset === 'corte_selic') {
+        state.shockSelicBps = -200;
+        state.shockNomBps = -150;
+        state.shockRealBps = -75;
+      } else if (preset === 'alta_juros') {
+        state.shockSelicBps = 200;
+        state.shockNomBps = 200;
+        state.shockRealBps = 125;
+      } else if (preset === 'twist') {
+        state.shockTwistBps = 150;
+      } else if (preset === 'choque_ipca') {
+        state.shockIpcaPp = 2.0;
+        state.shockNomBps = 125;
+      } else if (preset === 'replay_1m') {
+        state.shockNomBps = (sr.prefixado && sr.prefixado['1m']) ? Math.round(sr.prefixado['1m'].bps) : 150;
+        state.shockRealBps = (sr.ipca && sr.ipca['1m']) ? Math.round(sr.ipca['1m'].bps) : 100;
+        state.shockLftBps = (sr.selic && sr.selic['1m']) ? Math.round(sr.selic['1m'].bps) : 10;
+      } else if (preset === 'replay_3m') {
+        state.shockNomBps = (sr.prefixado && sr.prefixado['3m']) ? Math.round(sr.prefixado['3m'].bps) : 250;
+        state.shockRealBps = (sr.ipca && sr.ipca['3m']) ? Math.round(sr.ipca['3m'].bps) : 175;
+        state.shockLftBps = (sr.selic && sr.selic['3m']) ? Math.round(sr.selic['3m'].bps) : 15;
+      }
+      if (replayNote) replayNote.textContent = defaultReplayNoteText();
     }
     document.querySelectorAll('.td-preset-btn').forEach((b) => {
       b.classList.toggle('is-active', b.getAttribute('data-td-preset') === preset);
@@ -1686,6 +1859,8 @@
     // Premissas e choques
     const redraw = () => {
       document.querySelectorAll('.td-preset-btn').forEach((b) => b.classList.remove('is-active'));
+      const replayNote = document.getElementById('td-replay-note');
+      if (replayNote) replayNote.textContent = defaultReplayNoteText();
       renderActiveSimView();
     };
     syncPair('td-base-selic-range', 'td-base-selic', 'baseSelicPct', redraw);

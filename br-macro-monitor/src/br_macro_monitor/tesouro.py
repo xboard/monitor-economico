@@ -337,7 +337,110 @@ def _compute_stress_replays(all_hist_df: pd.DataFrame, active_keys: dict[tuple[s
     return out
 
 
-def build_tesouro_direto_data(conn: sqlite3.Connection) -> dict[str, Any]:
+def _build_macro_scenarios_block(
+    latest_scenarios: list[dict[str, Any]] | None,
+    monthly_df: pd.DataFrame | None,
+    implied_ipca_2y: float | None,
+    short_pre_rate: float | None,
+) -> dict[str, Any] | None:
+    """Traduz os cenários calibrados de 252 DU do Monitor em choques prontos para o Tesouro Direto."""
+    selic_0: float | None = None
+    ipca_0: float | None = None
+    dbgg_0: float | None = None
+    as_of_month: str | None = None
+
+    if monthly_df is not None and not monthly_df.empty:
+        df_m = monthly_df.sort_values("ref_month") if "ref_month" in monthly_df.columns else monthly_df
+        if "ref_month" in df_m.columns and not df_m["ref_month"].dropna().empty:
+            as_of_month = str(df_m["ref_month"].dropna().iloc[-1])
+
+        def _last_num(col: str) -> float | None:
+            if col not in df_m.columns:
+                return None
+            ser = pd.to_numeric(df_m[col], errors="coerce").dropna()
+            if ser.empty:
+                return None
+            val = float(ser.iloc[-1])
+            return val if math.isfinite(val) else None
+
+        selic_0 = _last_num("selic_meta")
+        ipca_0 = _last_num("ipca_12m")
+        dbgg_0 = _last_num("dbgg_pib")
+
+    if selic_0 is None and short_pre_rate is not None:
+        selic_0 = max(4.0, min(20.0, short_pre_rate - 0.5))
+    if ipca_0 is None and implied_ipca_2y is not None:
+        ipca_0 = max(0.0, min(15.0, implied_ipca_2y))
+
+    if selic_0 is None and ipca_0 is None and not latest_scenarios:
+        return None
+
+    s0 = selic_0 if selic_0 is not None else 12.5
+    i0 = ipca_0 if ipca_0 is not None else 4.5
+    d0 = dbgg_0 if dbgg_0 is not None else 78.0
+
+    scen_map: dict[str, dict[str, Any]] = {}
+    if latest_scenarios:
+        by_sc: dict[str, dict[str, float]] = {}
+        probs: dict[str, float] = {}
+        for row in latest_scenarios:
+            if int(row.get("horizon_du") or 0) != 252:
+                continue
+            sc = str(row.get("scenario") or "").strip().lower()
+            var = str(row.get("target_variable") or "").strip()
+            pt = _safe_float(row.get("point_forecast"))
+            if sc not in ("pessimista", "base", "otimista") or pt is None:
+                continue
+            by_sc.setdefault(sc, {})[var] = pt
+            pr = _safe_float(row.get("probability"))
+            if pr is not None:
+                probs[sc] = pr
+
+        labels = {"pessimista": "Pessimista", "base": "Base", "otimista": "Otimista"}
+        for sc in ("pessimista", "base", "otimista"):
+            vals = by_sc.get(sc)
+            if not vals:
+                continue
+            sc_selic = vals.get("selic_meta", s0)
+            sc_ipca = vals.get("ipca_12m", i0)
+            sc_dbgg = vals.get("dbgg_pib", d0)
+            d_selic = sc_selic - s0
+            d_ipca = sc_ipca - i0
+            d_dbgg = sc_dbgg - d0
+            par_nom_bps = max(-600, min(600, round((0.50 * d_selic + 0.22 * d_ipca + 0.06 * d_dbgg) * 100.0)))
+            real_bps = max(-500, min(500, round((0.42 * (d_selic - 0.50 * d_ipca) + 0.08 * d_dbgg) * 100.0)))
+            fisc_nom_bps = max(-300, min(300, round(0.06 * d_dbgg * 100.0)))
+            fisc_real_bps = max(-300, min(300, round(0.08 * d_dbgg * 100.0)))
+            scen_map[sc] = {
+                "label": labels[sc],
+                "probability_pct": round(probs.get(sc, 0.0) * 100.0, 1) if sc in probs else None,
+                "selic_pct": round(sc_selic, 2),
+                "ipca_pct": round(sc_ipca, 2),
+                "dbgg_pct": round(sc_dbgg, 2),
+                "selic_shock_bps": round(d_selic * 100.0),
+                "ipca_shock_pp": round(d_ipca, 2),
+                "dbgg_delta_pp": round(d_dbgg, 2),
+                "parallel_nom_bps": int(par_nom_bps),
+                "real_rate_bps": int(real_bps),
+                "fiscal_nom_bps": int(fisc_nom_bps),
+                "fiscal_real_bps": int(fisc_real_bps),
+            }
+
+    return {
+        "as_of_month": as_of_month,
+        "selic_0_pct": round(s0, 2),
+        "ipca_0_pct": round(i0, 2),
+        "dbgg_0_pct": round(d0, 2),
+        "scenarios_252du": scen_map,
+    }
+
+
+def build_tesouro_direto_data(
+    conn: sqlite3.Connection,
+    *,
+    latest_scenarios: list[dict[str, Any]] | None = None,
+    monthly_df: pd.DataFrame | None = None,
+) -> dict[str, Any]:
     """Constrói data/tesouro_direto.json exclusivamente com dados oficiais do Tesouro Nacional."""
     dates_df = query_df(conn, "SELECT DISTINCT ref_date FROM raw_tesouro ORDER BY ref_date DESC LIMIT 30")
     if dates_df.empty:
@@ -681,6 +784,10 @@ def build_tesouro_direto_data(conn: sqlite3.Connection) -> dict[str, Any]:
         (b for b in bonds_out if b["family"] == "selic"), None
     )
 
+    implied_2y = next((b["breakeven_pct"] for b in breakevens if b["years"] == 2.0), breakevens[0]["breakeven_pct"] if breakevens else None)
+    short_pre = next((b["buy_rate"] for b in bonds_out if b["family"] == "prefixado" and b["available_buy"] and b["buy_rate"] is not None), None)
+    macro_scenarios = _build_macro_scenarios_block(latest_scenarios, monthly_df, implied_2y, short_pre)
+
     return {
         "available": True,
         "ref_date": latest_ref,
@@ -698,12 +805,13 @@ def build_tesouro_direto_data(conn: sqlite3.Connection) -> dict[str, Any]:
             "max_ipca_rate_pct": round(max(ipca_rates), 2) if ipca_rates else None,
             "selic_spread_pct": selic_ref["buy_rate"] if (selic_ref and selic_ref["buy_rate"] is not None) else (selic_ref["sell_rate"] if selic_ref else None),
             "selic_pu": selic_ref["buy_pu"] if (selic_ref and selic_ref["buy_pu"] is not None) else (selic_ref["sell_pu"] if selic_ref else None),
-            "implied_ipca_2y_pct": next((b["breakeven_pct"] for b in breakevens if b["years"] == 2.0), breakevens[0]["breakeven_pct"] if breakevens else None),
+            "implied_ipca_2y_pct": implied_2y,
             "implied_ipca_5y_pct": next((b["breakeven_pct"] for b in breakevens if b["years"] == 5.0), None),
         },
         "custody_rules": B3_CUSTODY_RULES,
         "curves": curve_snapshots,
         "breakevens": breakevens,
         "stress_replays": stress_replays,
+        "macro_scenarios": macro_scenarios,
         "bonds": bonds_out,
     }
