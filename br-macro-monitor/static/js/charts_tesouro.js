@@ -35,6 +35,7 @@
     shockLftBps: 0,
     reinvestRatePct: null, // null = acompanha Selic efetiva
     transmitSelic: true,
+    shockProfile: 'instant', // 'instant' | 'gradual'
 
     // Modo 1: Individual
     indBondId: null,
@@ -168,19 +169,41 @@
       selicSpreadBps: state.shockLftBps,
       reinvestRatePct: state.reinvestRatePct,
       transmitSelic: state.transmitSelic,
+      shockProfile: state.shockProfile,
       curves: (tdData && tdData.curves) || [],
     };
   }
 
-  function makeSelicBenchBond(refIso) {
-    const existing = tdData && tdData.bonds ? tdData.bonds.find((b) => b.family === 'selic') : null;
-    if (existing) return existing;
+  function makeSelicBenchBond(refIso, targetExitIso) {
+    const allSelic = (tdData && tdData.bonds ? tdData.bonds.filter((b) => b.family === 'selic') : [])
+      .slice()
+      .sort((a, b) => String(a.maturity_date || '').localeCompare(String(b.maturity_date || '')));
+    const buyableSelic = allSelic.filter((b) => b.available_buy);
+    const pool = buyableSelic.length ? buyableSelic : allSelic;
+    const needDate = targetExitIso || refIso;
+
+    if (pool.length) {
+      // Prefere o Tesouro Selic real aberto p/ compra que cubra toda a janela até targetExitIso
+      const covering = pool.find((b) => b.maturity_date >= needDate);
+      if (covering) return covering;
+      // Para horizontes além do vencimento da LFT mais longa (ex.: IPCA+ 2035 / RendA+ 2060),
+      // rola a LFT de referência até targetExitIso para evitar achatamento da curva benchmark.
+      const longest = pool[pool.length - 1];
+      return Object.assign({}, longest, {
+        id: `${longest.id}_rolled`,
+        display_name: `${longest.display_name} (rolado)`,
+        maturity_date: needDate,
+        _rolledBenchmark: true,
+      });
+    }
+    const fallbackMat = ENGINE.addDaysIso(refIso, 3650);
+    const virtMat = targetExitIso && targetExitIso > fallbackMat ? targetExitIso : fallbackMat;
     return {
       id: 'selic_ref_virtual',
       display_name: 'Referência Selic',
       family: 'selic',
       cashflow_type: 'bullet',
-      maturity_date: ENGINE.addDaysIso(refIso, 3650),
+      maturity_date: virtMat,
       ref_date: refIso,
       available_buy: false,
       sell_pu: 15000,
@@ -339,8 +362,10 @@
     state.indBondId = defaultBond.id;
     state.indExitDate = getHorizonExitDate(defaultBond, state.indExitPreset, tdData.ref_date);
 
-    // Comparador padrão: 1 Selic + 1 Prefixado + 1 IPCA+ curto/médio + 1 IPCA+ longo
-    const bSel = tdData.bonds.find((b) => b.family === 'selic' && b.available_buy) || tdData.bonds.find((b) => b.family === 'selic');
+    // Comparador padrão: 1 Selic (mais longo aberto p/ compra) + 1 Prefixado + 1 IPCA+ curto/médio + 1 IPCA+ longo
+    const selicBuy = tdData.bonds.filter((b) => b.family === 'selic' && b.available_buy);
+    const selicAll = tdData.bonds.filter((b) => b.family === 'selic');
+    const bSel = (selicBuy.length ? selicBuy[selicBuy.length - 1] : (selicAll.length ? selicAll[selicAll.length - 1] : null));
     const bPre = tdData.bonds.find((b) => b.family === 'prefixado' && b.cashflow_type === 'bullet' && b.available_buy) || tdData.bonds.find((b) => b.family === 'prefixado');
     const ipcas = tdData.bonds.filter((b) => b.family === 'ipca' && b.cashflow_type === 'bullet');
     const bIpS = ipcas[0] || null;
@@ -1026,8 +1051,12 @@
     const risk = ENGINE.computeRiskMetrics(bond, state.indAmount, refIso);
 
     // Benchmark Tesouro Selic líquido no mesmo horizonte e choque Selic
-    const selicBond = makeSelicBenchBond(refIso);
-    const simSelic = ENGINE.simulateHolding(selicBond, Object.assign({}, params, { selicExcessRatio: undefined }));
+    const selicBond = makeSelicBenchBond(refIso, exitIso);
+    const selicBenchParams = Object.assign({}, params, {
+      selicExcessRatio: undefined,
+      selicSpreadBps: selicBond._rolledBenchmark ? 0 : params.selicSpreadBps,
+    });
+    const simSelic = ENGINE.simulateHolding(selicBond, selicBenchParams);
 
     // Break-even em bps (zero lucro líquido & empate vs Selic líquida)
     const beZeroBps = ENGINE.solveBreakevenShockBps(bond, params, state.indAmount);
@@ -1064,39 +1093,71 @@
       ].map((c) => `<div class="kpi-card"><span class="kpi-label">${escHtml(c.label)}</span><strong class="kpi-value ${c.cls}">${escHtml(c.value)}</strong><span class="kpi-sub">${escHtml(c.sub)}</span></div>`).join('');
     }
 
+    const tl = ENGINE.simulateTimeline(bond, params, 36);
+    const dd = ENGINE.computeTimelineDrawdown(tl);
+
     const kpi2 = document.getElementById('td-ind-risk-kpis');
     if (kpi2) {
       const durLbl = bond.family === 'selic' ? 'Duration (spread LFT)' : 'Duration modificada / ef.';
       const beZeroTxt = sim.atMaturity ? 'Vencimento' : (beZeroBps !== null ? fmtSignedBps(beZeroBps) : '> +2500 bps');
       const beSelTxt = sim.atMaturity || bond.family === 'selic' ? (bond.family === 'selic' ? 'Próprio Selic' : 'Vencimento') : (beSelicBps !== null ? fmtSignedBps(beSelicBps) : 'Fora da faixa');
+      const hasDd = dd.maxDdPct < -0.005;
+      const ddValTxt = hasDd ? fmtSignedPct(dd.maxDdPct, 2) : '0,00%';
+      const ddSubTxt = hasDd
+        ? `Em ${fmtDateBr(dd.troughDate)} · ${fmtBrl(dd.maxDdBrl)} (pico ${fmtDateBr(dd.peakDate)})`
+        : 'Sem queda na trajetória simulada';
+      const ddCls = hasDd ? 'td-neg' : 'td-pos';
       kpi2.innerHTML = [
-        { label: durLbl, value: `${fmtNum(risk.effDuration, 2)} anos`, sub: `Macaulay: ${fmtNum(risk.macDuration, 2)}a · Convexidade: ${fmtNum(risk.convexity, 1)}` },
-        { label: 'DV01 da posição', value: fmtBrl(risk.dv01Position), sub: `Por unidade: ${fmtBrl(risk.dv01Unit)} a cada 1 bp` },
-        { label: 'Break-even lucro zero', value: beZeroTxt, sub: 'Abertura máx. de taxa antes de prejuízo líquido' },
-        { label: 'Break-even vs. Selic', value: beSelTxt, sub: `Spread compra×venda: ${fmtBrl(risk.spreadCostBrl)} (${fmtPct(risk.spreadCostPct, 2)})` },
-      ].map((c) => `<div class="kpi-card"><span class="kpi-label">${escHtml(c.label)}</span><strong class="kpi-value">${escHtml(c.value)}</strong><span class="kpi-sub">${escHtml(c.sub)}</span></div>`).join('');
+        { label: durLbl, value: `${fmtNum(risk.effDuration, 2)} anos`, sub: `Macaulay: ${fmtNum(risk.macDuration, 2)}a · Convexidade: ${fmtNum(risk.convexity, 1)}`, cls: '' },
+        { label: 'DV01 da posição', value: fmtBrl(risk.dv01Position), sub: `Por unidade: ${fmtBrl(risk.dv01Unit)} a cada 1 bp`, cls: '' },
+        { label: 'Maior drawdown simulado', value: ddValTxt, sub: ddSubTxt, cls: ddCls },
+        { label: 'Break-even lucro zero', value: beZeroTxt, sub: 'Abertura máx. de taxa antes de prejuízo líquido', cls: '' },
+        { label: 'Break-even vs. Selic', value: beSelTxt, sub: `Spread compra×venda: ${fmtBrl(risk.spreadCostBrl)} (${fmtPct(risk.spreadCostPct, 2)})`, cls: '' },
+      ].map((c) => `<div class="kpi-card"><span class="kpi-label">${escHtml(c.label)}</span><strong class="kpi-value ${c.cls}">${escHtml(c.value)}</strong><span class="kpi-sub">${escHtml(c.sub)}</span></div>`).join('');
     }
 
-    renderIndEvolChart(bond, params, selicBond);
+    renderIndEvolChart(bond, params, selicBond, selicBenchParams, tl, dd);
     renderIndDecompChart(sim);
     renderIndPayoffChart(bond, params, risk);
     renderIndHeatmapChart(bond, params);
     renderIndFlowsTable(sim);
   }
 
-  function renderIndEvolChart(bond, params, selicBond) {
+  function renderIndEvolChart(bond, params, selicBond, selicBenchParams, precomputedTl, precomputedDd) {
     const pal = themePalette();
     const chart = createChart('chart-td-evol');
     if (!chart) return;
     charts.evol = chart;
 
-    const tl = ENGINE.simulateTimeline(bond, params, 22);
-    const tlSel = ENGINE.simulateTimeline(selicBond, Object.assign({}, params, { selicExcessRatio: undefined }), 22);
+    const tl = precomputedTl || ENGINE.simulateTimeline(bond, params, 36);
+    const dd = precomputedDd || ENGINE.computeTimelineDrawdown(tl);
+    const tlSel = ENGINE.simulateTimeline(
+      selicBond,
+      selicBenchParams || Object.assign({}, params, { selicExcessRatio: undefined }),
+      tl.length - 1,
+    );
     const sub = document.getElementById('td-evol-sub');
     if (sub) {
+      const modeLbl = state.shockProfile === 'gradual' ? 'Choque gradual' : 'Choque imediato';
       const reTxt = state.reinvestRatePct !== null ? `${fmtPct(state.reinvestRatePct, 2)} a.a.` : `Selic efetiva (${fmtPct(Math.max(0, state.baseSelicPct + state.shockSelicBps / 100), 2)})`;
-      sub.textContent = bond.cashflow_type === 'bullet' ? 'Sem cupons intermediários' : `Reinvestimento: ${reTxt}`;
+      const ddTxt = dd.maxDdPct < -0.005 ? `Máx. DD: ${fmtSignedPct(dd.maxDdPct, 2)} (${fmtDateBr(dd.troughDate)})` : null;
+      const rePart = bond.cashflow_type === 'bullet' ? 'Sem cupons' : `Reinv.: ${reTxt}`;
+      sub.textContent = [modeLbl, ddTxt, rePart].filter(Boolean).join(' · ');
     }
+
+    const netSeriesData = tl.map((x) => Number(x.netPct.toFixed(2)));
+    const ddMarkPoint = dd.maxDdPct < -0.05 && tl[dd.troughIdx]
+      ? {
+        symbol: 'pin',
+        symbolSize: 38,
+        itemStyle: { color: pal.err || '#dc2626' },
+        label: { color: '#fff', fontSize: 10, formatter: () => `${fmtNum(dd.maxDdPct, 1)}%` },
+        data: [{
+          name: 'Maior drawdown',
+          coord: [dd.troughDate, netSeriesData[dd.troughIdx]],
+        }],
+      }
+      : undefined;
 
     chart.setOption({
       backgroundColor: 'transparent',
@@ -1108,16 +1169,19 @@
           const puLine = pt && pt.exitPu !== undefined
             ? `<br/><span style="opacity:0.85">PU est.: <b>${fmtBrl(pt.exitPu)}</b> (${escHtml(fmtRateWithIndexer(bond, pt.exitRatePct))})</span>`
             : '';
-          return `<strong>${fmtDateBr(ps[0].axisValue)}</strong><br/>` + ps.map((p) => `${p.marker} ${p.seriesName}: <b>${fmtSignedPct(p.data, 2)}</b>`).join('<br/>') + puLine;
+          const ddLine = pt && pt.drawdownPct < -0.01
+            ? `<br/><span style="opacity:0.85">Drawdown do pico: <b>${fmtSignedPct(pt.drawdownPct, 2)}</b> (${fmtBrl(pt.drawdownBrl)})</span>`
+            : '';
+          return `<strong>${fmtDateBr(ps[0].axisValue)}</strong><br/>` + ps.map((p) => `${p.marker} ${p.seriesName}: <b>${fmtSignedPct(p.data, 2)}</b>`).join('<br/>') + puLine + ddLine;
         },
       },
       legend: { bottom: 0, textStyle: { color: pal.muted, fontSize: 11 } },
-      grid: { left: 52, right: 16, top: 18, bottom: 48 },
+      grid: { left: 52, right: 16, top: 24, bottom: 48 },
       xAxis: { type: 'category', data: tl.map((x) => x.date), axisLabel: { color: pal.muted, formatter: (v) => v.slice(2, 7) }, axisLine: { lineStyle: { color: pal.grid } } },
       yAxis: { type: 'value', axisLabel: { color: pal.muted, formatter: (v) => `${fmtNum(v, 0)}%` }, splitLine: { lineStyle: { color: pal.grid } } },
       series: [
         { name: 'Título (bruto)', type: 'line', showSymbol: false, data: tl.map((x) => Number(x.grossPct.toFixed(2))), lineStyle: { width: 1.8, type: 'dashed', color: pal.muted }, itemStyle: { color: pal.muted } },
-        { name: 'Título (líquido)', type: 'line', showSymbol: false, data: tl.map((x) => Number(x.netPct.toFixed(2))), lineStyle: { width: 2.5, color: pal.primary }, itemStyle: { color: pal.primary } },
+        { name: 'Título (líquido)', type: 'line', showSymbol: false, data: netSeriesData, lineStyle: { width: 2.5, color: pal.primary }, itemStyle: { color: pal.primary }, markPoint: ddMarkPoint },
         { name: 'Selic (líquido)', type: 'line', showSymbol: false, data: tlSel.map((x) => Number(x.netPct.toFixed(2))), lineStyle: { width: 1.8, color: pal.ok }, itemStyle: { color: pal.ok } },
       ],
     });
@@ -1483,7 +1547,9 @@
     if (!tdData || !tdData.bonds.length) return;
     const buyable = tdData.bonds.filter((b) => b.available_buy);
     const pool = buyable.length >= 3 ? buyable : tdData.bonds;
-    const selic = pool.find((b) => b.family === 'selic') || tdData.bonds.find((b) => b.family === 'selic');
+    const selicPool = pool.filter((b) => b.family === 'selic');
+    const selicAll = tdData.bonds.filter((b) => b.family === 'selic');
+    const selic = selicPool.length ? selicPool[selicPool.length - 1] : (selicAll.length ? selicAll[selicAll.length - 1] : null);
     const pre = pool.filter((b) => b.family === 'prefixado' && b.cashflow_type === 'bullet');
     const ipca = pool.filter((b) => b.family === 'ipca' && b.cashflow_type === 'bullet');
 
@@ -1689,6 +1755,8 @@
     if (rei) rei.value = state.reinvestRatePct !== null ? String(state.reinvestRatePct) : '';
     const tr = document.getElementById('td-transmit-selic');
     if (tr) tr.checked = state.transmitSelic;
+    const sp = document.getElementById('td-shock-profile');
+    if (sp) sp.value = state.shockProfile;
   }
 
   function populateSelectors() {
@@ -1883,6 +1951,11 @@
     });
     const tr = document.getElementById('td-transmit-selic');
     if (tr) tr.addEventListener('change', (e) => { state.transmitSelic = Boolean(e.target.checked); renderActiveSimView(); });
+    const sp = document.getElementById('td-shock-profile');
+    if (sp) sp.addEventListener('change', (e) => {
+      state.shockProfile = e.target.value === 'gradual' ? 'gradual' : 'instant';
+      renderActiveSimView();
+    });
 
     document.querySelectorAll('.td-preset-btn').forEach((btn) => {
       btn.addEventListener('click', () => applyScenarioPreset(btn.getAttribute('data-td-preset')));

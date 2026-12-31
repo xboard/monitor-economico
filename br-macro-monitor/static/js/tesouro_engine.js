@@ -434,23 +434,30 @@
     const duHold = duBetween(refDateIso, exitDateIso);
     const atMaturity = exitDateIso >= bond.maturity_date;
 
+    const shockProfile = p.shockProfile === 'gradual' ? 'gradual' : 'instant';
+    const shockFrac = shockProfile === 'gradual'
+      ? clamp(p.shockCurveFrac !== undefined ? Number(p.shockCurveFrac) : 1.0, 0.0, 1.0)
+      : 1.0;
+    // Em choque gradual (rampa linear 0→1 até a saída), a taxa média de carrego no trecho [0, frac] é base + 0,5·frac·choque
+    const carryFrac = shockProfile === 'gradual' ? 0.5 * shockFrac : 1.0;
+
     const baseIpcaPct = Number(p.baseIpcaPct !== undefined ? p.baseIpcaPct : 4.5);
-    const ipcaShockPp = Number(p.ipcaShockPp || 0);
-    const effIpcaPct = Math.max(-2.0, baseIpcaPct + ipcaShockPp);
+    const ipcaShockPpRaw = Number(p.ipcaShockPp || 0);
+    const effIpcaPct = Math.max(-2.0, baseIpcaPct + carryFrac * ipcaShockPpRaw);
 
     const baseSelicPct = Number(p.baseSelicPct !== undefined ? p.baseSelicPct : 12.0);
-    const selicShockBps = Number(p.selicShockBps || 0);
-    const effSelicPct = Math.max(0.0, baseSelicPct + selicShockBps / 100.0);
+    const selicShockBpsRaw = Number(p.selicShockBps || 0);
+    const effSelicPct = Math.max(0.0, baseSelicPct + (carryFrac * selicShockBpsRaw) / 100.0);
 
     const brokerFeePctAa = Math.max(0.0, Number(p.brokerFeePctAa || 0)) / 100.0;
     const transmitSelic = p.transmitSelic !== undefined ? Boolean(p.transmitSelic) : true;
     const shocks = {
-      selicShockBps,
-      ipcaShockPp,
-      parallelNomBps: Number(p.parallelNomBps || 0),
-      twistBps: Number(p.twistBps || 0),
-      realRateBps: Number(p.realRateBps || 0),
-      selicSpreadBps: Number(p.selicSpreadBps || 0),
+      selicShockBps: shockFrac * selicShockBpsRaw,
+      ipcaShockPp: shockFrac * ipcaShockPpRaw,
+      parallelNomBps: shockFrac * Number(p.parallelNomBps || 0),
+      twistBps: shockFrac * Number(p.twistBps || 0),
+      realRateBps: shockFrac * Number(p.realRateBps || 0),
+      selicSpreadBps: shockFrac * Number(p.selicSpreadBps || 0),
     };
 
     const units = investAmount / entryQuote.pu;
@@ -723,25 +730,40 @@
     const exitIso = params.exitDateIso || bond.maturity_date;
     const totalDc = Math.max(1, dcBetween(refIso, exitIso));
     const steps = clamp(Number(nSteps || 24), 4, 60);
+    const isGradual = params && params.shockProfile === 'gradual';
     const out = [];
+    let peakNetVal = Number(params.investAmount || 10000);
     for (let i = 0; i <= steps; i += 1) {
       const frac = i / steps;
       const dt = i === steps ? exitIso : addDaysIso(refIso, Math.round(totalDc * frac));
       if (i === 0) {
         const q0 = getRefQuote(bond, Boolean(bond.available_buy));
+        const initVal = Number(params.investAmount || 10000);
+        peakNetVal = initVal;
         out.push({
           date: refIso,
           dc: 0,
           grossPct: 0.0,
           netPct: 0.0,
-          grossVal: Number(params.investAmount || 10000),
-          netVal: Number(params.investAmount || 10000),
+          grossVal: initVal,
+          netVal: initVal,
           exitPu: q0.pu,
           exitRatePct: q0.ratePct,
+          drawdownPct: 0.0,
+          drawdownBrl: 0.0,
         });
         continue;
       }
-      const res = simulateHolding(bond, Object.assign({}, params, { exitDateIso: dt }));
+      const res = simulateHolding(
+        bond,
+        Object.assign({}, params, {
+          exitDateIso: dt,
+          shockCurveFrac: isGradual ? frac : 1.0,
+        }),
+      );
+      if (res.totalNet > peakNetVal) peakNetVal = res.totalNet;
+      const ddPct = peakNetVal > 0 ? ((res.totalNet / peakNetVal) - 1.0) * 100.0 : 0.0;
+      const ddBrl = res.totalNet - peakNetVal;
       out.push({
         date: dt,
         dc: res.dcHold,
@@ -751,9 +773,66 @@
         netVal: res.totalNet,
         exitPu: res.exitPu,
         exitRatePct: res.exitRatePct,
+        drawdownPct: ddPct,
+        drawdownBrl: ddBrl,
       });
     }
     return out;
+  }
+
+  /**
+   * Apura o maior drawdown líquido (pico → fundo) sobre uma trajetória gerada por simulateTimeline.
+   */
+  function computeTimelineDrawdown(timeline) {
+    if (!Array.isArray(timeline) || !timeline.length) {
+      return {
+        maxDdPct: 0.0,
+        maxDdBrl: 0.0,
+        troughDate: null,
+        troughIdx: 0,
+        peakDate: null,
+        peakVal: 0.0,
+        troughVal: 0.0,
+      };
+    }
+    let peakVal = Number(timeline[0].netVal || 0);
+    let peakDate = timeline[0].date;
+    let maxDdPct = 0.0;
+    let maxDdBrl = 0.0;
+    let troughDate = timeline[0].date;
+    let troughIdx = 0;
+    let bestPeakDate = peakDate;
+    let bestPeakVal = peakVal;
+    let bestTroughVal = peakVal;
+
+    for (let i = 0; i < timeline.length; i += 1) {
+      const pt = timeline[i];
+      const val = Number(pt.netVal || 0);
+      if (val > peakVal) {
+        peakVal = val;
+        peakDate = pt.date;
+      }
+      const ddPct = peakVal > 0 ? ((val / peakVal) - 1.0) * 100.0 : 0.0;
+      const ddBrl = val - peakVal;
+      if (ddPct < maxDdPct) {
+        maxDdPct = ddPct;
+        maxDdBrl = ddBrl;
+        troughDate = pt.date;
+        troughIdx = i;
+        bestPeakDate = peakDate;
+        bestPeakVal = peakVal;
+        bestTroughVal = val;
+      }
+    }
+    return {
+      maxDdPct,
+      maxDdBrl,
+      troughDate,
+      troughIdx,
+      peakDate: bestPeakDate,
+      peakVal: bestPeakVal,
+      troughVal: bestTroughVal,
+    };
   }
 
   /**
@@ -1313,6 +1392,7 @@
     computeEffectiveCustodyRate,
     simulateHolding,
     simulateTimeline,
+    computeTimelineDrawdown,
     solveBreakevenShockBps,
     solveBreakevenInflation,
     simulateBasket,

@@ -780,9 +780,17 @@
           <span class="calc-param-state">Vazio = acompanha Selic efetiva</span>
         </div>
         <div class="field td-toggle-field">
-          <label class="model-toggle">
+          <div class="panel-title-row" style="gap: 6px; margin-bottom: 4px;">
+            <label for="td-shock-profile" style="margin: 0;">Dinâmica do choque</label>
+            <button type="button" class="info-tip info-tip-right" aria-label="Sobre choque imediato versus choque gradual">i<span class="info-tip-box"><strong>Choque imediato (estresse em t = 0+):</strong> aplica 100% dos choques de curva e de Selic/IPCA logo após a compra. Simula um estresse abrupto de mercado quando a <em>duration</em> remanescente é máxima — útil para medir o pior risco de marcação a mercado e o <em>drawdown</em> imediato.<br /><br /><strong>Choque gradual (rampa linear até a saída):</strong> distribui os choques linearmente de 0% na compra até 100% na data de saída escolhida (com carrego médio de Selic/IPCA igual à base + ½ do choque). Simula um ciclo macro progressivo ao longo do horizonte, como reuniões sucessivas do Copom ou escalada gradual da inflação.</span></button>
+          </div>
+          <select id="td-shock-profile" class="select">
+            <option value="instant" selected>Choque imediato (t = 0+)</option>
+            <option value="gradual">Choque gradual (rampa linear)</option>
+          </select>
+          <label class="model-toggle" style="margin-top: 6px;">
             <input type="checkbox" id="td-transmit-selic" checked />
-            Propagar choques de Selic e IPCA à curva de mercado (MtM)
+            Propagar choques de Selic e IPCA à curva (MtM)
           </label>
           <span class="calc-param-state" id="td-replay-note">Replay histórico carregado</span>
         </div>
@@ -829,14 +837,14 @@
       </section>
 
       <section class="kpi-grid-5" id="td-ind-kpis" aria-label="Resultados líquidos, PU estimado e métricas de risco"></section>
-      <section class="kpi-grid" id="td-ind-risk-kpis" aria-label="Métricas avançadas de sensibilidade e break-even"></section>
+      <section class="kpi-grid-5" id="td-ind-risk-kpis" aria-label="Métricas avançadas de sensibilidade, drawdown e break-even"></section>
 
       <section class="split-grid">
         <article class="panel">
           <div class="panel-head">
             <div class="panel-title-row">
               <h2>Evolução Acumulada: Bruto × Líquido × Selic</h2>
-              <button type="button" class="info-tip info-tip-left" aria-label="Como ler a evolução acumulada">i<span class="info-tip-box"><strong>O que mostra:</strong> retorno percentual acumulado do título desde a compra até a data de resgate — bruto (tracejada), líquido de IR/IOF/custódia (azul sólida) e comparação com o Tesouro Selic líquido (verde).<br /><br /><strong>Como ler:</strong> quanto maior a distância entre a linha <strong>azul</strong> e a <strong>verde</strong>, maior o ganho (ou perda) frente à referência livre de risco. A diferença entre a linha tracejada e a azul representa o peso total de impostos e taxas ao longo do tempo.</span></button>
+              <button type="button" class="info-tip info-tip-left" aria-label="Como ler a evolução acumulada">i<span class="info-tip-box"><strong>O que mostra:</strong> retorno percentual acumulado do título desde a compra até a data de resgate — bruto (tracejada), líquido de IR/IOF/custódia (azul sólida) e comparação com o Tesouro Selic líquido (verde). Quando há queda na trajetória, o marcador vermelho destaca o ponto do <strong>maior drawdown simulado</strong>.<br /><br /><strong>Como ler:</strong> alterne a <strong>Dinâmica do choque</strong> entre <em>imediato</em> (estresse logo após a compra) e <em>gradual</em> (rampa linear até a saída) para comparar como o <em>drawdown</em> e o <em>PU estimado</em> evoluem no caminho.</span></button>
             </div>
             <span class="panel-sub" id="td-evol-sub">Reinvestimento líquido</span>
           </div>

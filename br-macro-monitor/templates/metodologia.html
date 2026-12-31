@@ -463,6 +463,55 @@
   <p><strong>Aviso legal:</strong> todos os cálculos, proxies e pesos possuem caráter estritamente educacional e analítico, não configurando recomendação individualizada de investimento.</p>
 </section>
 
+<section class="panel doc-panel">
+  <div class="panel-head"><h2>Simulador de Tesouro Direto (PU Estimado, Marcação a Mercado &amp; Cenários)</h2></div>
+  <p>O submódulo <strong>Calculadora → Tesouro Direto</strong> utiliza exclusivamente taxas e PUs oficiais do Tesouro Nacional (CSV do Tesouro Transparente + API oficial do Tesouro Direto) e executa 100% no navegador (<code>static/js/tesouro_engine.js</code>) a precificação por fluxo de caixa descontado (base 252 DU) para estimar o <strong>PU de mercado</strong>, a <strong>taxa de saída</strong>, o retorno líquido após <strong>Custódia B3</strong>, <strong>corretora</strong>, <strong>IOF</strong> e <strong>IR regressivo</strong>, além de <strong>Duration</strong>, <strong>Convexidade</strong>, <strong>DV01</strong> e <strong>Break-evens</strong>.</p>
+
+  <h3>1. Valor de mercado estimado (PU de saída) e propagação de Selic &amp; IPCA</h3>
+  <p>• <strong>Premissas base (<code>Selic base</code> e <code>IPCA base</code>):</strong> inicializadas automaticamente a partir do último patamar macro do Monitor, determinam o acúmulo de juros (<em>carry</em>) e a correção do VNA até a data de saída.</p>
+  <p>• <strong>Choques e propagação macro (MtM):</strong> quando a opção <em>Propagar choques de Selic e IPCA à curva de mercado (MtM)</em> está marcada, choques em <code>Choque Selic (bps)</code> e <code>Choque IPCA projetado (p.p.)</code> deslocam automaticamente a taxa de saída na marcação a mercado de forma amortecida pelo prazo remanescente <code>T</code> (em anos):</p>
+  <p><code>Δy<sub>Prefixado</sub>(bps) = Δ<sub>nom</sub> + twist(T) + e<sup>−T/2,2</sup>·0,45·ΔSelic<sub>bps</sub> + e<sup>−T/6,0</sup>·0,55·(100·ΔIPCA<sub>pp</sub>)</code></p>
+  <p><code>Δy<sub>IPCA+/RendA+/Educa+</sub>(bps) = Δ<sub>real</sub> + 0,65·twist(T) + e<sup>−T/4,5</sup>·0,25·ΔSelic<sub>bps</sub> − e<sup>−T/5,0</sup>·0,12·(100·ΔIPCA<sub>pp</sub>)</code></p>
+  <p>onde <code>twist(T) = clip((T − 3,5) / 6,5; −1; +1) · Twist<sub>bps</sub></code> gira a curva em torno do pivô de <code>3,5 anos</code> (fechando vértices curtos e abrindo os longos para <code>Twist &gt; 0</code>). Desmarcar a propagação isola o controle manual exclusivo pelos sliders de curva.</p>
+  <p>• <strong>Dinâmica do choque (<code>Choque imediato</code> × <code>Choque gradual</code>):</strong> em <em>Choque imediato (t = 0+)</em>, 100% dos choques de curva e de Selic/IPCA entram logo após a compra, simulando estresse abrupto quando a <em>duration</em> é máxima. Em <em>Choque gradual (rampa linear)</em>, os choques avançam linearmente de 0% na compra até 100% na data de saída (com taxa média de carrego igual a <code>base + ½·choque</code>), representando um ciclo macro progressivo.</p>
+  <p>• <strong>Presets do Monitor (252 DU):</strong> os botões <strong>Monitor: Pessimista</strong>, <strong>Monitor: Base</strong> e <strong>Monitor: Otimista</strong> importam em 1 clique as projeções de 252 DU de <code>Selic</code>, <code>IPCA</code> e <code>DBGG/PIB</code>. Com a propagação ativa, aplicam apenas o prêmio fiscal residual (<code>0,06·ΔDBGG</code> nominal e <code>0,08·ΔDBGG</code> real) nos sliders de curva para evitar dupla contagem.</p>
+  <p>• <strong>Onde acompanhar o PU projetado e o drawdown:</strong> no card <strong>PU de mercado estimado</strong> (com variação % frente ao PU atual e abertura/fechamento em bps), no card <strong>Maior drawdown simulado</strong> (valor em % e R$, data do fundo e data do pico anterior), no marcador vermelho e tooltip do gráfico de <strong>Evolução</strong> em cada data intermediária e nas colunas <strong>Taxa saída</strong> / <strong>PU saída est.</strong> do <strong>Comparador</strong>.</p>
+
+  <h3>2. Exemplos práticos de configuração de cenários</h3>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Cenário de Exemplo</th>
+          <th>Parâmetros &amp; Choques no Simulador</th>
+          <th>Modo / Horizonte</th>
+          <th>O que observar nos resultados</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. Estresse Inflacionário e Juro Alto</strong><br /><span style="opacity:0.8">IPCA 7% a.a. e Selic 15%</span></td>
+          <td><code>Selic base</code> atual (ex. <code>12,5%</code>) + <code>Choque Selic = +250 bps</code> (→ <strong>15%</strong>); <code>IPCA base</code> atual (ex. <code>4,5%</code>) + <code>Choque IPCA = +2,50 p.p.</code> (→ <strong>7%</strong>); <strong>Propagar Selic/IPCA = Marcado</strong>. Opcional: <code>+50 bps</code> nominal e <code>+40 bps</code> real para prêmio fiscal extra (ou 1 clique em <strong>Monitor: Pessimista</strong>).</td>
+          <td><strong>Título Individual</strong> (ex.: Prefixado 2029 e IPCA+ 2035) ou <strong>Comparador</strong> · saída em <code>1 ano</code> (antes do vencimento).</td>
+          <td>Card <strong>PU de mercado estimado</strong> mostra a queda de PU no Prefixado pela abertura da taxa nominal vs. proteção parcial do VNA no IPCA+. Na <strong>Decomposição</strong>, compare <em>Carry</em> vs. <em>MtM (choque)</em>; no tooltip da <strong>Evolução</strong>, acompanhe o PU estimado ao longo dos meses.</td>
+        </tr>
+        <tr>
+          <td><strong>2. Corte de Selic + Empinamento (Twist) e Cupons</strong><br /><span style="opacity:0.8">Afrouxamento monetário + risco longo</span></td>
+          <td><code>Choque Selic = −300 bps</code> (→ 9,5%); <code>Choque IPCA = −0,75 p.p.</code> (→ 3,75%); <code>Choque nominal = −100 bps</code>; <code>Choque real = −75 bps</code>; <code>Inclinação / Twist = +150 bps</code>; <code>Reinvestimento de cupons = 9,0%</code>; <code>Taxa corretora = 0,10%</code>; <strong>Propagar = Marcado</strong>.</td>
+          <td><strong>Comparador (2–4 títulos)</strong>: Selic + Prefixado curto + IPCA+ c/ Juros Semestrais + IPCA+ longo · saída em <code>2 anos</code>.</td>
+          <td>Colunas <strong>Taxa saída</strong> e <strong>PU saída est.</strong> evidenciam ganho maior nos vértices curtos/médios frente aos longos sob <em>twist</em> positivo. No modo Individual, inspecione <strong>Fluxos &amp; Impostos</strong> (IR por cupom), <strong>Payoff × Choque</strong> (convexidade) e a <strong>Matriz 2D</strong> (<em>IPCA × Choque</em>).</td>
+        </tr>
+        <tr>
+          <td><strong>3. Estresse de Liquidez (LFT) + Cesta com RendA+/Educa+</strong><br /><span style="opacity:0.8">Controle manual puro + regras B3</span></td>
+          <td><strong>Propagar Selic/IPCA = Desmarcado</strong> (isolando cada slider); <code>Choque ágio/deságio Selic = +30 bps</code>; <code>Choque nominal = +150 bps</code>; <code>Choque real = +125 bps</code>; <code>Choque IPCA = +1,50 p.p.</code>; <code>Salário mínimo ref. = R$ 1.518</code> (teto B3: 6 SM RendA+ / 4 SM Educa+).</td>
+          <td><strong>Cesta Personalizada</strong> (preset <em>Escada</em> ou Selic + IPCA+ + RendA+) · alternando <code>6 meses</code> vs. <code>No vencimento</code>.</td>
+          <td>Em <code>6 meses</code>, o deságio de <code>+30 bps</code> afeta a LFT e o resgate antecipado de RendA+/Educa+ gera custódia B3 diferenciada e IR maior. <code>No vencimento</code>, o MtM zera, a isenção B3 (6 SM / 4 SM) atua e o painel consolida <strong>Duration</strong> e <strong>DV01</strong> da cesta.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>Saúde Atual das Séries & Fontes</h2></div>
   <div id="freshness-table" class="table-wrap"></div>
