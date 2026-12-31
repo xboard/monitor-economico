@@ -114,6 +114,20 @@ ML_FEATURE_SPECS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Features sazonais e de efeito-base aplicadas apenas em horizontes sub-anuais (ex.: 63 DU / trimestral),
+# pois em 12 meses (252 DU) a sazonalidade fixa de calendário se cancela em Δy_{t+12} = y_{t+12} - y_t.
+ML_SHORT_HORIZON_EXTRA_FEATURES: dict[str, tuple[str, ...]] = {
+    "ipca_12m": (
+        "month_sin",
+        "month_cos",
+        "ipca_base_effect_3m",
+    ),
+    "dbgg_pib": (
+        "month_sin",
+        "month_cos",
+    ),
+}
+
 # Grade ampla de regularização L2 (valores altos protegem contra overfitting em amostras pequenas).
 ALPHA_GRID: tuple[float, ...] = (0.3, 1.0, 3.0, 10.0, 30.0, 100.0, 300.0)
 SHRINK_GRID: tuple[float, ...] = (0.0, 0.25, 0.5, 0.75, 1.0)
@@ -170,6 +184,28 @@ def _engineer_monthly_ml_features(monthly_df: pd.DataFrame) -> pd.DataFrame:
     df["ptax_delta_3m_pct"] = ptax.pct_change(3, fill_method=None) * 100.0
     df["dtwexbgs_yoy"] = dtwex.pct_change(12, fill_method=None) * 100.0
     df["bvsp_yoy"] = bvsp.pct_change(12, fill_method=None) * 100.0
+
+    # Harmônicos anuais (período 12 meses) para sazonalidade de calendário em previsões trimestrais
+    if "ref_month" in df.columns:
+        ref_dt = pd.to_datetime(df["ref_month"].astype(str), format="%Y-%m", errors="coerce")
+        month_num = ref_dt.dt.month.to_numpy(dtype=float)
+        angle = (2.0 * math.pi / 12.0) * month_num
+        df["month_sin"] = np.sin(angle)
+        df["month_cos"] = np.cos(angle)
+    else:
+        df["month_sin"] = np.nan
+        df["month_cos"] = np.nan
+
+    # Efeito-base trimestral estritamente causal do IPCA 12m: soma dos 3 meses (t-11, t-10, t-9)
+    # que sairão da janela acumulada nos próximos 3 meses (prioriza IPCA-15 m/m com fallback para média dos núcleos).
+    ipca_15 = _num("ipca_15")
+    cores_mean = _num("cores_mean")
+    monthly_ipca_proxy = ipca_15.combine_first(cores_mean)
+    df["ipca_base_effect_3m"] = (
+        monthly_ipca_proxy.shift(9)
+        + monthly_ipca_proxy.shift(10)
+        + monthly_ipca_proxy.shift(11)
+    )
     return df
 
 
@@ -268,6 +304,8 @@ def _fit_and_forecast_target(
         hist_vol = default_vol
 
     candidates = ML_FEATURE_SPECS.get(target_var, ())
+    if horizon_m < 12:
+        candidates = candidates + ML_SHORT_HORIZON_EXTRA_FEATURES.get(target_var, ())
     hist_frame = feat_df.iloc[sample_idx]
     active_features = _select_active_features(hist_frame, candidates)
 

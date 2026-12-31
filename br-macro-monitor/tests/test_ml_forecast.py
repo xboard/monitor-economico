@@ -153,3 +153,32 @@ def test_ml_forecast_has_no_lookahead_bias(tmp_path: Path) -> None:
         ).fetchall()
 
     assert [tuple(r) for r in p1] == [tuple(r) for r in p2]
+
+
+def test_ml_quarterly_seasonality_and_ipca_base_effect(tmp_path: Path) -> None:
+    """Features sazonais (sin/cos) e efeito-base 3m entram apenas no horizonte trimestral (63 DU)."""
+    settings = Settings(db_path=tmp_path / "ml_season.db")
+    with db_session(settings.db_path) as conn:
+        init_db(conn)
+        _seed_ml_history(conn)
+        res = generate_outlook(conn, settings, as_of_date=date(2024, 6, 28), run_type="backfill_walk_forward")
+        assert res is not None
+
+        rows = conn.execute(
+            """
+            SELECT target_variable, horizon_du, features_json
+            FROM ml_forecasts
+            WHERE run_id = ? AND target_variable IN ('ipca_12m', 'dbgg_pib')
+            """,
+            (res["run_id"],),
+        ).fetchall()
+        feats_by_key = {
+            (str(r["target_variable"]), int(r["horizon_du"])): set(json.loads(str(r["features_json"])))
+            for r in rows
+        }
+
+        assert {"month_sin", "month_cos", "ipca_base_effect_3m"} <= feats_by_key[("ipca_12m", 63)]
+        assert not ({"month_sin", "month_cos", "ipca_base_effect_3m"} & feats_by_key[("ipca_12m", 252)])
+        assert {"month_sin", "month_cos"} <= feats_by_key[("dbgg_pib", 63)]
+        assert not ({"month_sin", "month_cos"} & feats_by_key[("dbgg_pib", 252)])
+
